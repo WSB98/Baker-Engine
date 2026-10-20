@@ -56,7 +56,7 @@ How the game gets the engine, by stage:
 | Stage | Dependency | Works for | Catch |
 |---|---|---|---|
 | **Now** | `"file:../Baker-Engine"` (a link) | Local dev, and deploys run from this machine (`npm run deploy`) | A fresh clone or a CI/Cloudflare build has no `../Baker-Engine`, so the install fails there. |
-| **Once Baker is a git repo** | `"github:<owner>/baker-engine#v0.2.0"`, a tag or commit | Any machine and CI; npm installs a real copy, peers come from the game | Engine changes need a tag and a version bump in the game; for side-by-side work, `npm link ../Baker-Engine` locally and keep the pinned version in `package.json`. |
+| **Once Baker has a tag** | `"github:WSB98/Baker-Engine#v0.2.0"`, a tag or commit | Any machine and CI; npm installs a real copy, peers come from the game | Engine changes need a tag and a version bump in the game; for side-by-side work, `npm link ../Baker-Engine` locally and keep the pinned version in `package.json`. |
 | **If other people consume it** | A private registry (GitHub Packages) with semver | Teams, outside users | Publishing is an external action; the owner's call each time. |
 
 A copied install (`npm install --install-links ../Baker-Engine`) avoids the link but loses live edits; it isn't worth it while both repos change together.

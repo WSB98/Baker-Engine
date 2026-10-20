@@ -1,4 +1,6 @@
 > **Baker Engine note (2026-10-15):** copied from Churn (`docs/research/engine.md`, commit f379a80), where it was written the day before the engine had a name. It is the study that led to Baker Engine and is kept as a dated snapshot. Where it and [`../ARCHITECTURE.md`](../ARCHITECTURE.md) or [`../ROADMAP.md`](../ROADMAP.md) disagree, those win: the engine now lives in its own repository (open question 1 is settled), and paths below without a `spellbox/` prefix are Churn paths.
+>
+> **Since (2026-10-20):** Spellbox will not be rebuilt on the engine. It keeps its hand-rolled Canvas 2D engine and may borrow only the layers that never draw (`kernel`, `math`, `pixel`, `runtime`, `audio`, `nav`, `physics`), never the Three.js layers or the pixel preset; see M3 in [`../ROADMAP.md`](../ROADMAP.md). The lines below that planned a rewrite are updated to match.
 
 # A Shared Web Game Engine: What Churn and Spellbox Can Give It
 
@@ -10,7 +12,7 @@ Read-only surveys of this repo and of Spellbox (`C:\Users\wsb98\.vscode\spellbox
 
 1. **There is an engine in these two repos, but neither has it alone.** Churn has the half that is hard to get right: a deterministic, authoritative runtime with tests and enforced layering, GPU instancing and render-on-demand. Spellbox has the half Churn lacks: pixel-art authoring (sprites as code, a pixel editor, a sound studio), chunked tile baking with measured wins, a fixed-step loop with interpolation, and an overworld whose areas are data.
 2. **One engine with two render presets, not two engines.** Both presets sit on Three.js: `pixel` (a low-resolution virtual screen, integer upscale, indexed-color sprites, tilemaps) and `scene` (Churn's 3D). A fixed orthographic camera is the 2D mode of the 3D preset, and the pixel preset is that same camera with pixel rules. Everything below the renderer (kernel, runtime, audio, UI, tools, server) is shared outright. HD-2D (pixel sprites in a lit 3D scene) falls out for free.
-3. **Extract, don't design.** Every module enters the engine from a working game, with the gates it already has. Churn is the first consumer, a small Pokemon-style slice is the second, and the Spellbox rewrite is the third. An abstraction with one user stays in its game.
+3. **Extract, don't design.** Every module enters the engine from a working game, with the gates it already has. Churn is the first consumer and a small Pokemon-style slice is the second. Spellbox is a source, not a rewrite: it keeps its own engine and borrows only below the renderer. An abstraction with one user stays in its game.
 
 ## What each repo is good at, and what it gets wrong
 
@@ -161,9 +163,9 @@ Churn's Worker is the newer and safer base: Google OIDC with PKCE, sessions hash
 | Text | Canvas `monospace` text | Bitmap fonts in the pixel preset, plus the typewriter box. |
 | Map streaming | A curtain between areas | Edge-connected neighbour maps without a curtain. |
 
-## The Spellbox battle, rebuilt on the kernel
+## The Spellbox battle, on the kernel
 
-The surveys found the battle's rules, AI, input, animation timing and drawing all inside `spellbox/src/combat/CombatScene.ts` (3,502). On the kernel it becomes:
+The surveys found the battle's rules, AI, input, animation timing and drawing all inside `spellbox/src/combat/CombatScene.ts` (3,502). The kernel never draws, so Spellbox can adopt it while keeping its own renderer. On the kernel the battle becomes:
 - **State:** combatants (rules fields only; `color`, `imageUrl` and the per-frame `speedBonus` move to the view), CT values, auras on any unit (today only the player has one), pending mines, phase, rng state, the log as data.
 - **Intents:** `cast { actor, target or cell, spell }`, `strike`, `move { cell }`, `useItem`, `useConsumable`, `armMine { cell }`. AI is a pure `chooseIntent(state, actor, rng)`.
 - **Events:** `turnStarted`, `damage { amount, roll, tag }`, `heal`, `statusApplied`, `statusTick`, `auraSet`, `mineArmed`, `mineDetonated`, `unitDied`, `battleEnded`.
@@ -186,7 +188,7 @@ Churn's live battle already runs real time through the reducer: a 10 Hz `tick` s
 1. **Decide the home**: a new monorepo for the engine that games consume as workspace packages, or packages inside Churn first. (Churn's ARCHITECTURE already says moving `src/engine` to `packages/engine` is a file move.)
 2. **Extract from Churn, gates green at every step** (typecheck, test, sim): the kernel's `GameDefinition`, `InstancedLayer`, `Stage` hooks and dispose, audio, persistence, theme math, tooling. Churn keeps working the whole time; that is the test.
 3. **Build the pixel preset with a vertical slice**, not with Spellbox: one town and one route, grid movement, a warp, one scripted NPC, step encounters into a turn-based battle on the kernel. Port the pixel format, editor, chunk cache, transitions and glow as the slice needs them.
-4. **Rebuild Spellbox on the engine**, content first (its sprites, recipes, runes and cards are data that survive), systems from the engine, then the battle core above.
+4. **Spellbox borrows below the renderer.** It keeps its own engine and renderer, and imports renderer-free layers one at a time where they replace its own copies, starting with the battle core above. It never moves onto the render presets.
 
 ## Desktop
 

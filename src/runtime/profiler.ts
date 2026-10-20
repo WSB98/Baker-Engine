@@ -26,6 +26,23 @@ export interface ProfSnapshot {
   readonly over: readonly string[]
 }
 
+/**
+ * A snapshot cut down to what fits in a line of a log or an agent's context: frame rate and pacing,
+ * CPU, the worst scopes, and every counter as a per-frame average (`why:<reason>` counters, one per
+ * frame, read as each reason's share of frames; `mark:<name>` counters as events per frame).
+ */
+export interface ProfReport {
+  readonly fps: number
+  /** Frame intervals, ms. */
+  readonly interval: { readonly p50: number; readonly p95: number; readonly p99: number; readonly max: number }
+  /** CPU per frame (the `update` and `render` scopes), ms. */
+  readonly cpu: { readonly p50: number; readonly p95: number; readonly max: number }
+  /** Up to eight scopes, the worst p95 first, ms. */
+  readonly top: readonly (readonly [scope: string, p95: number])[]
+  readonly counters: Readonly<Record<string, number>>
+  readonly over: readonly string[]
+}
+
 /** About four seconds at 60 fps. */
 const WINDOW = 240
 /** Scopes counted as the frame's CPU time. */
@@ -71,7 +88,11 @@ export class Profiler {
   private readonly interval = new Series()
   private readonly cpu = new Series()
   private readonly scratch = new Float64Array(WINDOW)
+  /** `mark:<name>` keys, built once per name so marking a hot path never allocates. */
+  private readonly markKeys = new Map<string, string>()
   private lastFrame = 0
+  /** Frames closed since profiling turned on. */
+  private banked = 0
 
   get enabled(): boolean {
     return this.on
@@ -81,6 +102,7 @@ export class Profiler {
     if (on === this.on) return
     this.on = on
     this.lastFrame = 0
+    this.banked = 0
     if (!on) {
       this.slots.clear()
       this.counters.clear()
@@ -128,7 +150,45 @@ export class Profiler {
     if (!this.on) return
     const c = this.counters.get(name)
     if (c) c.cur += n
-    else this.counters.set(name, { series: new Series(), cur: n })
+    else {
+      // A counter first seen now was zero on every frame before it, so its average is per frame, not per frame it fired on.
+      const series = new Series()
+      series.n = Math.min(this.banked, WINDOW)
+      series.i = series.n % WINDOW
+      this.counters.set(name, { series, cur: n })
+    }
+  }
+
+  /**
+   * Something happened that a spike might line up with (a throw, a hop, an upload): counted as
+   * `mark:<name>`, and with tracing on, a mark on the DevTools timeline beside the frame scopes.
+   */
+  mark(name: string): void {
+    if (!this.on) return
+    let key = this.markKeys.get(name)
+    if (!key) this.markKeys.set(name, (key = `mark:${name}`))
+    this.count(key)
+    if (this.trace) performance.mark(name, { detail: { devtools: { dataType: 'marker', color: 'secondary' } } })
+  }
+
+  /** The snapshot cut down to a few lines; like `snapshot`, for a few times a second at most. */
+  report(): ProfReport {
+    const s = this.snapshot()
+    const ms = (v: number) => Math.round(v * 100) / 100
+    const counters: Record<string, number> = {}
+    for (const [name, stat] of Object.entries(s.counters)) counters[name] = ms(stat.avg)
+    const top = Object.entries(s.scopes)
+      .sort(([, a], [, b]) => b.p95 - a.p95)
+      .slice(0, 8)
+      .map(([scope, stat]) => [scope, ms(stat.p95)] as const)
+    return {
+      fps: s.interval.avg > 0 ? Math.round(10_000 / s.interval.avg) / 10 : 0,
+      interval: { p50: ms(s.interval.p50), p95: ms(s.interval.p95), p99: ms(s.interval.p99), max: ms(s.interval.max) },
+      cpu: { p50: ms(s.cpu.p50), p95: ms(s.cpu.p95), max: ms(s.cpu.max) },
+      top,
+      counters,
+      over: s.over,
+    }
   }
 
   /** Close a frame: bank every scope and counter into its window. */
@@ -137,6 +197,7 @@ export class Profiler {
     const now = performance.now()
     if (this.lastFrame > 0) this.interval.push(now - this.lastFrame)
     this.lastFrame = now
+    this.banked++
     let cpu = 0
     for (const [scope, s] of this.slots) {
       s.series.push(s.acc)

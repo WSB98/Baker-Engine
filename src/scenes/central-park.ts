@@ -1,6 +1,7 @@
 import { BoxGeometry, CircleGeometry, Color, ConeGeometry, DoubleSide, Euler, Group, InstancedMesh, Matrix4, Mesh, PlaneGeometry, Vector2, Vector3, type BufferGeometry, type Camera, type IUniform } from 'three'
 import { crowdArt, hinge, Rabbit, Rig, toon, toonLook, type Coat, type ToonLook } from '../art'
 import { seedRng, type Rolls } from '../kernel'
+import { prof } from '../runtime'
 import { ellipseLoop, flight, Route, type PathGraph, type Point2 } from '../nav'
 import {
   aim,
@@ -277,6 +278,8 @@ export class CentralPark {
   private readonly table: ParkOptions['table'] | null
   private shakeAt = -Infinity
   private posed = false
+  /** Which way the frisbee went last frame, to mark each throw. */
+  private fromA = true
 
   constructor(o: ParkOptions = {}) {
     const q = QUALITY[o.quality ?? 'mid']
@@ -637,6 +640,7 @@ export class CentralPark {
    */
   shakeTree(at: number): number {
     this.shakeAt = at
+    prof.mark('park.shake')
     return at + Math.max(0, ...(this.canopy?.drops ?? []).map((d) => d.delay + landing(d) + LEAF_REST))
   }
 
@@ -667,13 +671,17 @@ export class CentralPark {
       // A view from above is for reading the play area, so the shade under the folded-away canopy goes faint.
       this.canopy.shade.uStrength.value = cut ? 0.45 : 1
     }
+    prof.begin('park.canopy')
     this.poseCanopy(stageNow)
+    prof.end('park.canopy')
     const t = this.clock.advance(stageNow)
     if (this.clock.liveliness === 'living' || !this.posed) {
       this.pose(t)
       this.posed = true
     }
+    prof.begin('park.viewability')
     this.viewability.update(camera, stageNow, aspect)
+    prof.end('park.viewability')
   }
 
   /**
@@ -764,8 +772,10 @@ export class CentralPark {
   }
 
   private pose(t: number): void {
+    prof.begin('park.walkers')
     this.walkers.update(t)
     for (const w of this.walkers.live as Walker[]) walk(w, t)
+    prof.end('park.walkers')
 
     for (const [i, d] of this.dogWalks.entries()) {
       const s = d.offset + t * d.speed
@@ -786,14 +796,12 @@ export class CentralPark {
       line.scale.set(1, 1, hand.distanceTo(collar))
     }
 
-    // Catch: A throws over 1.1 s, B holds it a beat, throws back. Arms rise to throw and to catch.
-    const cycle = 2.6
-    const u = t % cycle
-    const fromA = u < cycle / 2
-    const k = Math.min(1, (fromA ? u : u - cycle / 2) / 1.1)
+    // Arms rise to throw and to catch.
     const [a, b] = this.throwers
+    const { fromA, k, ...pos } = catchAt(t, a, b)
+    if (fromA !== this.fromA) prof.mark('park.throw')
+    this.fromA = fromA
     const [thrower, catcher] = fromA ? [a, b] : [b, a]
-    const pos = flight({ x: thrower.x, y: 1.1, z: thrower.z + 0.3 }, { x: catcher.x, y: 1.2, z: catcher.z + 0.3 }, 1.6, fromA ? 1.4 : -1.4, k)
     this.frisbee.position.set(pos.x, pos.y, pos.z)
     this.frisbee.rotation.set(0.15, t * 18, 0.1)
     const bump = (x: number, at: number, w: number) => Math.max(0, 1 - Math.abs(x - at) / w)
@@ -810,12 +818,16 @@ export class CentralPark {
     this.plane.rotation.set(0, lap.heading, 0)
     this.plane.rotateZ(-0.22)
 
+    prof.begin('park.hopper')
     this.hopper.update(t)
+    prof.end('park.hopper')
 
+    prof.begin('park.sync')
     this.people.sync()
     this.dogs.sync()
     this.ducks.sync()
     this.syncShadows()
+    prof.end('park.sync')
   }
 
   private syncShadows(): void {
@@ -835,6 +847,20 @@ export class CentralPark {
 }
 
 /** Bun's size: a big storybook rabbit, 45 cm sitting (the rabbit is built 1 m sitting). */
+/**
+ * The game of catch, closed-form: A throws over 1.1 s, B holds it a beat, throws back, every 2.6 s.
+ * Where the frisbee is at `t`, whether A threw it, and how far along the throw it is (0 to 1).
+ */
+export function catchAt(t: number, a: Point2, b: Point2): { x: number; y: number; z: number; fromA: boolean; k: number } {
+  const cycle = 2.6
+  const u = ((t % cycle) + cycle) % cycle
+  const fromA = u < cycle / 2
+  const k = Math.min(1, (fromA ? u : u - cycle / 2) / 1.1)
+  const [thrower, catcher] = fromA ? [a, b] : [b, a]
+  const pos = flight({ x: thrower.x, y: 1.1, z: thrower.z + 0.3 }, { x: catcher.x, y: 1.2, z: catcher.z + 0.3 }, 1.6, fromA ? 1.4 : -1.4, k)
+  return { ...pos, fromA, k }
+}
+
 const BUN = 0.45
 /** The nearest Bun comes to whoever is looking, meters. */
 const BUN_NEAREST = 1.1

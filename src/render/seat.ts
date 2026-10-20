@@ -1,5 +1,5 @@
 import { PerspectiveCamera, Vector3 } from 'three'
-import type { Point3 } from './stage'
+import type { CameraRig, Point3 } from './stage'
 
 const deg = (d: number) => (d * Math.PI) / 180
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
@@ -52,7 +52,7 @@ export interface SeatOptions {
  * between a HUD's bars at any aspect ratio, without tilting the view to get there. `circle(rate)` is a
  * showcase: the seat goes round and round, framed so the points fit at every angle of the turn.
  */
-export class SeatRig {
+export class SeatRig implements CameraRig {
   readonly camera: PerspectiveCamera
   private readonly o: Required<Omit<SeatOptions, 'pivot' | 'frame' | 'showcase'>> & Pick<SeatOptions, 'pivot' | 'frame' | 'showcase'>
   private width = 1
@@ -105,6 +105,11 @@ export class SeatRig {
     const [up, down] = this.o.pitch
     this.target.yaw = clamp(this.target.yaw + dYaw, -this.o.yaw, this.o.yaw)
     this.target.pitch = clamp(this.target.pitch + dPitch, up, down)
+  }
+
+  /** A drag orbits the seat and tilts its head. */
+  orbit(dYaw: number, dPitch: number): void {
+    this.turn(dYaw, dPitch)
   }
 
   /** Lean in (factor above 1) or out, like a zoom. */

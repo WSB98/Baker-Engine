@@ -5,7 +5,7 @@
 About an hour, start to finish:
 
 1. **[ARCHITECTURE.md](./ARCHITECTURE.md)** (15 min): what the engine is, the locked decisions and why, the six layers and their import rules, the contracts, budgets, gates, status, and the decisions log. Everything else hangs off this.
-2. **[ROADMAP.md](./ROADMAP.md)** (10 min): M1 (Churn runs on the engine), M2 (the pixel preset through a Pokemon-style slice), M3 (Spellbox rebuilt), and the **open questions that need your answers**.
+2. **[ROADMAP.md](./ROADMAP.md)** (10 min): M1 (Churn runs on the engine), M2 (the pixel preset through a Pokemon-style slice), M3 (Spellbox keeps its own engine and borrows the renderer-free layers), and the **open questions that need your answers**.
 3. **[modules/](./modules/)** (25 min): one reference per layer, in dependency order:
    - [kernel.md](./modules/kernel.md): the rules contract, the RNG, replay. The most important one.
    - [math.md](./modules/math.md): easing, the tween primitive, OKLCH color.
@@ -32,7 +32,7 @@ Dated snapshots: read for background and for what is left to extract; ARCHITECTU
 
 - **[research/engine-extraction.md](./research/engine-extraction.md):** the study that led to Baker Engine (2026-10-15): what each game is good at, the proposed layering, the pixel preset, what not to build.
 - **[research/churn-inventory.md](./research/churn-inventory.md):** every Churn module still to extract (host, server, scene, pieces, input, audio, tooling), with what each needs.
-- **[research/spellbox-inventory.md](./research/spellbox-inventory.md):** every Spellbox system, classified, with the rebuild's battle core and Spellbox's own tech-debt list.
+- **[research/spellbox-inventory.md](./research/spellbox-inventory.md):** every Spellbox system, classified, with the battle core it could borrow and Spellbox's own tech-debt list.
 - **[research/world-systems.md](./research/world-systems.md):** living backdrops on a budget (2026-10-19): closed-form motion, crowds, paths, physics, cameras, ad screens and viewability, budgets.
 - **[research/creature-craft.md](./research/creature-craft.md):** building cute characters in code (2026-10-19): SDF bodies, shape language, the Dutch rabbit, the hop cycle, Mii-simple crowds, outlines, and an agent's iteration workflow. The reference library for design tooling.
 

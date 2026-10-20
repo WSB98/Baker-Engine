@@ -17,6 +17,22 @@ The rule: **nothing that animates reads `performance.now()` directly.** Tweens, 
 
 The source is injectable (`new FrameClock(() => t)`), so tests drive it by hand.
 
+**Frame time.** `hold(at)` pins `now()` to a frame's animation-frame timestamp until the next `hold` (null goes back to the source). The `Stage` holds each frame's timestamp while its loop runs, so every pose in a frame, and every motion started between frames, reads the instant the display shows rather than whenever a callback happened to run (that wobbles by milliseconds, which a fast pan shows as judder). A held time never runs backwards past a time already read. Added 2026-10-20.
+
+## Pacing: rates a display can actually show
+
+A browser shows frames only on display refreshes, so a rate that doesn't divide the refresh evenly can't be held: "30 fps" on a 144 Hz display is a frame every 4.8 refreshes, which comes out as every fifth (28.8 fps, measured in Churn) or an uneven 4-5 judder. `pacing.ts` makes every rate a whole divisor of the measured refresh instead:
+
+```ts
+divisor(144, 30)                       // 5: refreshes per frame for a target rate (nearest whole); 0 fps means every refresh
+cadence(60, 144)                       // 72: the rate a target actually gets
+const meter = new RefreshMeter()       // starts at 60 Hz
+meter.sample(timestampSeconds)         // every animation frame, rendered or not; returns the period
+meter.pause()                          // the loop stopped: the next timestamp starts a new gap
+```
+
+`RefreshMeter` takes the median of the last 31 gaps between 2 and 50 ms, so a long task or a dropped frame doesn't move it, and a window dragged to another monitor (or a battery saver halving the rate) is picked up within a few dozen frames. The `Stage` and `FixedLoop` both pace through it. Added 2026-10-20 (Churn's visual and performance pass).
+
 ## FixedStep and FixedLoop: for games that simulate continuously
 
 Turn-based screens don't need a loop: the stage renders on demand. A game that simulates continuously (an overworld, real-time combat) does:
@@ -28,11 +44,11 @@ const loop = new FixedLoop({
   render: (alpha) => draw(alpha),     // alpha: how far into the next tick; draw lerp(previous, current, alpha)
 })
 loop.start()
-loop.setRenderCap(60)                 // optional: at most 60 renders a second; updates unaffected
+loop.setRenderCap(60)                 // optional: renders at the nearest even fraction of the display (72 on 144 Hz); updates unaffected
 ```
 
 - **`FixedStep`** is the accumulator alone, with no browser: `advance(elapsedMs) -> { ticks, alpha }`. It snaps frame intervals within 0.3 ms of whole ticks (so a 60 Hz display never stutters 0-2-0-2), caps catch-up after a stall (default 5 ticks), and is tested in Node.
-- **`FixedLoop`** is the `requestAnimationFrame` shell. Under a render cap it advances by exactly one period instead of snapping to now, so mixed frame intervals average the target (60 fps on a 165 Hz display, not 55). While the window is visible but unfocused it renders at 15 fps; hidden tabs need nothing, since the browser stops rAF.
+- **`FixedLoop`** is the `requestAnimationFrame` shell. Under a render cap it renders on every nth refresh, n a whole divisor of the measured rate (`pacing.ts`), so every frame lasts the same; until 2026-10-20 it mixed intervals to average the target, which is judder by design. While the window is visible but unfocused it renders at 15 fps (as an even fraction too); hidden tabs need nothing, since the browser stops rAF.
 
 Combining `FixedLoop` with the render-on-demand `Stage` is M2 work, designed when the pixel slice is its first user (see ROADMAP.md). Today they are separate: use one or the other.
 
@@ -71,12 +87,16 @@ prof.begin('update'); ...; prof.end('update')
 prof.count('drawCalls', n)
 prof.frame()                           // once per frame
 prof.snapshot()                        // { frames, interval, cpu, scopes, counters, over }; stats as avg/p50/p95/p99/max
+prof.mark('park.throw')                // an event a spike might line up with: counted as mark:<name>, a DevTools marker when tracing
+prof.report()                          // the snapshot cut to a few lines: fps, intervals, cpu, the 8 worst scopes, counters per frame
 ```
+
+`report()` is the one to read from a script or an agent (`--do "eval:JSON.stringify(churn.prof.report())"` in Churn). Its counters are per-frame averages: the `Stage` counts one `why:<reason>` per rendered frame, so `why:ambient: 0.9` means nine frames in ten were drawn only for ambient motion; `mark:<name>` reads as events per frame. A counter first seen mid-window counts as zero on the frames before it. The park marks `park.throw`, `park.shake`, `bun.hop` and `ads.upload`, and scopes `park.walkers`, `park.hopper`, `park.sync`, `park.canopy` and `park.viewability`.
 
 Off by default, and every call returns on one boolean check, so instrumented hot paths cost nothing measurable in a release build. Windows are the last 240 frames (about four seconds). `over` lists scopes whose p95 exceeds their budget. Take snapshots a few times a second for an overlay, never per frame (each one sorts). With tracing on, scopes appear as a custom track in the DevTools Performance panel.
 
 ## Tests
 
-`FixedStep`: whole ticks and alpha, the vsync snap, the catch-up cap. `FrameClock`: source, freeze, resume. `Store`: patch, notify, unsubscribe. `Profiler`: no cost while off, counters, budget overruns.
+`FixedStep`: whole ticks and alpha, the vsync snap, the catch-up cap. `FrameClock`: source, freeze, resume, a held frame time that never runs backwards. Pacing: whole divisors (28.8 for "30" on 144 Hz, 72 for "60"), the refresh meter through jitter, long tasks and a pause. `Store`: patch, notify, unsubscribe. `Profiler`: no cost while off, counters, budget overruns, marks and the report.
 
 Not covered yet: `Persisted` runs in `dev/stage.html` (the mixer stores its levels with it) but has no unit test, since Node has no `localStorage`. `FixedLoop`'s browser shell is Spellbox's shipped code with its accumulator moved into the tested `FixedStep`; nothing in Baker runs the shell until the M2 slice does.

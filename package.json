@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Baker Engine: a web game engine in TypeScript, extracted from the games built on it.",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "type": "module",
   "exports": {
     "./kernel": "./src/kernel/index.ts",

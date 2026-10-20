@@ -1,5 +1,6 @@
 export { FrameClock } from './clock'
 export { FixedLoop, FixedStep, type LoopOptions, type StepOptions } from './loop'
+export { RefreshMeter, cadence, divisor } from './pacing'
 export { Persisted, defined, pick } from './persisted'
-export { Profiler, prof, type ProfSnapshot, type ProfStat } from './profiler'
+export { Profiler, prof, type ProfReport, type ProfSnapshot, type ProfStat } from './profiler'
 export { Store, StoreController } from './store'

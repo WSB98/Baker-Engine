@@ -1,4 +1,5 @@
 import { CanvasTexture, SRGBColorSpace, Vector3, type Camera } from 'three'
+import { prof } from '../runtime'
 
 /**
  * In-world ad surfaces: billboards, a plane's banner, shirt prints, meal boxes. Every surface draws
@@ -106,7 +107,9 @@ export class AdAtlas {
     ctx.restore()
     this.creatives[cell] = creative
     this.painted[cell] = creative?.revision?.() ?? 0
+    // The whole atlas goes up again on the next frame, mipmaps and all: worth seeing beside a spike.
     this.texture.needsUpdate = true
+    prof.mark('ads.upload')
   }
 
   /** Repaint every cell whose creative has moved on since it was painted. True if any did: the scene needs a frame. */

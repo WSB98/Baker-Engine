@@ -1,5 +1,5 @@
 import { PerspectiveCamera } from 'three'
-import type { Point3 } from './stage'
+import type { CameraAngles, CameraRig, Point3 } from './stage'
 
 const deg = (d: number) => (d * Math.PI) / 180
 
@@ -16,7 +16,7 @@ export interface LookOptions {
  * room". Orthographic views show a board fairly; this shows the world around it. A stage renders through
  * it while it's set (`Stage.setLook`), and drags turn it instead of orbiting.
  */
-export class LookRig {
+export class LookRig implements CameraRig {
   readonly camera: PerspectiveCamera
   yaw: number
   pitch: number
@@ -40,13 +40,23 @@ export class LookRig {
     this.pitch = Math.min(down, Math.max(up, this.pitch + dPitch))
   }
 
-  /** Place and aim the camera for a canvas of this aspect ratio. Yaw 0 looks toward -z. */
-  update(aspect: number): void {
+  get angles(): CameraAngles {
+    return { pitch: this.pitch, yaw: this.yaw }
+  }
+
+  /** A drag grabs the world: the head turns with it, where an orbit would swing the camera against it. */
+  orbit(dYaw: number, dPitch: number): void {
+    this.turn(-dYaw, -dPitch)
+  }
+
+  /** Place and aim the camera for a canvas this size. Yaw 0 looks toward -z. It never eases, so it's never still moving. */
+  update(_dt: number, width: number, height: number): boolean {
     const { camera, eye } = this
-    camera.aspect = aspect
+    camera.aspect = width / Math.max(1, height)
     camera.position.set(eye.x, eye.y, eye.z)
     const c = Math.cos(this.pitch)
     camera.lookAt(eye.x - Math.sin(this.yaw) * c, eye.y - Math.sin(this.pitch), eye.z - Math.cos(this.yaw) * c)
     camera.updateProjectionMatrix()
+    return false
   }
 }

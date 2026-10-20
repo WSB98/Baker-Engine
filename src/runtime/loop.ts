@@ -5,6 +5,8 @@
  * stays smooth at any refresh rate. Turn-based screens don't need it: the stage renders on demand.
  */
 
+import { divisor, RefreshMeter } from './pacing'
+
 export interface StepOptions {
   /** Seconds per update; 1/60 by default. */
   readonly step?: number
@@ -64,7 +66,8 @@ export class FixedLoop {
   private frame = 0
   private last = 0
   private lastRender = 0
-  private capMs: number | null = null
+  private capFps: number | null = null
+  private readonly meter = new RefreshMeter()
   private focused = true
   throttleUnfocused = true
 
@@ -74,9 +77,9 @@ export class FixedLoop {
     this.render = render
   }
 
-  /** At most `fps` renders a second; null renders once per display frame. Updates are unaffected. */
+  /** Renders at `fps`, as the nearest even fraction of the display's rate (`divisor`); null renders every display frame. Updates are unaffected. */
   setRenderCap(fps: number | null): void {
-    this.capMs = fps === null ? null : 1000 / fps
+    this.capFps = fps
   }
 
   start(): void {
@@ -111,12 +114,13 @@ export class FixedLoop {
     const dt = this.steps.stepMs / 1000
     for (let i = 0; i < ticks; i++) this.update(dt)
 
-    const capMs = this.focused || !this.throttleUnfocused ? this.capMs : Math.max(this.capMs ?? 0, 1000 / UNFOCUSED_FPS)
-    if (capMs === null || now - this.lastRender >= capMs) {
+    const period = this.meter.sample(now / 1000) * 1000
+    const cap = this.focused || !this.throttleUnfocused ? this.capFps : Math.min(this.capFps ?? UNFOCUSED_FPS, UNFOCUSED_FPS)
+    // A whole number of refreshes per render, so every frame lasts the same; half a refresh of slack for timestamp wobble.
+    const n = cap === null ? 1 : divisor(1000 / period, cap)
+    if (now - this.lastRender >= (n - 0.5) * period) {
       this.render(alpha)
-      // Under a cap, advance by exactly one period rather than snapping to now, so mixed frame
-      // intervals average the target rate (60 on a 165 Hz display) instead of rounding down.
-      this.lastRender = capMs === null || this.lastRender === 0 ? now : Math.max(this.lastRender + capMs, now - capMs)
+      this.lastRender = now
     }
     this.frame = requestAnimationFrame(this.tick)
   }

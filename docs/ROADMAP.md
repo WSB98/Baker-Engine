@@ -47,9 +47,16 @@ A small Pokemon-style game proves the 2D side: one town and one route, grid move
 
 *Done when* the slice is playable start to finish in a browser, deterministic (replay-checked), and every engine piece it uses has tests and a dev page.
 
-## M3: Spellbox rebuilt on Baker Engine
+## M3: Spellbox keeps its own engine, and borrows below the renderer
 
-Content first (its sprites, recipes, runes and cards are data that survive), systems from the engine, then a pure battle core: intents (`cast`, `strike`, `move`, `useItem`, `armMine`), events (`damage`, `statusApplied`, `unitDied`, ...), and a presentation sequencer, so the rules never wait on an animation again. Details in [`research/spellbox-inventory.md`](./research/spellbox-inventory.md).
+Decided 2026-10-20: Spellbox is not rebuilt on Baker Engine. Its hand-rolled 2D engine (a Canvas 2D world, its own ECS and fixed-step loop, Lit menus over the canvas) is part of what the game is, and it stays. Spellbox remains a source for the engine (the loop, the profiler and the pixel format came from it, and M2 borrows its chunk, transition and tool designs), and it may become a consumer of the layers that never draw:
+
+- **Can borrow:** `kernel`, `math`, `pixel`, `runtime`, `audio`, `nav`, `physics`. None of them imports Three.js; `runtime` needs Lit, which Spellbox vendors, so its first import of `runtime` also moves it to the `lit` package (or aliases it).
+- **Never:** `render`, `art`, `world`, `scenes`, or the M2 pixel preset. They are Three.js, and Spellbox draws with its own renderer (Canvas 2D today; its own planned WebGL2 batcher, `spellbox/docs/rendering.md`, would be hand-written too).
+
+The borrow worth the most is a pure battle core on `GameRules`: intents (`cast`, `strike`, `move`, `useItem`, `armMine`), events (`damage`, `statusApplied`, `unitDied`, ...), and a presentation sequencer in Spellbox's own renderer, so the rules never wait on an animation again. Details in [`research/spellbox-inventory.md`](./research/spellbox-inventory.md).
+
+There is no milestone gate. Each borrow is its own change, made in Spellbox under Spellbox's `CLAUDE.md`, and follows [`guides/growing-the-engine.md`](./guides/growing-the-engine.md): Spellbox imports the engine's version and deletes its own copy in the same change.
 
 ## Later
 
@@ -61,9 +68,9 @@ Content first (its sprites, recipes, runes and cards are data that survive), sys
 
 ## Open questions for the user
 
-1. **License:** private until the second game ships, or open source from the start? Vendored code is compatible either way (cuelume is MIT, Lit is BSD-3, Three.js is MIT), with notices.
+1. **License: decided 2026-10-20.** Open source from the start, under MIT (`LICENSE`), with the repository public at https://github.com/WSB98/Baker-Engine. Vendored code is compatible (cuelume is MIT, Lit is BSD-3, Three.js is MIT), with notices.
 2. **"Fully simulated pixels":** per-pixel authoring (which exists) or per-pixel simulation such as falling sand (a new kit)?
 3. **Pixel preset on Three.js** (proposed) or a hand-written WebGL2 batcher (smaller, more to own)?
 4. **Overworld determinism:** log every tick's intent like Churn, or deterministic battles plus snapshot saves?
 5. **Engine name in code:** packages are `baker-engine/...`; dev hooks are `window.baker`. Keep, or prefer something else?
-6. **Git for this folder:** the link from Churn (`file:../Baker-Engine`) works for local builds and deploys from this machine only. Once this folder is a git repository, Churn can pin a tag (`github:<owner>/baker-engine#v0.2.0`) and build anywhere. `git init` and the first commit are yours.
+6. **Pinning a version:** the repository exists and is public, but the link from Churn (`file:../Baker-Engine`) still works for local builds and deploys from this machine only. Once there is a tag, Churn can pin it (`github:WSB98/Baker-Engine#v0.2.0`) and build anywhere. Tagging and the first release are yours.

@@ -23,8 +23,11 @@ stage.scene.add(...lights, layer.mesh)
 
 The stage renders only while something is happening. Anything that changes the scene calls `stage.wake(until)`: render at least one frame, and keep rendering until `until` on the stage clock. When nothing is busy the animation loop stops and the GPU idles at **zero frames** (measured in `dev/stage.html`). `InstancedLayer` calls `wake` for you; game code calls it after moving things itself.
 
-- `setAmbient(on)`: ambient motion (idle sways, bobbing) keeps a low frame rate (default 30 fps) going while nothing else animates, and sets `uniforms.uAmbient` to 1 so shaders can gate their idle motion on it.
-- `setFrameCap(fps)`: at most this many frames a second while busy; 0 is the display's rate.
+- `wake(until, why)`: `why` names the cause (`piece`, `fx`, `input`; default `wake`). Every rendered frame has a reason, read back as `stage.why`: the busy span's `why`, `turn`, `shift`, `rig` (a camera rig easing), `ambient`, `settle` (the first frame after busy ends), or `frozen`. With the profiler on it is counted as `why:<reason>`. A readout that says "29 fps ambient" answers "why is it slow" at a glance.
+- `setAmbient(on)`: ambient motion (idle sways, bobbing, a living backdrop) keeps a lower frame rate going while nothing else animates, and sets `uniforms.uAmbient` to 1 so shaders can gate their idle motion on it. `setAmbientRate(fps)` (option `ambientFps`, default 30) sets that rate; 0 is every refresh.
+- `setFrameCap(fps)`: the most frames a second; 0 is the display's rate.
+- **Pacing (2026-10-20).** Both rates are whole divisors of the display's measured refresh (`runtime/pacing.ts`, `stage.refreshHz`): on 144 Hz, "30" is 28.8 and "60" is 72, every frame the same length. Before, a skip-if-too-soon timer made 30 an uneven 28.8 with 42 ms stragglers and 60 into 48. A `wake` between frames draws the next refresh the cap allows, whatever the ambient rate, and the first frame after a busy span is drawn at once rather than waiting out the ambient period (an animation's last pose used to hold for up to 33 ms). While the loop runs, the clock holds each frame's timestamp (`FrameClock.hold`).
+- `warm(object = scene)`: compile every shader `object` needs before it's shown, through `renderer.compileAsync`, off the frame where the browser has `KHR_parallel_shader_compile`; add the object once it resolves. Measured in Churn: the park appearing was a 0.7 s frame, and warmed it is under 0.1 s. Warming the whole scene at boot moves every effect's compile out of the frame where it first fires (a 20 ms stall on a first weapon).
 - `freeze(t)` / `freeze(null)`: pin the clock. A frozen stage renders one frame and sleeps, since nothing can move; anything that changes the scene wakes it for one more.
 
 ### One clock, two sides
@@ -33,14 +36,16 @@ The stage renders only while something is happening. Anything that changes the s
 
 ### Camera
 
-- `setView(angles, { zoom, animate })`: glide to `ISO`, `TOP`, or any `{ pitch, yaw }`, turning the short way round.
+- `setView(angles, { zoom, animate })`: glide to `ISO`, `TOP`, or any `{ pitch, yaw }`, turning the short way round. An angle left out stays where it is (a menu gliding to a pitch at whatever yaw its turntable reached).
 - `orbit(dYaw, dPitch)`: drag the camera around its target, pitch clamped to the limits.
 - `setZoom(z)`, `zoomBy(factor)`: orthographic zoom, clamped.
 - `turn(rate)`: a turntable (radians a second); 0 stops, keeping the angle reached. Off under `prefers-reduced-motion`.
 - `setShift(fraction, animate)`: slide the target sideways by a fraction of the view's width, leaving room for UI (Churn's start menu puts the board right of center). It shifts the frustum, not the camera, so the viewing angle never changes.
-- `angles`: the current pitch and yaw, spin included.
-- `setLook(rig | null)`: render through a `LookRig` (`look.ts`) instead of the orthographic camera: a perspective camera standing at `rig.eye` and turning its head, for "standing in the middle of the room". While set, `orbit` turns the head (grabbing the world: it turns with the drag). `activeCamera` is whichever camera frames render through; pass it to anything that measures the view (viewability, picking). Added 2026-10-19, with the user's go-ahead for a Stage contract change; nothing changes for a stage that never sets a rig.
-- `SeatRig` (`seat.ts`): a perspective seat at a board, for a view you can play from (Churn's Stage renders through it; Baker's Stage still takes a `LookRig`).
+- `angles`: the current pitch and yaw, spin included; the rig's while one is set.
+- `far` (option): the orthographic camera draws at least this far, for scenery beyond the fitted view. `halfHeight`: half the view's height at zoom 1, for laying UI out against the fitted board.
+- `setLook(rig | null)`: render through a `CameraRig` instead of the orthographic camera. A rig has a `camera`, `angles`, `orbit(dYaw, dPitch)` (a drag, in the rig's own convention), an optional `zoomBy`, and `update(dt, width, height)`, which places the camera and returns whether it's still moving; the stage keeps drawing (reason `rig`) until it settles, and snaps it under a frozen clock. While set, `orbit`, `zoomBy` and `angles` go to the rig. `activeCamera` is whichever camera frames render through; pass it to anything that measures the view (viewability, picking). Added 2026-10-19 for `LookRig`, with the user's go-ahead for a Stage contract change; widened to any rig on 2026-10-20 so Churn's `SeatRig` runs on this Stage.
+- `LookRig` (`look.ts`): a perspective camera standing at `rig.eye` and turning its head, for "standing in the middle of the room". A drag grabs the world: the head turns with it.
+- `SeatRig` (`seat.ts`): a perspective seat at a board, for a view you can play from (Churn's board).
   - **Motion:** horizontal input orbits the seat round a pivot within yaw limits, vertical input tilts the head, `zoomBy` leans in and out, and `home()` sits back. Every input moves a target the camera eases toward, and `update(dt)` returns whether it's still easing, so a render-on-demand loop keeps drawing until it settles.
   - **Framing:** `frame(width, height, insets)` bisects for the nearest distance at which the `frame` points fit the screen minus the UI's insets. It lens-shifts the image (`setViewOffset`) so the points' projected outline, not the pivot, is centered in that area. A board's near side projects larger than its far side, so centering the pivot left room unused above the far edge: centering the outline made Churn's board about 15% bigger on desktop. Four alternating passes of bisect and recenter converge. The board fills the gap between a HUD's bars at any aspect ratio without the view tilting to get there. Distance and lens center ease like every other input, so a HUD that changes height glides the board rather than popping it.
   - **Clip planes:** `near` and `far` options. Churn's park is drawn 14.3 times larger than meters, so it uses 0.5 and 4000 for depth precision across the bigger world.
@@ -49,9 +54,10 @@ The stage renders only while something is happening. Anything that changes the s
 
 ### Hooks, metrics, teardown
 
-- `onFrame(fn)`: runs before each render with the stage time: where CPU tweens move objects. Returns its remover.
+- `onFrame(fn, name)`: runs before each render with the stage time, after the camera has moved (glides, the rig), so labels projected over the scene and viewability measure this frame's view: where CPU tweens move things. `name` is its profiler scope. Returns its remover. A `wake` from inside a hook only extends the busy span; it never asks for another frame by itself.
 - `onRendered(fn)`: runs after each render: metrics, captures. Returns its remover.
-- `frames`, `renderMs`, `drawn` (`{ calls, triangles }` of the last frame): a metrics readout's source.
+- `frames`, `renderMs`, `drawn` (`{ calls, triangles }` of the last frame), `why`, `refreshHz`: a metrics readout's source. With the profiler on, each frame reports `update` (camera and hooks, each hook its own scope) and `render` scopes, `draws`, and its `why`.
+- The drawing buffer is resized only when the canvas size or pixel ratio actually changed (a resize clears it).
 - `dispose()`: stops the loop, disconnects the resize observer, removes the capture mirror, frees Three's resources and releases the WebGL context (`forceContextLoss`; browsers cap live contexts per page).
 
 ## InstancedLayer: the batching primitive

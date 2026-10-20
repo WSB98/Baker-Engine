@@ -1,6 +1,6 @@
 # Provenance
 
-Where every engine file came from, and what changed on the way in. All sources are the owner's own repositories unless a third party is named. Read this before changing a module, to know which game's behavior it must keep matching, and when moving a game onto the engine (M1, M3), to know which copy to delete.
+Where every engine file came from, and what changed on the way in. All sources are the owner's own repositories unless a third party is named. Read this before changing a module, to know which game's behavior it must keep matching, and when a game imports a module in place of its own copy (Churn in M1, Spellbox's renderer-free borrows in M3), to know which copy to delete.
 
 Sources, as read on 2026-10-15:
 - **Churn:** `C:\Users\wsb98\.vscode\churn`, commit `f379a80`. Every source file below was clean at that commit.

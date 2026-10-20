@@ -4,11 +4,11 @@ A web game engine in TypeScript, built out of the games built on it.
 
 Baker Engine runs on the open web stack: Three.js for rendering (3D, and 2D through a fixed top-down camera), Lit for UI, Web Audio for live-synthesized sound, and a pure, deterministic rules kernel that runs the same in the browser, a Web Worker, a server and a test runner. It ships wherever static files go, and can be wrapped for desktop later.
 
-Every module was extracted from a working game rather than designed ahead of one: [Churn](../churn) (a 3D roguelike chess auto-battler) and [Spellbox](../spellbox) (a 2D pixel-art roguelite).
+Every module was extracted from a working game rather than designed ahead of one: [Churn](https://baker.games/games/churn) (a 3D roguelike chess auto-battler) and [Spellbox](https://baker.games/games/spellbox) (a 2D pixel-art roguelite).
 
 ## Status
 
-**M0 (2026-10-15): the repo and the basics.** Six layers, 37 tests, three typecheck projects, an architecture test, one verified dev page, and the docs. No game consumes the engine yet: that is M1. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
+**Version 0.1.0.** M0 is done (2026-10-15), and the world track is under way (2026-10-19). There are eleven layers, 77 tests, three typecheck projects and an architecture test. Churn is the first consumer: it loads `scenes` behind its board and uses `render`, `world`, `physics` and `nav`. Next is M1, where Churn replaces its own copies of the kernel, stage and audio with engine imports. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
 
 | Layer | What it gives a game |
 |---|---|
@@ -16,8 +16,13 @@ Every module was extracted from a working game rather than designed ahead of one
 | `baker-engine/math` | Easing curves, the tween primitive, OKLCH color. Pure. |
 | `baker-engine/pixel` | Pixel art as glyph rows in source, decoded to palette indices. Pure. |
 | `baker-engine/runtime` | A freezable presentation clock, a fixed-step loop, a store with a Lit controller, persisted settings, a frame profiler. |
-| `baker-engine/render` | `Stage` (render on demand, orthographic views, orbit, zoom) and `InstancedLayer` (one draw call per family of things, animated on the GPU), picking. |
+| `baker-engine/render` | `Stage` (render on demand, orthographic views, orbit, zoom, and perspective look and seat rigs) and `InstancedLayer` (one draw call per family of things, animated on the GPU), picking. |
 | `baker-engine/audio` | Recipe-based synthesis (tones, noise, FM, modal strikes), an engine with buses and a limiter, a typed mixer. |
+| `baker-engine/nav` | Path graphs and A*, routes, the hop cycle, facings. Pure. |
+| `baker-engine/physics` | Flight arcs baked once and sampled, instead of a simulated physics world. Pure. |
+| `baker-engine/art` | The toon look with ink outlines, an SDF mesher, rigs, Bun the Dutch rabbit, crowd folk. |
+| `baker-engine/world` | Crowds, spawning, the backdrop clock, the in-world ad atlas, ad sources and viewability, billboards. |
+| `baker-engine/scenes` | Ready-made backdrops: Central Park. |
 
 ## Quick start
 
@@ -39,24 +44,9 @@ npm run dev
 
 Then open `http://localhost:5180/` for the dev pages. `dev/stage.html` shows the render layer: click the floor, right-drag to orbit, wheel to zoom.
 
-## First commit
+## Using it in a game
 
-This folder is not a git repository yet. To make it one:
-
-```bash
-git init
-```
-
-Then create a `.gitignore` with:
-
-```
-node_modules/
-dist/
-shots/
-*.log
-```
-
-and make the first commit when you're happy with it.
+Games consume the TypeScript source and compile it into their own bundle, so a game pays only for the layers it imports. [docs/guides/using-baker-in-a-game.md](docs/guides/using-baker-in-a-game.md) covers the dependency, the Vite and TypeScript settings, and lazy-loading heavy layers.
 
 ## Docs
 
@@ -64,4 +54,4 @@ Start with [docs/README.md](docs/README.md): a reading order through the archite
 
 ## License
 
-Private and unlicensed for now; see the open questions in [docs/ROADMAP.md](docs/ROADMAP.md).
+[MIT](LICENSE). Third-party lineage (cuelume, OKLab, sfc32, and the techniques the SDF mesher follows) and its licenses are recorded in [docs/PROVENANCE.md](docs/PROVENANCE.md).

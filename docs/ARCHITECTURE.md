@@ -4,7 +4,15 @@ Baker Engine is a web game engine in TypeScript. Games are built on it, and it i
 
 This doc is the source of truth for how the engine is shaped: locked decisions, layers and their rules, the contracts between them, budgets, verification gates, and status. Keep it true: update it when a milestone lands or a decision changes. Plans and milestones are in [`ROADMAP.md`](./ROADMAP.md); where each file came from is in [`PROVENANCE.md`](./PROVENANCE.md); each layer's full reference is in [`modules/`](./modules/).
 
-## Status (2026-10-19)
+## Status (2026-10-20)
+
+- **Pacing and frame attribution: done, 2026-10-20** (Churn's visual and performance pass, Phase 0 steps 1 to 3 and Phase 1).
+  - The Stage paces every rate as a whole divisor of the display's measured refresh (`runtime/pacing.ts`).
+  - Its clock holds each frame's timestamp, every frame carries a reason (`wake(until, why)`, `stage.why`), and the camera moves before the frame hooks.
+  - `warm(object)` compiles shaders off the frame. It renders through any `CameraRig`, so Churn's `SeatRig` runs on it.
+  - The Profiler gained `mark` and `report`, and the park reports per-system scopes and event marks.
+  - A new suite, `test/loops.test.ts`, checks animation cycles for seams and pops by bisection. Five known defects are recorded as expected failures, to flip when fixed: the hop chain's cut, route corners, the frisbee's handover, Bun's heading snap and the idle-to-hop pop.
+  - **Churn now runs on this Stage.** Measured in Churn on a real GPU at 144 Hz: the idle living park went from 28.7 fps to 143.8 at High (72 even at Mid, 28.8 even at Low), and the park's first frame went from 0.7 s to under 0.1 s.
 
 - **The world layers: a baseline.** Four new layers built at the user's direction for living backdrops with in-world ads: `nav` (pure: path graphs, A*, routes, the hop cycle, flights), `art` (the toon look, rigs, Bun the Dutch rabbit, crowd folk), `world` (crowds, spawning, the backdrop clock, the ad atlas, ad sources, viewability, 3D screens) and `scenes` (Central Park). `Stage.setLook` adds a perspective look-around camera. 51 tests, two new dev pages (`dev/park.html`, `dev/rabbit.html`), all seen in a real browser.
 - **First consumer: Churn.** Churn links the engine (`file:../Baker-Engine`) and loads `scenes` on demand behind its board, with a Backdrop setting (Off, Still, Living) and look-around (the L key). Churn's typecheck, 431 tests and sim stayed green. The rest of M1 (Churn's own copies replaced by engine imports) hasn't started. Packaging and deploy: `guides/using-baker-in-a-game.md`.
@@ -15,7 +23,7 @@ This doc is the source of truth for how the engine is shaped: locked decisions, 
   - New: easing and the tween primitive, the frame clock, the generic `Mixer`.
   - Verified in a real browser (`dev/stage.html`): three layers in 3 draw calls, picking a click onto the floor, a ring-mode burst frozen mid-animation, the top-down view, and the idle budget (0 frames while idle, 0 while the clock is frozen).
 - **Not yet a consumer.** No game imports Baker Engine yet; Churn and Spellbox still run on their own copies. Switching Churn over is milestone M1 (ROADMAP.md).
-- **Git:** the folder is not yet a git repository. `README.md` has the first-commit steps.
+- **Git:** a public repository at https://github.com/WSB98/Baker-Engine, MIT-licensed. No tags yet, so Churn still links the folder.
 
 ## Locked decisions
 
@@ -32,7 +40,7 @@ This doc is the source of truth for how the engine is shaped: locked decisions, 
 | Sound | Synthesized live from recipes; no audio files for effects. | Zero asset bytes, infinite variation, no license risk. Music is separate and licensed per track. |
 | Package | **One package**, `baker-engine`, layered folders with subpath exports (`baker-engine/kernel`, `/render`, ...) and enforced import rules. Games consume TypeScript source through Vite; there is no build step for the engine. | Splitting into npm packages earns its keep when an outside consumer needs versioned builds. Until then it is ceremony, and a folder move later. |
 | Dependencies | Runtime peers: `three`, `lit`. Nothing else without a recorded reason here. | Every dependency is a liability to update, audit and ship. |
-| License | `UNLICENSED`, private, until the user decides (open question in ROADMAP.md). | Publishing terms are the owner's call. |
+| License | **MIT**, open source, public at https://github.com/WSB98/Baker-Engine. | The owner's call (2026-10-20). Every vendored source is permissive and credited in PROVENANCE.md. |
 
 ## Layers
 
@@ -95,13 +103,15 @@ src/
   pixel/                 PURE. Pixel art as data.
     format.ts            glyph rows <-> IndexedImage (Uint8Array palette indices); Spellbox's geometry form
   runtime/               BROWSER, no renderer.
-    clock.ts             FrameClock: the presentation clock, freezable
+    clock.ts             FrameClock: the presentation clock, freezable; holds a frame's timestamp while a loop runs
     loop.ts              FixedStep (pure accumulator) and FixedLoop (requestAnimationFrame shell)
+    pacing.ts            divisor, cadence, RefreshMeter: frame rates as whole divisors of the measured refresh
     store.ts             Store<S> and StoreController (Lit)
     persisted.ts         Persisted<T>: validated settings in localStorage; pick, defined
-    profiler.ts          Profiler: scope timers, counters, percentiles, budgets, DevTools tracks
+    profiler.ts          Profiler: scope timers, counters, percentiles, budgets, DevTools tracks, marks, a compact report
   render/                THREE.JS.
-    stage.ts             Stage: renderer, ortho camera, render on demand, views, orbit, zoom, shift, hooks, capture
+    stage.ts             Stage: renderer, ortho camera, render on demand paced to the refresh, frame reasons (why),
+                         warm (shaders off the frame), views, orbit, zoom, shift, camera rigs (CameraRig), hooks, capture
     instanced-layer.ts   InstancedLayer: one draw call per family; sync and ring modes
     picking.ts           rayAt, pickGround
     look.ts              LookRig: a perspective look-around camera a Stage can render through (setLook)
@@ -192,6 +202,18 @@ Done is decided by these, not by judgment:
 4. **A consumer still passes its own gates** when an engine change affects it (M1 onward): Churn's typecheck, tests and `npm run sim`.
 
 ## Decisions log
+
+- **2026-10-20 (pacing):** from Churn's visual and performance pass (Churn's `docs/research/visual-performance-pass.md`), with the user's go-ahead.
+  - **The measurement.** Churn's 30 fps ambient cap measured 28.8 fps on a 144 Hz display, swinging to 144 whenever anything moved. So every Stage rate is now a whole divisor of the measured refresh. "30" honestly reads as 28.8 there.
+  - **The user's call on the ambient rate.** A game sets it per quality. Churn draws its living park at the display's rate on High.
+  - **Stage contract additions,** all optional and trailing: `wake(until, why)` and `onFrame(fn, name)`.
+  - **Other Stage additions:** `setLook` takes a `CameraRig`, `setAmbientRate`, `warm`, `why`, `refreshHz`, `halfHeight`, the `far` option, and partial angles in `setView`.
+  - **Behavior changes:** hooks run after the camera moves. `FixedLoop` paces by divisor rather than averaging mixed intervals.
+  - **Churn's forked Stage became a thin director over this one** (lights, menu, seat framing, views): Baker M1 step 2 for the Stage. Churn's forked `Store` and `Persisted` are still to go.
+
+- **2026-10-20 (Spellbox keeps its engine):** Spellbox is not rebuilt on Baker Engine; its hand-rolled Canvas 2D engine stays. It may borrow only the layers that never draw (`kernel`, `math`, `pixel`, `runtime`, `audio`, `nav`, `physics`), never `render`, `art`, `world`, `scenes` or the pixel preset. M3 in ROADMAP.md is rewritten to match. The pixel preset is still proven by the M2 slice, which never depended on Spellbox moving over.
+
+- **2026-10-20 (open source):** Baker Engine is MIT-licensed (`LICENSE`, `package.json`) and its repository is public, announced on the Baker Games devlog. `"private": true` stays: it only blocks an accidental npm publish, and games install from GitHub. Churn and Spellbox stay private.
 
 - **2026-10-19 (facing):** `nav` gains `facing.ts`: `headingTo` and `Facings`, bodies turning to face a target or a heading and back to rest, closed form from the last look. Churn's pieces face what they strike with it. `SeatRig.frame` ignores a free area under a fifth of the screen. The park keeps Bun 1.1 m from the camera.
 

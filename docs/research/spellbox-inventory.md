@@ -2,7 +2,7 @@
 
 Oct 15, 2026 · read-only survey of `C:\Users\wsb98\.vscode\spellbox` at commit `ece72ad`
 
-Spellbox is a 2D top-down roguelite (about 51k lines including vendored Lit): real-time exploration, a Pokemon-style turn-based combat screen with CT initiative, and rune-combination magic, drawn with Canvas 2D and no game engine. This records what its code can contribute to Baker Engine's pixel preset (M2) and what its rebuild (M3) has to fix. Paths are under `spellbox/src/` unless shown otherwise; line counts are `wc -l`. Classes: **(a)** generic as is, **(b)** generic after the named change, **(c)** game content.
+Spellbox is a 2D top-down roguelite (about 51k lines including vendored Lit): real-time exploration, a Pokemon-style turn-based combat screen with CT initiative, and rune-combination magic, drawn with Canvas 2D and no game engine. This records what its code can contribute to Baker Engine's pixel preset (M2) and what Spellbox would fix in its own engine as it borrows the renderer-free layers (M3; since 2026-10-20 Spellbox keeps its hand-rolled engine rather than being rebuilt). Paths are under `spellbox/src/` unless shown otherwise; line counts are `wc -l`. Classes: **(a)** generic as is, **(b)** generic after the named change, **(c)** game content.
 
 Already extracted in M0: the fixed-step loop, the profiler, the pixel format (see [`../PROVENANCE.md`](../PROVENANCE.md)).
 
@@ -17,7 +17,7 @@ Already extracted in M0: the fixed-step loop, the profiler, the pixel format (se
 | Module | Lines | Class | Notes |
 |---|---|---|---|
 | `assets/pixelFormat.ts` | 60 | a | Extracted (now `pixel/format.ts`, decoding to indices). |
-| `assets/sprites.ts`, `static_assets.ts`, `norse_runes.ts`, `playerBody.ts` | 1332, 1190, 474, 170 | c | The art, as code. Survives the rebuild as data. Palette swaps today mean a new object (`getBuildingTiles` shares one grid over five palettes; `REVIVE_POTION_ITEM` re-palettes `POTION_ITEM`). `composeBody` layers the player from wardrobe parts into 7 directions. |
+| `assets/sprites.ts`, `static_assets.ts`, `norse_runes.ts`, `playerBody.ts` | 1332, 1190, 474, 170 | c | The art, as code. Stays Spellbox's content, already in the format `pixel` decodes. Palette swaps today mean a new object (`getBuildingTiles` shares one grid over five palettes; `REVIVE_POTION_ITEM` re-palettes `POTION_ITEM`). `composeBody` layers the player from wardrobe parts into 7 directions. |
 | `renderer/SpriteRenderer.ts` | 240 | b | Bakes each (sprite, frame, scale, flip, glow) to an `ImageBitmap`, LRU of 1,000, keyed by object identity, so palette swaps and identical sprites duplicate bakes. Edge glow is a second pass on edge cells under `shadowBlur`. The GPU replacement is indexed textures plus palette lookups (M2). |
 | `renderer/CanvasRenderer.ts` | 284 | b | Logical 1600x900, three render modes, quality scale, `uiScale` keeping the Lit overlay aligned (`_publishOverlayTransform`, re-run on resize and DPR change). **No integer scaling**: `bufScale` is fractional, so pixels come out uneven. Port the overlay alignment; replace the rest with the pixel camera. |
 | `renderer/Camera.ts` | 101 | b | Follow, zoom, clamp, tick snapshot and interpolated `beginRender(alpha)`, whole-pixel snap, teleport detection (hard-coded 400 px). |
@@ -28,7 +28,7 @@ Already extracted in M0: the fixed-step loop, the profiler, the pixel format (se
 | `renderer/Icons.ts` | 254 | b | A `Path2D` cache for SVG icons; drop the path data. |
 | `game/transition.ts` | 201 | b | A curtain (`out`, `hold`, `prime`, `in`) with a Bayer 4x4 dither dissolve and an iris, baking tile chunks while it is down. Becomes a full-screen shader. |
 | `systems/GrassSystem.ts`, tall grass in `TileRenderer` | 50 | c | 8 variants x 96 frames in one atlas, with live per-stalk disturbance near the player. A good example for animated tiles. |
-| `scenes/worldPass.ts` | 95 | c | Draw order: ground chunks, grass behind, pickups, y-sorted entities, prop re-blits in front, grass in front, canopies, curtain, Lit. Sprites keep a fixed screen size whatever the zoom, so movement code divides by zoom: fix in the rebuild. |
+| `scenes/worldPass.ts` | 95 | c | Draw order: ground chunks, grass behind, pickups, y-sorted entities, prop re-blits in front, grass in front, canopies, curtain, Lit. Sprites keep a fixed screen size whatever the zoom, so movement code divides by zoom: a fix for Spellbox's own renderer. |
 
 ## Tools
 
@@ -53,7 +53,7 @@ There are no tile, map or area editors; maps are generated in code.
 | `core/SceneStack.ts` | 68 | b | Only the top scene updates; draw starts from the topmost non-overlay. `SceneId` is a closed game union. |
 | `core/World.ts` | 59 | b | A small ECS: entities as maps of component bags. `query()` scans every entity and allocates each call; no archetypes, no id reuse. Bypassed by pickups, followers, encounters and floor state. Baker deliberately has no ECS until a game proves it needs one. |
 | `core/EventBus.ts` | 23 | b | Typed pub/sub, unused (no emitters). |
-| `game/context.ts` | 117 | c | Module-level singletons, and the player entity created at import time. The rebuild makes this an explicit app object. |
+| `game/context.ts` | 117 | c | Module-level singletons, and the player entity created at import time. Worth making an explicit app object. |
 | `game/flow.ts` | 259 | c | The only code that changes scenes; mixes navigation with run rules. |
 | `systems/MovementSystem.ts` | 139 | b | AABB against tiles with 1 px substeps, axis-separated sliding, an escape for embedded entities. Speed and colliders divided by zoom (a rendering concern leaking into physics). Free-pixel movement, not a grid. |
 | `systems/InterpolationSystem.ts` | 40 | a | Previous position per entity, `renderPos(alpha)`, teleports over 48 px drawn unlerped. |
@@ -83,7 +83,7 @@ There are no tile, map or area editors; maps are generated in code.
 | `combat/CombatAnimRenderer.ts`, `SpellPreviewAnimations.ts` | 596, 522 | c | Keyed by rune; the sequencing pattern (progress, a hit frame, sub-arcs) is generic. |
 | `combat/BattleFloatSystem.ts` | 63 | b | Damage numbers; inject fonts. |
 
-**The rebuild's battle core** on `GameRules`: state (combatants with rules fields only, CT values, auras on any unit, pending mines, phase, RNG, the log as data); intents (`cast`, `strike`, `move`, `useItem`, `useConsumable`, `armMine`; AI as a pure `chooseIntent(state, actor, rng)`); events (`turnStarted`, `damage`, `heal`, `statusApplied`, `statusTick`, `auraSet`, `mineArmed`, `mineDetonated`, `unitDied`, `battleEnded`); a presentation sequencer that turns events into beats and shows each HP change at its hit frame.
+**The battle core** on `GameRules`, the first borrow worth making (the kernel never draws, so Spellbox keeps its renderer): state (combatants with rules fields only, CT values, auras on any unit, pending mines, phase, RNG, the log as data); intents (`cast`, `strike`, `move`, `useItem`, `useConsumable`, `armMine`; AI as a pure `chooseIntent(state, actor, rng)`); events (`turnStarted`, `damage`, `heal`, `statusApplied`, `statusTick`, `auraSet`, `mineArmed`, `mineDetonated`, `unitDied`, `battleEnded`); a presentation sequencer that turns events into beats and shows each HP change at its hit frame.
 
 ## Data and magic
 

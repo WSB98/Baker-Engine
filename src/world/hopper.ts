@@ -1,6 +1,7 @@
 import type { Rolls } from '../kernel'
 import { hopChain, type Point2 } from '../nav'
 import { idlePose, REST, type Rabbit } from '../art'
+import { prof } from '../runtime'
 import { between } from './spawner'
 
 export interface HopperOptions {
@@ -106,6 +107,7 @@ export class Hopper {
         for (let i = 1; i <= count && ok; i++) ok = keep(this.along(plan, i), i === count)
         if (ok) {
           this.heading = heading
+          prof.mark('bun.hop')
           return plan
         }
       }

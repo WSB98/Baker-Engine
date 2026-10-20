@@ -15,7 +15,7 @@
 Baker Engine is a web game engine extracted from the owner's games (Churn, 3D; Spellbox, 2D). Start every session with **`docs/ARCHITECTURE.md`**, then the doc for the area you're touching; **`docs/README.md`** indexes them all.
 
 - **`docs/ARCHITECTURE.md`**: locked decisions, the layer table and import rules, contracts, budgets, gates, status, decisions log. Update it when a milestone lands or a decision changes.
-- **`docs/ROADMAP.md`**: milestones (M1 Churn on the engine, M2 the pixel preset, M3 Spellbox rebuilt) and open questions.
+- **`docs/ROADMAP.md`**: milestones (M1 Churn on the engine, M2 the pixel preset, M3 Spellbox keeps its own engine and borrows the renderer-free layers) and open questions.
 - **`docs/modules/<layer>.md`**: the reference for each layer. Read before changing that layer; update in the same change.
 - **`docs/PROVENANCE.md`**: where every file came from. Add a row for anything extracted.
 - **`docs/guides/growing-the-engine.md`**: the process for bringing code into the engine.
