@@ -1,0 +1,10 @@
+{
+  // The pure layers must run unchanged in a Web Worker, a Durable Object, Node, and Vitest.
+  // No DOM lib and no ambient types: touching window, setTimeout, or performance here is a type error.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "types": []
+  },
+  "include": ["src/kernel", "src/math", "src/pixel", "src/nav", "src/physics"]
+}

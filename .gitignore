@@ -1,0 +1,25 @@
+# Dependencies, caches (Vite and Vitest keep theirs under node_modules) and build output
+node_modules/
+dist/
+.vite/
+coverage/
+*.tsbuildinfo
+
+# Secrets and local environment (never committed)
+.env
+.env.*
+!.env.example
+*.local
+
+# Local agent / editor state
+.claude/settings.local.json
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Logs and OS noise
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+desktop.ini

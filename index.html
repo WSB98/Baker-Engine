@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Baker Engine dev pages</title>
+    <style>
+      body { margin: 0; padding: 32px; font: 15px/1.5 system-ui, sans-serif; background: #f6f3ea; color: #1d2333; }
+      h1 { font-size: 20px; margin: 0 0 4px; }
+      p { margin: 0 0 20px; color: #5a6172; }
+      a { color: #2b4fa8; }
+      li { margin: 6px 0; }
+    </style>
+  </head>
+  <body>
+    <h1>Baker Engine</h1>
+    <p>Dev pages: each one exercises engine layers in a real browser. See docs/modules/tools.md.</p>
+    <ul>
+      <li>
+        <a href="dev/stage.html">dev/stage.html</a>: the render layer. Stage (render on demand, orbit, zoom, views),
+        InstancedLayer in sync mode (tiles, bobbing orbs) and ring mode (click bursts), plus the audio mixer.
+        Presets: <code>?view=top&amp;zoom=1.5&amp;freeze=2&amp;capture</code>.
+      </li>
+      <li>
+        <a href="dev/park.html">dev/park.html</a>: the world layers. Central Park around a stand-in board: crowds, dog walkers,
+        frisbee, ducks, a banner plane, ad screens with viewability, Bun the rabbit, and the look-around camera.
+        Presets: <code>?look&amp;yaw=30&amp;quality=low&amp;still&amp;zoom=0.4&amp;t=3&amp;capture</code>.
+      </li>
+      <li>
+        <a href="dev/rabbit.html">dev/rabbit.html</a>: Bun, the Dutch rabbit, on a turntable: hop cycle, idle, coats.
+        Presets: <code>?coat=blue|black|chocolate|tortoise|grey&amp;pose=hop|idle|rest&amp;phase=0.3&amp;yaw=30&amp;t=1&amp;capture</code>.
+      </li>
+    </ul>
+  </body>
+</html>

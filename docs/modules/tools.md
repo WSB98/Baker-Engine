@@ -1,0 +1,54 @@
+# tools: dev pages, verification, gates
+
+How Baker Engine is checked. The rule from ARCHITECTURE.md: a green test suite proves the logic, not what a player sees, so anything visual or audible is also checked in a real browser before it is called done.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `npm install` | Dev dependencies (TypeScript, Vite, Vitest, three and lit as dev copies of the peers). |
+| `npm run typecheck` | Three projects: `tsconfig.json` (browser: every layer plus dev pages), `tsconfig.pure.json` (kernel, math, pixel with **no DOM**: `window` there is a type error), `tsconfig.node.json` (tests, tools, Vite config). |
+| `npm test` | Vitest, every suite in `test/`. |
+| `npm run dev` | Vite on **port 5180** (strict), serving `index.html` (a list of dev pages) and `dev/*.html`. Port 5180 keeps Churn's 5173 free. |
+| `npm run build` | Typecheck, then a production build of the dev pages into `dist/`. |
+| `npm run shot -- <page> [out.png] [query] [--do step]...` | `tools/shot.ts`, below. Output folders are created as needed. |
+
+## The architecture test
+
+`test/architecture.test.ts` reads every `.ts` file under `src/` and fails on:
+1. a file outside the six layer folders;
+2. an import (static, `export ... from`, dynamic `import()`, or side-effect `import 'x'`) of a layer outside the importer's "May import layers" column, or out of `src/`;
+3. a package import a layer is not allowed (the pure layers allow none; `runtime` allows `lit`, `render` allows `three`);
+4. `Math.random`, `Date`, `performance.`, `setTimeout`, `setInterval` or `crypto.` in a pure layer.
+
+The tables (`ALLOWED`, `PACKAGES`, `PURE`) mirror ARCHITECTURE.md's layer table. Change them only together with that doc.
+
+## Dev pages
+
+Each dev page exercises engine layers in a real browser, with URL presets so any state is one link away, and a `window.baker` hook in dev builds for scripted checks.
+
+| Page | Exercises |
+|---|---|
+| `dev/stage.html` | Stage, InstancedLayer (both modes), picking, the frozen clock, audio mixer. Presets `view=top`, `zoom`, `freeze`, `still`, `seed`, `capture`. See `modules/render.md`. |
+
+Conventions, carried from Churn:
+- Every page takes `?capture`, which makes the Stage keep its drawing buffer and mirror each frame into an `<img>`, because headless Chrome does not composite WebGL canvases into screenshots.
+- `?freeze=<seconds>` pins the clock for frame-exact screenshots of any animation.
+- A new layer or feature gets a dev page (or a section of one) before it is called done.
+
+## tools/shot.ts: headless verification
+
+Drives a page in headless Chrome over the DevTools protocol (Node's built-in WebSocket, no dependency) and screenshots it, in real time. Needs the dev server running.
+
+```
+node tools/shot.ts dev/stage.html shots/top.png "view=top&still" --wait 2000
+node tools/shot.ts dev/stage.html --do wait:1500 --do click:700,410 --do "eval:baker.stage.frames" --do shot:shots/burst.png
+```
+
+Steps: `wait:ms`, `click:x,y`, `down`/`move`/`up:x,y`, `drag:x1,y1,x2,y2`, the same with `@` and a page expression for coordinates (`click@:<js>`), `eval:<js>` (prints JSON), `sample:<ms>,<count>,<js>`, `shot:path`. Env: `CHROME` (browser binary; defaults to the Windows Chrome path), `PORT` (default 5180). Events built inside an `eval` need `bubbles: true` to reach window listeners.
+
+## The preview browser (agents in the Claude desktop app)
+
+The app's preview tools read `.claude/launch.json` from the session's project folder. From a Churn session, the M0 verification added a temporary `baker-dev` entry there (`npm --prefix C:/Users/wsb98/.vscode/Baker-Engine run dev`, port 5180) and removed it afterwards. `Baker-Engine/.claude/launch.json` holds the same entry for sessions opened in this folder.
+
+The preview pane can be throttled to a few animation frames a second when it isn't in front, so measure frame counts with a frozen clock or relative to `requestAnimationFrame`'s own rate, not against 60.

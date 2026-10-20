@@ -1,0 +1,234 @@
+# Baker Engine Architecture
+
+Baker Engine is a web game engine in TypeScript. Games are built on it, and it is built out of those games: every module here was extracted from a working game (Churn, Spellbox) rather than designed ahead of one. It runs in the browser on the open web stack (TypeScript, Three.js, Lit, Web Audio), deploys anywhere static files go, and can be wrapped for desktop (Electron) later.
+
+This doc is the source of truth for how the engine is shaped: locked decisions, layers and their rules, the contracts between them, budgets, verification gates, and status. Keep it true: update it when a milestone lands or a decision changes. Plans and milestones are in [`ROADMAP.md`](./ROADMAP.md); where each file came from is in [`PROVENANCE.md`](./PROVENANCE.md); each layer's full reference is in [`modules/`](./modules/).
+
+## Status (2026-10-19)
+
+- **The world layers: a baseline.** Four new layers built at the user's direction for living backdrops with in-world ads: `nav` (pure: path graphs, A*, routes, the hop cycle, flights), `art` (the toon look, rigs, Bun the Dutch rabbit, crowd folk), `world` (crowds, spawning, the backdrop clock, the ad atlas, ad sources, viewability, 3D screens) and `scenes` (Central Park). `Stage.setLook` adds a perspective look-around camera. 51 tests, two new dev pages (`dev/park.html`, `dev/rabbit.html`), all seen in a real browser.
+- **First consumer: Churn.** Churn links the engine (`file:../Baker-Engine`) and loads `scenes` on demand behind its board, with a Backdrop setting (Off, Still, Living) and look-around (the L key). Churn's typecheck, 431 tests and sim stayed green. The rest of M1 (Churn's own copies replaced by engine imports) hasn't started. Packaging and deploy: `guides/using-baker-in-a-game.md`.
+
+- **M0, the repo and the basics: done.** Six layers, 1,870 lines of source, 37 tests, three typecheck projects, an architecture test, one dev page.
+  - Extracted from Churn (commit `f379a80`): the kernel (RNG, hash, draft, the game contract and replay), the OKLCH color math, the Stage, the instanced-layer primitive (new, distilled from five Churn layers), picking, the store, settings persistence, the audio synth, and the screenshot tool.
+  - Extracted from Spellbox (commit `ece72ad`): the fixed-step loop, the profiler, and the pixel-art authoring format (now decoding to palette indices).
+  - New: easing and the tween primitive, the frame clock, the generic `Mixer`.
+  - Verified in a real browser (`dev/stage.html`): three layers in 3 draw calls, picking a click onto the floor, a ring-mode burst frozen mid-animation, the top-down view, and the idle budget (0 frames while idle, 0 while the clock is frozen).
+- **Not yet a consumer.** No game imports Baker Engine yet; Churn and Spellbox still run on their own copies. Switching Churn over is milestone M1 (ROADMAP.md).
+- **Git:** the folder is not yet a git repository. `README.md` has the first-commit steps.
+
+## Locked decisions
+
+| Area | Decision | Why |
+|---|---|---|
+| Origin | **Extract, don't design.** A module enters the engine from a working game, keeps its tests, and the game moves onto it. An abstraction with one user stays in its game. | Engines designed ahead of their games guess the wrong seams. Every Baker module has already shipped in something. |
+| Rules | Game rules are a pure, deterministic reducer: `apply(state, actor, intent) -> { state, events } | refusal`, with a per-viewer `view(state, viewer)`. Randomness is a seeded RNG stored in the state. | The same rules run in a Web Worker, a server Durable Object, Vitest, and a headless sim. Replays, saves, desync checks and server-side verification come free. Proven in Churn. |
+| Saves | The intent log is the save: `{ version, init, log }`. | One format for saves, replays, bug repros and determinism tests. |
+| Rendering | **Three.js only**, `WebGLRenderer`, orthographic camera. 2D is a fixed top-down camera; pixel art will be a preset on the same renderer, not a second renderer. | One GPU stack to learn and optimize. A renderer interface over Canvas 2D and WebGL would keep two backends equal forever, which is where small engines stall. Three is affordable: the full stage dev page is 141 KB gzipped. |
+| Frames | **Render on demand.** The stage renders while something animates and sleeps otherwise; a fixed-step loop is opt-in for continuously simulated games. | A turn-based or menu screen should cost zero GPU at rest. Measured: 0 frames while idle. |
+| Batching | `InstancedLayer` is the batching primitive: one draw call per family of similar things, animated on the GPU from attributes. | Churn wrote this five times by hand (markers, bars, shots, effects, auras). It is the future sprite batcher too. |
+| Color | Authored in OKLCH, converted at the edge to linear RGB (shaders) and CSS (UI) from one palette object. | Perceptually even palettes; the canvas and the HTML never drift (Spellbox's two hand-synced token files did). |
+| UI | Lit 3 web components over the canvas (no UI kit extracted yet). | No virtual DOM fighting the render loop; CSS custom properties theme through shadow DOM. |
+| Sound | Synthesized live from recipes; no audio files for effects. | Zero asset bytes, infinite variation, no license risk. Music is separate and licensed per track. |
+| Package | **One package**, `baker-engine`, layered folders with subpath exports (`baker-engine/kernel`, `/render`, ...) and enforced import rules. Games consume TypeScript source through Vite; there is no build step for the engine. | Splitting into npm packages earns its keep when an outside consumer needs versioned builds. Until then it is ceremony, and a folder move later. |
+| Dependencies | Runtime peers: `three`, `lit`. Nothing else without a recorded reason here. | Every dependency is a liability to update, audit and ship. |
+| License | `UNLICENSED`, private, until the user decides (open question in ROADMAP.md). | Publishing terms are the owner's call. |
+
+## Layers
+
+```mermaid
+flowchart BT
+  kernel[kernel<br/>pure: rules contract, rng, replay]
+  math[math<br/>pure: easing, tweens, color]
+  pixel[pixel<br/>pure: pixel-art format]
+  runtime[runtime<br/>browser: clock, loop, store, settings, profiler]
+  render[render<br/>Three.js: stage, instanced layers, picking]
+  audio[audio<br/>Web Audio: synth, recipes, mixer]
+  math --> pixel
+  math --> runtime
+  runtime --> render
+  math --> render
+  runtime --> audio
+  math --> audio
+  kernel --> game[a game]
+  render --> game
+  audio --> game
+  pixel --> game
+```
+
+Arrows point from a layer to the layers that may use it. Each layer may import exactly the layers in its "May import layers" column (and itself), and only the packages listed:
+
+| Layer | Pure? | May import layers | May import packages | Reference |
+|---|---|---|---|---|
+| `kernel` | yes | (none) | (none) | [modules/kernel.md](./modules/kernel.md) |
+| `math` | yes | (none) | (none) | [modules/math.md](./modules/math.md) |
+| `pixel` | yes | math | (none) | [modules/pixel.md](./modules/pixel.md) |
+| `runtime` | no (browser) | math | `lit` (types) | [modules/runtime.md](./modules/runtime.md) |
+| `render` | no (browser) | runtime, math | `three` | [modules/render.md](./modules/render.md) |
+| `audio` | no (browser) | runtime, math | (none) | [modules/audio.md](./modules/audio.md) |
+| `nav` | yes | math | (none) | [modules/nav.md](./modules/nav.md) |
+| `physics` | yes | math | (none) | [modules/physics.md](./modules/physics.md) |
+| `art` | no (Three.js) | nav, math | `three` | [modules/art.md](./modules/art.md) |
+| `world` | no (browser) | art, nav, physics, render, runtime, math, kernel | `three` | [modules/world.md](./modules/world.md) |
+| `scenes` | no (browser) | world, art, nav, physics, render, runtime, math, kernel | `three` | [modules/scenes.md](./modules/scenes.md) |
+
+**Pure** means: no DOM, no timers, no `Math.random`, no `Date`, no `performance`. A pure layer runs unchanged in a Worker, a Durable Object, Node and Vitest.
+
+**How it is enforced**, two ways, both in `npm run typecheck` and `npm test`:
+1. `test/architecture.test.ts` parses every import in `src/` (static, re-export, dynamic and side-effect) and fails on an import of a layer outside the importer's column, a package a layer may not use, or ambient time and randomness in a pure layer. (Checked against a planted violation on 2026-10-15: it caught all three.)
+2. `tsconfig.pure.json` compiles the pure layers with no DOM library and no ambient types, so `window` or `setTimeout` there is a type error before any test runs.
+
+A new layer is a row in the table above and in the architecture test's `ALLOWED` and `PACKAGES` tables, decided here first.
+
+## Module map
+
+```
+src/
+  kernel/                PURE. The contract every game's rules implement.
+    rng.ts               sfc32 seeded RNG whose state lives in game state; roll, pickWeighted, shuffle
+    hash.ts              stateHash: FNV-1a over JSON, the determinism check
+    draft.ts             draft(): a private mutable deep copy for one reducer call
+    game.ts              GameRules (create, apply, view, version), Applied, SaveFile, LogEntry, replay()
+  math/                  PURE. Small numeric helpers anyone may use.
+    ease.ts              easing curves (outBack for a chosen overshoot), the Tween primitive (start + seconds on any clock), nearestAngle
+    color.ts             OKLCH -> linear RGB and CSS; palette -> CSS custom properties
+  pixel/                 PURE. Pixel art as data.
+    format.ts            glyph rows <-> IndexedImage (Uint8Array palette indices); Spellbox's geometry form
+  runtime/               BROWSER, no renderer.
+    clock.ts             FrameClock: the presentation clock, freezable
+    loop.ts              FixedStep (pure accumulator) and FixedLoop (requestAnimationFrame shell)
+    store.ts             Store<S> and StoreController (Lit)
+    persisted.ts         Persisted<T>: validated settings in localStorage; pick, defined
+    profiler.ts          Profiler: scope timers, counters, percentiles, budgets, DevTools tracks
+  render/                THREE.JS.
+    stage.ts             Stage: renderer, ortho camera, render on demand, views, orbit, zoom, shift, hooks, capture
+    instanced-layer.ts   InstancedLayer: one draw call per family; sync and ring modes
+    picking.ts           rayAt, pickGround
+    look.ts              LookRig: a perspective look-around camera a Stage can render through (setLook)
+    seat.ts              SeatRig: a perspective seat at a board (orbit, tilt, lean, eased), framed inside a UI's insets
+  nav/                   PURE. Where things go and how they move.
+    graph.ts             PathGraph, adjacency, nearestNode, findPath (A*)
+    route.ts             Route (a polyline by distance travelled), ellipseLoop
+    motion.ts            hopPose (keyframe tables), flight (a thrown arc)
+  art/                   THREE.JS. Characters built in code.
+    toon.ts              toonLook, toon(): the house toon surface and its ink outline, with GLSL hooks
+    rig.ts               assemble, ellipsoid, Rig, hinge: many pieces, one geometry, posed by part
+    rabbit.ts            Bun, the Dutch rabbit; idlePose; coats
+    crowd.ts             crowdArt: people, dogs, ducks for instanced crowds, animated in the vertex shader
+  world/                 BROWSER. Living backdrops and in-world ads.
+    backdrop.ts          BackdropClock, Liveliness
+    crowd.ts             Crowd, member
+    spawner.ts           Spawner, pedestrians, walk, seeded roll helpers
+    hopper.ts            Hopper: a rabbit's sit-and-hop life
+    ads.ts               AdAtlas, AdSource, fillFrom, Viewability, IAB thresholds
+    house.ts             HOUSE and BRANDS creatives painted in code; houseAds, parkBrands
+    screens.ts           Billboards, brandedBoxes, screenMaterial
+  scenes/                BROWSER. Ready-made worlds around a play area.
+    central-park.ts      CentralPark
+    props.ts             trees, lamps, benches, the plane, paths, grass, water, windows, blob shadows
+  audio/                 WEB AUDIO.
+    recipe.ts            the recipe model (tone, noise, FM, strike layers), scale(), materials
+    modal.ts             renderStrike: modal synthesis of struck resonators
+    engine.ts            AudioEngine: buses, limiter, room reverb, voice cap, layer rendering
+    mixer.ts             Mixer<S>: a game's sound table, settings, unlock, lookahead, throttles
+dev/                     dev pages that exercise layers in a real browser (index.html links them)
+test/                    Vitest: architecture, kernel (with the tally fixture game), math, pixel, runtime, render, audio
+tools/shot.ts            headless Chrome driver: steps, evals, screenshots
+```
+
+## Contracts
+
+### Game rules (kernel)
+
+```ts
+interface GameRules<Init, State, Actor, Intent, Event, Reason, Viewer, View> {
+  readonly version: number
+  create(init: Init): State
+  apply(state: State, actor: Actor, intent: Intent): Applied<State, Event, Reason>
+  view(state: State, viewer: Viewer): View
+}
+type Applied<S, E, R> = { ok: true; state: S; events: readonly E[] } | { ok: false; reason: R }
+interface SaveFile<Init, Actor, Intent> { version: number; init: Init; log: readonly [Actor, Intent][] }
+replay(rules, save): State   // throws on a version mismatch or a refused entry, naming it
+```
+
+Invariants every game keeps (tested for Churn and for the `tally` fixture):
+- `apply` never throws on bad input and never mutates its input. A refusal is a value.
+- State is plain JSON data: no classes, Maps, functions, or `undefined` holes. It must cross `postMessage` and a database unchanged.
+- All randomness is the seeded RNG inside the state. Time enters only as intents from the host (Churn's `tick` and `advance`).
+- `view` hides what the viewer may not see, the RNG state always.
+- Events are public: anything in an event may be shown to every viewer.
+
+### Presentation
+
+- The client never re-derives rules. It renders the latest view and animates the events the reducer returned (Churn's presenter contract: the view is the truth, animate toward it, events add flourishes).
+- Everything that animates reads one `FrameClock`, through `stage.now()` on the CPU and `stage.uniforms.uTime` on the GPU. Freezing the clock pins every animation at once.
+- The stage renders on demand. Anything that changes the scene calls `stage.wake(until)`; layers do it for you.
+
+### Rendering (render)
+
+- A `Stage` owns the renderer, scene, camera and loop. Its options take the game's look (background, view, limits); nothing game-specific is built in.
+- Draw families of things through `InstancedLayer`: `sync(items)` for things that mirror state, `emit(item, seconds)` for fire-and-forget effects animated on the GPU from the built-in `aSpan` attribute.
+
+### Sound (audio)
+
+- A game defines a sound table `{ name: (rand, ...params) => Recipe }` and plays through one `Mixer`. Parameters are type-checked against each recipe.
+
+## Performance budgets
+
+| Budget | Target | Measured (2026-10-15) |
+|---|---|---|
+| Idle GPU | 0 frames rendered when nothing changes | 0 frames over 1.5 s idle; 0 while frozen with ambient on |
+| Draw calls | one per `InstancedLayer`, whatever its instance count | 3 layers, 3 calls, 1,912 triangles (`dev/stage.html`) |
+| Bundle | a Three.js page with the render and audio layers under 160 KB gzipped | 141 KB (`dev/stage.html`, Vite build) |
+| Pure layers | no allocation-heavy work per frame; `draft` is a JSON round trip, so measure before using it at 60 Hz on large state | not yet measured outside Churn |
+
+## Verification gates
+
+Done is decided by these, not by judgment:
+1. `npm run typecheck`: three projects clean (browser, pure layers with no DOM, Node-side tests and tools).
+2. `npm test`: every suite green, including the architecture test.
+3. **Seen in a real browser** for anything visual or audible: the dev page that exercises it, checked by a person or by an agent through the preview browser or `tools/shot.ts`. If that wasn't possible, say so.
+4. **A consumer still passes its own gates** when an engine change affects it (M1 onward): Churn's typecheck, tests and `npm run sim`.
+
+## Decisions log
+
+- **2026-10-19 (facing):** `nav` gains `facing.ts`: `headingTo` and `Facings`, bodies turning to face a target or a heading and back to rest, closed form from the last look. Churn's pieces face what they strike with it. `SeatRig.frame` ignores a free area under a fifth of the screen. The park keeps Bun 1.1 m from the camera.
+
+- **2026-10-19 (physics, and Bun in sight):** a new pure layer, `physics` (`bakeFlight`, `sampleFlight`): a throw simulated once (gravity, drag, a rocket kick, bounces, a body that leans along its path and rights itself to land) and played back from samples, solved to land exactly on its mark. Churn bakes one per piece fired out of its table's silos. `Hopper` takes `seen` and `home`; the park passes a camera-based `seen` and a new top-level `table` option (moved from `tree.table`), and Bun is 45 cm, not 85. It had been starting behind Churn's seat beside a path, where no burst was allowed, so it never moved and never showed.
+
+- **2026-10-19 (the tree, seen from the seat):** Churn's rough patches after the great tree.
+  - The tree gained a low `bough` that hangs leaves into a seat's view, root flare, and a thin outline.
+  - Its leaf shade lies on the lawn, and `dapple(geometry)` lays it on what stands under it.
+  - Cameras above the canopy cut it away (`uCut` collapses rig part 1).
+  - Shaken leaves fall to eye height fast, then flutter, rest on `table` or the lawn, and fade. `shakeTree` returns when they're gone.
+  - `Viewability` takes `blockers()` (scenery as balls); the park gives it trees, the great tree and passers-by.
+  - The near pair keeps its 17 degrees down when it steps out.
+  - `SeatRig` takes `showcase` points for circling.
+
+- **2026-10-19 (a site and a great tree):** `CentralPark` takes `site` (the play area anywhere in the park, turned to its seat) and `tree` (a great tree whose canopy hangs over it, `shakeTree`). `players` went: Churn dropped its opponent figure. `ToonLook` gained `uLocal` and the `local()` helper, so place-patterned hooks hold under a moved or scaled scene; that fixed the grass and pond Churn's scaling had broken.
+
+- **2026-10-19 (a park at a game's scale):** `CentralPark` takes `scale` (world units per meter, its fog with it) and `players` (people standing at the play area, `showPlayers`). Its near pair is placed by angle from the seat. A billboard's frame border is proportional on small signs. `SeatRig` takes `near`. All for Churn's board becoming a table-top set on a stone table in the park.
+
+- **2026-10-19 (the seat as a default view):** `SeatRig` gained `circle(rate)` (a framed showcase turn for start menus). Its distance and lens center now ease. `frame` centers the points' projected outline instead of the pivot. Tests in `test/render.test.ts`.
+
+- **2026-10-19 (ads for the seat):** for Churn's playable perspective view. `CentralPark` takes a `seat` and lays its inventory out for it: every board aimed at the eye (`Board.tilt`, `aim`), a near pair of low boards in the playing view, the edge boards moved off the view's center column, sightlines kept clear of trees. `Viewability` takes away HUD occluders (`ScreenRect`). `houseAds` can exclude the game it's shown in. The atlas grew to 4 x 5. Tests: `test/world.test.ts`, "Seen from a seat".
+
+- **2026-10-19 (Bun rebuilt):** the rabbit moved onto an SDF pipeline (`art/sdf.ts`: smooth-min fused primitives, a cube-sphere shrink-wrap, normals from the field), the rig gained two-bone blending (`aBlend`), and `toon` gained a post-lighting `after` hook. 2,664 triangles and 21 ms to build at mid; gates in `test/sdf.test.ts`. The mesher lives in `art`, not `math`, since its output is a Three geometry and it has one user; the research doc's rule (extract when a second creature shares it) still governs anything more general.
+
+- **2026-10-19 (the world layers):**
+  - `nav`, `art`, `world` and `scenes` were built in the engine first, at the user's direction, rather than extracted from a game: a departure from "extract, don't design", made because the user wants these to serve several games (and the studio's ads) from the start. Churn consumed them the same day, behind its board, so they have one real user. Each stayed small; nothing was generalized beyond what the park uses.
+  - `Stage.setLook(rig)` and `activeCamera`: a perspective look-around camera beside the orthographic one. A Stage contract change, approved by the user. `orbit` turns the rig's head while it's set.
+  - Motion is closed-form wherever it can be (routes by distance, keyframed hops, `flight` arcs), on a `BackdropClock` that only advances while living. A still backdrop costs zero idle frames; measured in Churn.
+  - No physics or navmesh library: authored path graphs and analytic arcs cover every actor (sizes and licenses compared in `research/world-systems.md`).
+  - In-world ads: house creatives and invented brands painted in code, a source chain with no ad-blocker detection, IAB/MRC Intrinsic In-Game 2.0 viewability. Google creatives can't be drawn on 3D surfaces (cross-origin iframes, and policy): Churn's `docs/research/in-world-ads.md`.
+  - Packaging: games consume the engine's TypeScript source through a `file:` link today, with `resolve.dedupe`, `server.fs.allow` and a `paths` map for three's types; `"sideEffects": false` added. A git dependency pinned to a tag replaces the link once this folder is a repository.
+
+- **2026-10-15 (M0):**
+  - The engine is named Baker Engine and lives in its own repository, `C:\Users\wsb98\.vscode\Baker-Engine` (the user's call).
+  - One package with subpath exports instead of a workspace of packages (see Locked decisions).
+  - `InstancedLayer` replaces five hand-written Churn layers with one spec-driven primitive; ring mode gets a built-in `aSpan` (start, seconds) attribute instead of each layer packing its own start time.
+  - The Stage drops everything game-specific from Churn's version: lights, palette, board framing (now `fit(radius)`), the start menu's circling (now `turn(rate)` and `setShift(fraction)`), the single `onFrame`/`onRendered` slots (now hook sets), and the module-global time uniform (now `stage.uniforms`). It gains `dispose()` and a built-in capture mirror.
+  - Fixed while extracting: a frozen clock inside an animation kept Churn's stage rendering at the display rate forever (measured 72 fps for nothing); Baker's renders one frame and sleeps. `FixedStep` counts 5 catch-up ticks where Spellbox's float drift counted 4. `Stage.dispose()` releases the WebGL context (Churn's Stage had no dispose, so its compendium viewer's second Stage leaks).
+  - A doc-against-code audit after M0 found 13 discrepancies, none in the API; all were fixed the same night, including `tools/shot.ts` failing on a missing output folder and the architecture test missing side-effect imports.
+  - Not extracted yet, on purpose: Churn's `Authority`, `Room` and server (they need the `GameRules` interface wired through, with Churn as the consumer: M1), Churn's piece kit and presenter, Spellbox's renderer and editors (they need the pixel preset: M2). See ROADMAP.md.

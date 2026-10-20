@@ -1,0 +1,43 @@
+{
+  "name": "baker-engine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Baker Engine: a web game engine in TypeScript, extracted from the games built on it.",
+  "license": "UNLICENSED",
+  "type": "module",
+  "exports": {
+    "./kernel": "./src/kernel/index.ts",
+    "./math": "./src/math/index.ts",
+    "./pixel": "./src/pixel/index.ts",
+    "./runtime": "./src/runtime/index.ts",
+    "./render": "./src/render/index.ts",
+    "./audio": "./src/audio/index.ts",
+    "./nav": "./src/nav/index.ts",
+    "./physics": "./src/physics/index.ts",
+    "./art": "./src/art/index.ts",
+    "./world": "./src/world/index.ts",
+    "./scenes": "./src/scenes/index.ts"
+  },
+  "sideEffects": false,
+  "scripts": {
+    "dev": "vite",
+    "build": "npm run typecheck && vite build",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tsconfig.pure.json && tsc --noEmit -p tsconfig.node.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "shot": "node tools/shot.ts"
+  },
+  "peerDependencies": {
+    "lit": "^3.3.3",
+    "three": "^0.186.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "@types/three": "^0.186.0",
+    "lit": "^3.3.3",
+    "three": "^0.186.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.4",
+    "vitest": "^5.0.3"
+  }
+}

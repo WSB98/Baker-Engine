@@ -1,0 +1,109 @@
+# render: Stage, InstancedLayer, picking
+
+`baker-engine/render` · browser, Three.js · `src/render/` · tests: `test/render.test.ts` · dev page: `dev/stage.html`
+
+The engine draws with Three.js `WebGLRenderer` and an orthographic camera. 3D and 2D are the same renderer: a three-quarter view (`ISO`) for 3D scenes, a fixed straight-down camera (`TOP`) for 2D, and, in M2, a pixel preset on top of `TOP` (integer-scaled virtual resolution, indexed sprites). There is deliberately no renderer abstraction over Canvas 2D: see ARCHITECTURE.md, "Locked decisions".
+
+## Stage
+
+```ts
+const stage = new Stage(canvas, {
+  background: [0.95, 0.03, 230],          // OKLCH; null for a transparent canvas
+  view: ISO,                               // or TOP for 2D
+  pitch: [(35 * Math.PI) / 180, TOP.pitch], // orbit limits, radians
+  zoom: [0.5, 6],
+  pixelRatioCap: 2,                        // 1 is cheap, 2 is crisp
+  capture: false,                          // dev pages: mirror frames for headless screenshots
+})
+stage.fit(6.2)                             // at zoom 1, the view's short side spans this radius
+stage.scene.add(...lights, layer.mesh)
+```
+
+### Render on demand
+
+The stage renders only while something is happening. Anything that changes the scene calls `stage.wake(until)`: render at least one frame, and keep rendering until `until` on the stage clock. When nothing is busy the animation loop stops and the GPU idles at **zero frames** (measured in `dev/stage.html`). `InstancedLayer` calls `wake` for you; game code calls it after moving things itself.
+
+- `setAmbient(on)`: ambient motion (idle sways, bobbing) keeps a low frame rate (default 30 fps) going while nothing else animates, and sets `uniforms.uAmbient` to 1 so shaders can gate their idle motion on it.
+- `setFrameCap(fps)`: at most this many frames a second while busy; 0 is the display's rate.
+- `freeze(t)` / `freeze(null)`: pin the clock. A frozen stage renders one frame and sleeps, since nothing can move; anything that changes the scene wakes it for one more.
+
+### One clock, two sides
+
+`stage.now()` is the CPU's time (seconds, from the stage's `FrameClock`), and `stage.uniforms.uTime` carries the same time to every shader on the stage. `uniforms` is a shared object: put `stage.uniforms.uTime` into a material's uniforms (layers do it automatically) and it updates with every frame. A tween started on the CPU and an effect started on the GPU at the same moment stay in step.
+
+### Camera
+
+- `setView(angles, { zoom, animate })`: glide to `ISO`, `TOP`, or any `{ pitch, yaw }`, turning the short way round.
+- `orbit(dYaw, dPitch)`: drag the camera around its target, pitch clamped to the limits.
+- `setZoom(z)`, `zoomBy(factor)`: orthographic zoom, clamped.
+- `turn(rate)`: a turntable (radians a second); 0 stops, keeping the angle reached. Off under `prefers-reduced-motion`.
+- `setShift(fraction, animate)`: slide the target sideways by a fraction of the view's width, leaving room for UI (Churn's start menu puts the board right of center). It shifts the frustum, not the camera, so the viewing angle never changes.
+- `angles`: the current pitch and yaw, spin included.
+- `setLook(rig | null)`: render through a `LookRig` (`look.ts`) instead of the orthographic camera: a perspective camera standing at `rig.eye` and turning its head, for "standing in the middle of the room". While set, `orbit` turns the head (grabbing the world: it turns with the drag). `activeCamera` is whichever camera frames render through; pass it to anything that measures the view (viewability, picking). Added 2026-10-19, with the user's go-ahead for a Stage contract change; nothing changes for a stage that never sets a rig.
+- `SeatRig` (`seat.ts`): a perspective seat at a board, for a view you can play from (Churn's Stage renders through it; Baker's Stage still takes a `LookRig`).
+  - **Motion:** horizontal input orbits the seat round a pivot within yaw limits, vertical input tilts the head, `zoomBy` leans in and out, and `home()` sits back. Every input moves a target the camera eases toward, and `update(dt)` returns whether it's still easing, so a render-on-demand loop keeps drawing until it settles.
+  - **Framing:** `frame(width, height, insets)` bisects for the nearest distance at which the `frame` points fit the screen minus the UI's insets. It lens-shifts the image (`setViewOffset`) so the points' projected outline, not the pivot, is centered in that area. A board's near side projects larger than its far side, so centering the pivot left room unused above the far edge: centering the outline made Churn's board about 15% bigger on desktop. Four alternating passes of bisect and recenter converge. The board fills the gap between a HUD's bars at any aspect ratio without the view tilting to get there. Distance and lens center ease like every other input, so a HUD that changes height glides the board rather than popping it.
+  - **Clip planes:** `near` and `far` options. Churn's park is drawn 14.3 times larger than meters, so it uses 0.5 and 4000 for depth precision across the bigger world.
+  - **Showcase:** `circle(rate)` turns the seat round the pivot with no orbit limits, for a start menu. While it's set, `frame` fits the points at eight angles of the turn, so the board stays clear of a menu card at every angle. A free area under a fifth of the screen's width or height (UI over most of it) is ignored, and the whole screen is framed, rather than backing the seat off as far as it goes. `showcase` (option) is what it fits instead, when the showcase should show more than play needs: Churn's is the table top's edges as well as the board. `home()` comes back the short way, dropping whole turns.
+  - **Tests:** in `test/render.test.ts`.
+
+### Hooks, metrics, teardown
+
+- `onFrame(fn)`: runs before each render with the stage time: where CPU tweens move objects. Returns its remover.
+- `onRendered(fn)`: runs after each render: metrics, captures. Returns its remover.
+- `frames`, `renderMs`, `drawn` (`{ calls, triangles }` of the last frame): a metrics readout's source.
+- `dispose()`: stops the loop, disconnects the resize observer, removes the capture mirror, frees Three's resources and releases the WebGL context (`forceContextLoss`; browsers cap live contexts per page).
+
+## InstancedLayer: the batching primitive
+
+One draw call for any number of similar things. A layer is an `InstancedMesh` over one geometry, with a `ShaderMaterial` and per-instance attributes you name. It works in one of two modes.
+
+```ts
+const bars = new InstancedLayer<Bar, 'aPos' | 'aFill'>(stage, {
+  mode: 'sync',                            // mirror a list
+  geometry: new PlaneGeometry(1, 0.1),
+  capacity: 64,
+  attributes: { aPos: 3, aFill: 1 },       // name -> floats per instance (1..4)
+  vertexShader, fragmentShader,            // declare uTime and your attributes
+  uniforms: { uColor: { value: ... } },
+  material: { depthTest: false },          // default: transparent, depth writes off
+  renderOrder: 2,
+  write: (bar, i, a) => {                  // called once per item; write into the attributes, no allocation
+    a.aPos.setXYZ(i, bar.x, bar.y, bar.z)
+    a.aFill.setX(i, bar.hp / bar.max)
+  },
+})
+stage.scene.add(bars.mesh)
+bars.sync(currentBars)                     // every update: the layer shows exactly these
+```
+
+```ts
+const bursts = new InstancedLayer<Burst, 'aAt'>(stage, { mode: 'ring', ... })
+bursts.emit({ at }, 0.7)                   // play for 0.7 s from now; or emit(item, seconds, at)
+```
+
+- **Sync mode** (`sync(items)`): the layer mirrors a list, rewriting every instance and setting the drawn count. For things that follow state: health bars, shields, highlighted tiles, sprites.
+- **Ring mode** (`emit(item, seconds, at?)`): fire and forget. Each emit takes the next slot in a ring and stamps its start and duration into the built-in `aSpan` attribute (a `vec2`); the vertex shader computes `t = (uTime - aSpan.x) / aSpan.y` and animates from it, so nothing runs per frame on the CPU. The layer keeps the stage awake until the effect ends. When the ring is full the oldest is overwritten: size `capacity` for the busiest moment. `clear()` empties it.
+- Calling the other mode's method throws, naming the right one.
+- `frustumCulled` is off: instances are placed by attributes the CPU's bounding box never sees.
+
+Shader contract: the layer always provides `uniform float uTime` and, in ring mode, `attribute vec2 aSpan`; your GLSL declares them along with your own attributes. End fragment shaders with `#include <colorspace_fragment>` so colors match the rest of the scene.
+
+**Why it exists:** Churn hand-wrote this five times (tile markers, health bars, strike bolts, ultimate effects, shield bubbles), each with its own capacity, attribute packing, start-time convention and wake call. The pattern was identical; only the geometry, attributes and shaders differed. A layer spec is just those differences. It is also the planned sprite batcher for the pixel preset.
+
+## Picking
+
+- `rayAt(camera, canvas, clientX, clientY)`: a `Raycaster` from the camera through a pointer position.
+- `pickGround(ray, y = 0)`: where that ray meets the horizontal plane at height `y`, or null. Picking a floor is one plane test, not a raycast against every tile.
+
+For meshes, raycast the returned ray against them as usual (Churn's piece layer maps an instance id back to a piece).
+
+## The dev page
+
+`dev/stage.html` (run `npm run dev`, open `http://localhost:5180/dev/stage.html`): an 8x8 floor (sync layer, opaque), bobbing orbs (sync layer, gated on `uAmbient`), and click bursts (ring layer, transparent) with a struck-plate sound through the audio mixer. Buttons switch views and ambient motion; the readout shows frame rate (or "idle"), draw calls, triangles and submit time. Presets: `?view=top`, `?zoom=1.5`, `?freeze=2`, `?still`, `?seed=7`, `?capture`. `window.baker` exposes `stage`, `tiles`, `orbs`, `bursts`, `mixer` in dev builds.
+
+Verified 2026-10-15 in the preview browser: 3 layers in 3 draw calls; a click at the screen's center picked the floor at (-0.06, 0.1, 0.08); a burst frozen 0.3 s in drew its ring at the click; `?view=top` gave a pitch of 89.9 degrees and a flat checkerboard; 0 frames over 1.5 s idle and 0 while frozen with ambient on.
+
+## Not here yet
+
+The pixel preset (M2), a sprite atlas and texture loading, post-processing, glTF loading, a camera rig for perspective scenes, input gestures (Churn's orbit, pinch and drag-threshold handling in its `input.ts` are the source; M1).

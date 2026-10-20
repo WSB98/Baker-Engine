@@ -1,0 +1,12 @@
+export {
+  InstancedLayer,
+  type AttributeSizes,
+  type LayerHost,
+  type LayerSpec,
+  type RingSpec,
+  type SyncSpec,
+} from './instanced-layer'
+export { LookRig, type LookOptions } from './look'
+export { pickGround, rayAt } from './picking'
+export { NO_INSETS, SeatRig, type Insets, type SeatOptions } from './seat'
+export { ISO, Stage, TOP, type CameraAngles, type Point3, type StageOptions } from './stage'

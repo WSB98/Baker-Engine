@@ -1,0 +1,11 @@
+{
+  // Node-side code: tests, tools, and the Vite config. Browser code never sees Node types.
+  // DOM stays in the lib because tests import the browser layers to check their pure parts
+  // (layer bookkeeping, recipes) in Node; nothing here may call DOM APIs at runtime.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["node"]
+  },
+  "include": ["test", "tools", "vite.config.ts"]
+}

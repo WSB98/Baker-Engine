@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Baker Engine: Bun</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #e8eef0; font: 13px/1.4 system-ui, sans-serif; }
+      body.capture { background: transparent; }
+      canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+      #panel { position: fixed; top: 12px; left: 12px; padding: 8px 10px; border-radius: 8px; background: rgb(255 255 255 / 0.85); color: #1d2333; }
+      #panel button { font: inherit; margin: 0 4px 0 0; }
+      body.capture #panel { display: none; }
+    </style>
+  </head>
+  <body>
+    <canvas id="stage"></canvas>
+    <div id="panel"><button data-pose="hop">Hop</button><button data-pose="chain">Run</button><button data-pose="idle">Idle</button><button data-pose="groom">Wash</button><button data-pose="rest">Rest</button><button id="turn">Turntable</button> <span id="readout"></span></div>
+    <script type="module" src="./rabbit.ts"></script>
+  </body>
+</html>
