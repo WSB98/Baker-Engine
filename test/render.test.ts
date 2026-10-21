@@ -1,5 +1,7 @@
 import { PlaneGeometry, type ShaderMaterial, Vector3 } from 'three'
 import { describe, expect, test } from 'vitest'
+import { BoxGeometry } from 'three'
+import { assemble } from '../src/art'
 import { InstancedLayer, type LayerHost, SeatRig } from '../src/render'
 
 /** A stage stand-in: a settable clock that records how long it was asked to keep rendering. */
@@ -68,6 +70,19 @@ describe('InstancedLayer', () => {
   test('a layer refuses the other mode\'s call', () => {
     const layer = new InstancedLayer(host(), { mode: 'sync', geometry: new PlaneGeometry(), capacity: 1, attributes: {}, ...SHADERS, write: () => {} })
     expect(() => layer.emit({}, 1)).toThrow(/ring-mode/)
+  })
+})
+
+describe('ink normals', () => {
+  test('meet at a box corner, so an outline pushed along them closes round it', () => {
+    const g = assemble([{ geometry: new BoxGeometry(2, 2, 2), part: 0, color: '#fff' }])
+    const pos = g.attributes.position!
+    const ink = g.attributes.aInk!
+    for (let i = 0; i < pos.count; i++) {
+      // Every vertex of a box is a corner, shared by three faces: its ink normal points out along the diagonal.
+      const expected = [pos.getX(i), pos.getY(i), pos.getZ(i)].map((v) => Math.sign(v) / Math.sqrt(3))
+      expect([ink.getX(i), ink.getY(i), ink.getZ(i)].map((v, k) => Math.abs(v - expected[k]!))).toEqual([expect.closeTo(0, 5), expect.closeTo(0, 5), expect.closeTo(0, 5)])
+    }
   })
 })
 

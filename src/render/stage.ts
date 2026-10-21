@@ -1,6 +1,6 @@
 import { Color, NeutralToneMapping, OrthographicCamera, Scene, WebGLRenderer, type Camera, type Object3D, type ToneMapping } from 'three'
 import { nearestAngle, oklchToLinear, progress, type Oklch, type Tween } from '../math'
-import { divisor, FrameClock, prof, RefreshMeter } from '../runtime'
+import { divisor, due, FrameClock, prof, RefreshMeter } from '../runtime'
 
 /** Camera angles in radians: pitch above the ground plane, yaw around the vertical axis. */
 export interface CameraAngles {
@@ -398,8 +398,7 @@ export class Stage {
     const urgent = busy !== null || this.dirty !== null || this.wasBusy
     const hz = 1 / period
     const n = urgent ? divisor(hz, this.frameCap) : Math.max(divisor(hz, this.frameCap), divisor(hz, this.ambientFps))
-    // Half a refresh of slack: timestamps wobble, and a frame due on this refresh must not slip to the next.
-    if (t - this.lastVsync < (n - 0.5) * period) return
+    if (!due(t, this.lastVsync, n, period)) return
     this.lastVsync = t
     this.render(now, busy ?? this.dirty ?? (this.wasBusy ? 'settle' : 'ambient'))
   }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { cadence, divisor, FixedStep, FrameClock, Profiler, RefreshMeter, Store } from '../src/runtime'
+import { cadence, divisor, due, FixedStep, FrameClock, Profiler, RefreshMeter, Store } from '../src/runtime'
 
 describe('FixedStep', () => {
   test('runs whole ticks and carries the remainder as alpha', () => {
@@ -73,6 +73,15 @@ describe('pacing', () => {
     expect(divisor(60, 240)).toBe(1)
   })
 
+  test('every refresh is always due; slower rates wait their turn, with half a refresh of slack', () => {
+    const period = 1 / 144
+    // A callback that comes early after a late one still renders when the target is every refresh.
+    expect(due(10 + period * 0.3, 10, 1, period)).toBe(true)
+    // Every fifth refresh (28.8 on 144 Hz): not on the fourth, yes on the fifth, even a little early.
+    expect(due(10 + period * 4, 10, 5, period)).toBe(false)
+    expect(due(10 + period * 4.6, 10, 5, period)).toBe(true)
+  })
+
   test('the refresh meter finds the period through stalls and wobble, and starts over after a pause', () => {
     const meter = new RefreshMeter()
     expect(meter.hz).toBe(60)
@@ -123,7 +132,7 @@ describe('Profiler', () => {
     expect(snap.over).toEqual(['update'])
   })
 
-  test('marks count as events per frame, and the report fits in a line', () => {
+  test('marks read as events a second, counters per frame, and the report fits in a line', () => {
     const p = new Profiler()
     p.mark('park.throw')
     p.setEnabled(true)
@@ -135,7 +144,8 @@ describe('Profiler', () => {
       p.frame()
     }
     const r = p.report()
-    expect(r.counters['mark:park.throw']).toBe(0.5)
+    // One throw every other frame: half the frame rate, whatever that was in this test's run.
+    expect(r.marks['park.throw']).toBeCloseTo(r.fps / 2, 0)
     expect(r.counters['why:ambient']).toBe(1)
     expect(r.top.map(([scope]) => scope)).toContain('park.walkers')
     expect(JSON.stringify(r).length).toBeLessThan(600)

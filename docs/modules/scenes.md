@@ -50,3 +50,18 @@ The near pair is placed by angle from the seat: 27 degrees either side, 17 below
 - Each scene instance builds its own geometry; two stages showing parks would build two.
 - No time of day or weather yet; `toonLook` is the hook (light, shade, fog).
 - Walkers don't avoid each other or the rabbit; they keep to their own lanes.
+- From the 2026-10-20 audit (Churn's `docs/research/visual-performance-pass.md`, Phase 3), fixed the same day:
+  - **Boards and their frames:** every framed board stands on a rig of two legs against the back of its frame, leaning with the board. Rooftop boards stand on their roofs with a catwalk, and none hangs in the air past a roof's edge. The boards' flicker is fixed too.
+  - **The plane and banner:** the plane banks into its turn at 22 m/s, and the banner reads the right way round from behind.
+  - **Walkers:** their feet stay planted, with the hips sinking as the legs spread and the swinging foot lifting. They grow in and out over 2 m at the gates, and dogs face along their own stretch of path.
+  - **Blob shadows** lie on the paths without cutting feet, fade with the fog, and scale with their member.
+  - **The bench** has a backrest on uprights that rise from its legs. **Leaves** ease from 2.2 m/s to a 0.3 m/s flutter.
+  - **Going still,** the park finishes a throw and a run of hops first (`setLiveliness` returns how long that takes).
+  - **Ink outlines** on props stay closed round hard edges (`smoothInk`).
+  - **The great tree** showed only its root flare until something shook it (a NaN in the crown's pose); now it stands whole.
+  - **The seams** (the hop chain, Bun's turn and idle, route corners, the frisbee) are fixed.
+  - Tests are in `test/loops.test.ts` and `test/render.test.ts`.
+- Still open:
+  - Ink is a fixed width in object units, so it thins under a pixel on distant trees and shimmers. Constant-pixel ink, or none past a distance, would fix it.
+  - The crowd's shirt, frisbee, plane and picnic colors sit in Churn's team hue bands.
+  - Leaves rest at the table's top or the lawn, not on what's actually under them. Nothing shakes the tree today (Churn dropped the shake on 2026-10-19), so they never fall.

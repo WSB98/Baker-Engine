@@ -1,4 +1,4 @@
-import { BoxGeometry, CircleGeometry, Color, ConeGeometry, DoubleSide, Euler, Group, InstancedMesh, Matrix4, Mesh, PlaneGeometry, Vector2, Vector3, type BufferGeometry, type Camera, type IUniform } from 'three'
+import { BoxGeometry, CircleGeometry, Color, ConeGeometry, DoubleSide, Euler, Group, InstancedMesh, Matrix4, Mesh, PlaneGeometry, Quaternion, Vector2, Vector3, type BufferGeometry, type Camera, type IUniform } from 'three'
 import { crowdArt, hinge, Rabbit, Rig, toon, toonLook, type Coat, type ToonLook } from '../art'
 import { seedRng, type Rolls } from '../kernel'
 import { prof } from '../runtime'
@@ -8,6 +8,7 @@ import {
   AdAtlas,
   BackdropClock,
   Billboards,
+  frameBack,
   brandedBoxes,
   BRANDS,
   between,
@@ -270,6 +271,8 @@ export class CentralPark {
   } | null = null
   /** What can hide a board and never moves, as balls in the park's own meters: trees and the great tree's trunk. */
   private readonly solid: Blocker[] = []
+  /** `solid` and the canopy's balls in world space, for the park's world matrix they were taken under. */
+  private still: { matrix: Matrix4; solid: Blocker[]; canopy: Blocker[] } | null = null
   /** The camera last drawn with, and what covers its screen: where Bun can be seen. */
   private camera: Camera | null = null
   private readonly occluders: () => readonly ScreenRect[]
@@ -364,7 +367,7 @@ export class CentralPark {
       if (trees.some((t) => Math.hypot(t.x - p.x, t.z - p.z) < 3.4)) continue
       trees.push({ ...p, yaw: between(this.rolls, 0, 6.28), scale: between(this.rolls, 0.8, 1.35) })
     }
-    const leaves = toon({ look, vertexColors: true, ink: ink(0.06) })
+    const leaves = toon({ look, vertexColors: true, ink: ink(0.06), smoothInk: true })
     const greens = ['#8fc07c', '#a3cc87', '#7fb37a', '#b3d38f'].map((c) => new Color(c))
     this.world.add(...placeAll(treeGeometry(), [leaves.surface, leaves.ink], trees, (i) => greens[i % greens.length]!.toArray() as [number, number, number]))
     // Turned and scaled as placeAll places them.
@@ -391,6 +394,7 @@ export class CentralPark {
         vertex: { head: 'uniform float uCut;', body: 'if (uCut > 0.5 && aPart > 0.5) p = vec3(0.0);' },
         // Thin: it stands close to the seat, where a park tree's outline would read as a slab.
         ink: ink(0.008),
+        smoothInk: true,
       })
       const meshes = [new Mesh(geometry, great.surface), ...(great.ink ? [new Mesh(geometry, great.ink)] : [])]
       for (const m of meshes) {
@@ -435,10 +439,10 @@ export class CentralPark {
 
     // Lamps and benches along the ring around the play area, facing in.
     const lamps = inner.filter((_, i) => i % 2 === 0).map((id) => ({ ...polar(12.6, (inner.indexOf(id) / inner.length) * 360 + 9) }))
-    const lamp = toon({ look, vertexColors: true, ink: ink(0.025) })
+    const lamp = toon({ look, vertexColors: true, ink: ink(0.025), smoothInk: true })
     this.world.add(...placeAll(lampGeometry(), [lamp.surface, lamp.ink], lamps))
     const benches = [30, 120, 210, 300].map((a) => ({ ...polar(13, a), yaw: facing(polar(13, a)) }))
-    const bench = toon({ look, vertexColors: true, ink: ink(0.02) })
+    const bench = toon({ look, vertexColors: true, ink: ink(0.02), smoothInk: true })
     this.world.add(...placeAll(benchGeometry(), [bench.surface, bench.ink], benches))
 
     // The skyline: Manhattan in the haze on every side, with rooftop boards facing the park.
@@ -458,7 +462,10 @@ export class CentralPark {
     const rooftops = [-50, -12, 28, 150, 200, 248].map((a) => {
       const i = towers.reduce((best, t, j) => (Math.abs(Math.atan2(t.z, t.x) - deg(a)) < Math.abs(Math.atan2(towers[best]!.z, towers[best]!.x) - deg(a)) ? j : best), 0)
       const t = towers[i]!
-      return new Vector3(t.x * 0.95, t.size![1] + 5, t.z * 0.95)
+      const [w, h, d] = t.size!
+      // On the roof, a little toward the park from its middle, so the rig's legs stand on the roof, not in the air past its edge.
+      const inward = 1 - (Math.min(w, d) * 0.25) / Math.hypot(t.x, t.z)
+      return { at: new Vector3(t.x * inward, h + 5, t.z * inward), roof: h }
     })
     const boards: Board[] = [
       { id: 'kiosk-front', cell: 0, at: kioskFace(0.1), ...kioskAim, width: 2.2, height: 1.1 },
@@ -469,19 +476,43 @@ export class CentralPark {
         const at = new Vector3(p.x, 6.4, p.z)
         return { id: `edge-${i}`, cell: 2 + i, at, ...aim(at, eye), width: 14, height: 7 }
       }),
-      ...rooftops.map((at, i): Board => ({ id: `roof-${i}`, cell: 4 + i, at, ...aim(at, eye), width: 16, height: 8 })),
+      ...rooftops.map(({ at }, i): Board => ({ id: `roof-${i}`, cell: 4 + i, at, ...aim(at, eye), width: 16, height: 8 })),
     ]
     const frame = toon({ look, color: '#2b3047' }).surface
-    const screens = new Billboards(look, this.atlas, boards, frame)
+    // The boards' frames get their own material: Billboards pushes it back in depth, which the posts don't need.
+    const screens = new Billboards(look, this.atlas, boards, toon({ look, color: '#2b3047' }).surface)
     this.world.add(screens.object)
     this.cells = new Map([...boards.map((b) => [b.id, b.cell] as const), ['banner', BANNER.cell]])
+    /**
+     * A board's rig: two legs set against the back of its frame, from `floor` to above the board's middle
+     * (hidden behind it from the front), and for a rooftop board a catwalk along its foot. The legs lean
+     * with the board: a board tilted to face an eye below has its lower half further back, and upright
+     * legs crossed in front of it.
+     */
+    const rig = (b: Board, floor: number, thick: number, catwalk = false): Placed[] => {
+      const q = new Quaternion().setFromEuler(new Euler(-(b.tilt ?? 0), b.yaw, 0, 'YXZ'))
+      /** The board's own frame (x along it, y up its face, z out of it) to the park's. */
+      const local = (x: number, y: number, z: number) => new Vector3(x, y, z).applyQuaternion(q).add(b.at)
+      const back = -(frameBack(b) + thick / 2)
+      const top = b.height * 0.3
+      const legs = [-1, 1].map((s): Placed => {
+        const x = s * b.width * 0.3
+        // How far down the board's face the leg runs before it meets the floor.
+        const [p0, p1] = [local(x, 0, back), local(x, 1, back)]
+        const reach = (floor - p0.y) / (p1.y - p0.y)
+        const base = local(x, reach, back)
+        return { x: base.x, z: base.z, y: base.y, yaw: b.yaw, tilt: b.tilt ?? 0, size: [thick, top - reach, thick] }
+      })
+      const foot = local(0, -b.height / 2 - 0.2, 0.1)
+      const walk: Placed[] = catwalk ? [{ x: foot.x, z: foot.z, y: foot.y, yaw: b.yaw, size: [b.width * 0.92, 0.18, 0.7] }] : []
+      return [...legs, ...walk]
+    }
+    const byId = (prefix: string) => boards.filter((b) => b.id.startsWith(prefix))
     const posts: Placed[] = [
       { ...kiosk, size: [0.18, 0.75, 0.18] },
-      // Behind the face, so they never poke through it.
-      ...nearFrame.flatMap(({ at, along, out }): Placed[] =>
-        [-1, 1].map((s) => ({ x: at.x + along.x * s * nearW * 0.3 - out.x * 0.25, z: at.z + along.z * s * nearW * 0.3 - out.z * 0.25, size: [Math.min(0.16, nearW * 0.04), nearHeight, Math.min(0.16, nearW * 0.04)] })),
-      ),
-      ...edges.map((p): Placed => ({ ...p, size: [0.3, 2.9, 0.3] })),
+      ...byId('near-').flatMap((b) => rig(b, 0, Math.min(0.16, b.width * 0.04))),
+      ...byId('edge-').flatMap((b) => rig(b, 0, 0.45)),
+      ...byId('roof-').flatMap((b, i) => rig(b, rooftops[i]!.roof, 0.35, true)),
     ]
     this.world.add(...placeAll(new BoxGeometry(1, 1, 1).translate(0, 0.5, 0), [frame], posts))
 
@@ -553,7 +584,7 @@ export class CentralPark {
     }
 
     // The plane and its banner, flying a lap high above the park.
-    const plane = toon({ look, vertexColors: true, ink: ink(0.05) })
+    const plane = toon({ look, vertexColors: true, ink: ink(0.05), smoothInk: true })
     const planeGeo = planeGeometry()
     this.plane.add(new Mesh(planeGeo, plane.surface), ...(plane.ink ? [new Mesh(planeGeo, plane.ink)] : []))
     const bannerGeo = new PlaneGeometry(BANNER.width, BANNER.height, 28, 1)
@@ -596,7 +627,7 @@ export class CentralPark {
     this.hopper = new Hopper(rabbit, home, { allowed: lawn, seen: (p) => this.seen(p), home, rolls: this.rolls, scale: BUN })
     this.world.add(rabbit.object)
 
-    this.shadows = blobShadows(this.people.capacity + 8)
+    this.shadows = blobShadows(this.people.capacity + 8, look)
     this.world.add(this.shadows)
 
     const bannerCorners = [new Vector3(-7, -1.5, 0), new Vector3(7, -1.5, 0), new Vector3(7, 1.5, 0), new Vector3(-7, 1.5, 0)]
@@ -656,8 +687,21 @@ export class CentralPark {
     return mesh
   }
 
-  setLiveliness(l: Liveliness): void {
+  /**
+   * Living, or still. Going still, what's in motion finishes first (a throw reaches a hand, a run of hops
+   * lands) and then the park holds: returns how many seconds that takes, so a render-on-demand host keeps
+   * drawing until then. It used to freeze the frisbee in the air and Bun mid-hop.
+   */
+  setLiveliness(l: Liveliness): number {
+    const was = this.clock.liveliness
     this.clock.liveliness = l
+    this.hopper.sit(l === 'still')
+    if (l !== 'still' || was === 'still') return 0
+    const t = this.clock.now
+    const inFlight = (((t % CATCH.cycle) + CATCH.cycle) % CATCH.cycle) % (CATCH.cycle / 2)
+    const settle = Math.max(inFlight < CATCH.flight ? CATCH.flight - inFlight : 0, this.hopper.restsIn(t))
+    this.clock.settle(settle)
+    return settle
   }
 
   /** Step the backdrop. `stageNow` is the stage clock; `camera` is whichever one is rendering. */
@@ -675,7 +719,7 @@ export class CentralPark {
     this.poseCanopy(stageNow)
     prof.end('park.canopy')
     const t = this.clock.advance(stageNow)
-    if (this.clock.liveliness === 'living' || !this.posed) {
+    if (this.clock.liveliness === 'living' || !this.posed || this.clock.settling) {
       this.pose(t)
       this.posed = true
     }
@@ -692,13 +736,13 @@ export class CentralPark {
     if (!this.canopy) return
     const { rig, crown, leaves, drops, shade } = this.canopy
     const u = now - this.shakeAt
-    const k = u >= 0 && u < 2.4 ? Math.exp(-2.2 * u) : 0
-    const [tipX, tipZ] = [0.07 * k * Math.sin(u * 17), 0.09 * k * Math.sin(u * 13 + 1.1)]
+    const [tipX, tipZ] = canopySway(u)
     hinge(rig.pose(1), crown, tipX, 0, tipZ)
     // The leaves are a meter or so above the crown, so the shade slides that far times the tip.
     shade.uSway.value.set(-tipZ * 1.3, tipX * 1.3)
     let n = 0
-    for (const [i, d] of drops.entries()) {
+    for (let i = 0; i < drops.length; i++) {
+      const d = drops[i]!
       const t = u - d.delay
       const down = landing(d)
       if (t < 0 || t > down + LEAF_REST) continue
@@ -755,13 +799,19 @@ export class CentralPark {
   private blockers(): Blocker[] {
     const m = this.world.matrixWorld
     const k = m.getMaxScaleOnAxis()
-    const canopy = this.canopy && !this.canopy.cut.value ? this.canopy.balls : []
-    const people = this.people.members.flatMap((p): Blocker[] => [{ x: p.x, y: 0.55, z: p.z, r: 0.3 }, { x: p.x, y: 1.3, z: p.z, r: 0.28 }])
-    const bun = this.hopper.rabbit.object.position
-    return [...this.solid, ...canopy, ...people, { x: bun.x, y: BUN * 0.45, z: bun.z, r: BUN * 0.4 }].map((b) => {
+    const toWorld = (b: Blocker): Blocker => {
       W.set(b.x, b.y, b.z).applyMatrix4(m)
       return { x: W.x, y: W.y, z: W.z, r: b.r * k }
-    })
+    }
+    // Trees and the great tree stand still: in world space once, again only if the park itself moves.
+    if (!this.still || !this.still.matrix.equals(m)) {
+      this.still = { matrix: m.clone(), solid: this.solid.map(toWorld), canopy: (this.canopy?.balls ?? []).map(toWorld) }
+    }
+    const canopy = this.canopy && !this.canopy.cut.value ? this.still.canopy : []
+    const moving: Blocker[] = this.people.members.flatMap((p) => [toWorld({ x: p.x, y: 0.55, z: p.z, r: 0.3 }), toWorld({ x: p.x, y: 1.3, z: p.z, r: 0.28 })])
+    const bun = this.hopper.rabbit.object.position
+    moving.push(toWorld({ x: bun.x, y: BUN * 0.45, z: bun.z, r: BUN * 0.4 }))
+    return [...this.still.solid, ...canopy, ...moving]
   }
 
   private setBannerCell(cell: number): void {
@@ -777,18 +827,31 @@ export class CentralPark {
     for (const w of this.walkers.live as Walker[]) walk(w, t)
     prof.end('park.walkers')
 
-    for (const [i, d] of this.dogWalks.entries()) {
+    // Everything posed here every frame reuses scratch points and vectors: the park allocated megabytes a second.
+    for (let i = 0; i < this.dogWalks.length; i++) {
+      const d = this.dogWalks[i]!
       const s = d.offset + t * d.speed
-      const p = d.route.at(s)
+      const p = d.route.at(s, AT)
       const heading = p.heading + (d.speed < 0 ? Math.PI : 0)
-      Object.assign(d.owner, { x: p.x, z: p.z, heading, phase: (Math.abs(s) / 1.25) * Math.PI * 2 })
-      const ahead = d.route.at(s + Math.sign(d.speed) * 1.7)
+      const owner = d.owner
+      owner.x = p.x
+      owner.z = p.z
+      owner.heading = heading
+      owner.phase = (Math.abs(s) / 1.25) * Math.PI * 2
+      const ahead = d.route.at(s + Math.sign(d.speed) * 1.7, AHEAD)
       const side = 0.75 * Math.sign(d.speed)
-      const dx = Math.cos(heading) * side
-      const dz = -Math.sin(heading) * side
-      Object.assign(d.dog, { x: ahead.x + dx, z: ahead.z + dz, heading, phase: (Math.abs(s) / 0.7) * Math.PI * 2 })
-      const hand = new Vector3(-0.3, 0.98, 0.42).applyAxisAngle(UP, heading).add(new Vector3(p.x, 0, p.z))
-      const collar = new Vector3(0, 0.56, 0.28).applyAxisAngle(UP, heading).add(new Vector3(d.dog.x, 0, d.dog.z))
+      // Facing along its own stretch of the path, a step ahead of its owner's: round a corner it leads, not crabs.
+      const dog = d.dog
+      dog.x = ahead.x + Math.cos(heading) * side
+      dog.z = ahead.z - Math.sin(heading) * side
+      dog.heading = ahead.heading + (d.speed < 0 ? Math.PI : 0)
+      dog.phase = (Math.abs(s) / 0.7) * Math.PI * 2
+      const hand = HAND.set(-0.3, 0.98, 0.42).applyAxisAngle(UP, heading)
+      hand.x += p.x
+      hand.z += p.z
+      const collar = COLLAR.set(0, 0.56, 0.28).applyAxisAngle(UP, heading)
+      collar.x += dog.x
+      collar.z += dog.z
       const line = this.leashes[i]!
       line.position.copy(hand)
       // lookAt takes a world point; the park may be moved and scaled.
@@ -798,10 +861,12 @@ export class CentralPark {
 
     // Arms rise to throw and to catch.
     const [a, b] = this.throwers
-    const { fromA, k, ...pos } = catchAt(t, a, b)
+    const pos = catchAt(t, a, b)
+    const { fromA, k } = pos
     if (fromA !== this.fromA) prof.mark('park.throw')
     this.fromA = fromA
-    const [thrower, catcher] = fromA ? [a, b] : [b, a]
+    const thrower = fromA ? a : b
+    const catcher = fromA ? b : a
     this.frisbee.position.set(pos.x, pos.y, pos.z)
     this.frisbee.rotation.set(0.15, t * 18, 0.1)
     const bump = (x: number, at: number, w: number) => Math.max(0, 1 - Math.abs(x - at) / w)
@@ -809,14 +874,19 @@ export class CentralPark {
     catcher.armR = 1.2 * bump(k, 0.97, 0.18)
 
     for (const d of this.duckLoops) {
-      const p = d.route.at(d.offset + t * d.speed)
-      Object.assign(d.body, { x: p.x, z: p.z, heading: p.heading + (d.speed < 0 ? Math.PI : 0) })
+      const p = d.route.at(d.offset + t * d.speed, AT)
+      d.body.x = p.x
+      d.body.z = p.z
+      d.body.heading = p.heading + (d.speed < 0 ? Math.PI : 0)
     }
 
-    const lap = this.planeLoop.at(t * 9)
+    // A light plane's pace, 22 m/s (a lap in about 20 s): at 9 it seemed to hang in the sky.
+    const lap = this.planeLoop.at(t * 22, AT)
     this.plane.position.set(lap.x, 30, lap.z)
     this.plane.rotation.set(0, lap.heading, 0)
-    this.plane.rotateZ(-0.22)
+    // The lap turns right (the park's center is off the right wing), so the right wing dips: a roll
+    // about the nose that lifts local +x, the left wing. It used to dip the outside wing.
+    this.plane.rotateZ(0.3)
 
     prof.begin('park.hopper')
     this.hopper.update(t)
@@ -832,35 +902,57 @@ export class CentralPark {
 
   private syncShadows(): void {
     let n = 0
-    const put = (x: number, z: number, s: number) => {
-      M.makeScale(s, 1, s).setPosition(x, 0.05, z)
-      this.shadows.setMatrixAt(n++, M)
-    }
-    for (const m of this.people.members) put(m.x, m.z, 0.85)
-    for (const m of this.dogs.members) put(m.x, m.z, 0.75)
+    const people = this.people.members
+    const dogs = this.dogs.members
+    for (let i = 0; i < people.length; i++) n = this.shadowAt(n, people[i]!.x, people[i]!.z, 0.85 * people[i]!.scale)
+    for (let i = 0; i < dogs.length; i++) n = this.shadowAt(n, dogs[i]!.x, dogs[i]!.z, 0.75 * dogs[i]!.scale)
     const r = this.hopper.position
     const lifted = this.hopper.rabbit.object.position
-    put(lifted.x || r.x, lifted.z || r.z, (0.65 - Math.min(0.25, lifted.y)) * BUN)
+    n = this.shadowAt(n, lifted.x || r.x, lifted.z || r.z, (0.65 - Math.min(0.25, lifted.y)) * BUN)
     this.shadows.count = n
     this.shadows.instanceMatrix.needsUpdate = true
   }
+
+  /** Lay shadow `n` at (x, z), `s` across; returns the next slot. */
+  private shadowAt(n: number, x: number, z: number, s: number): number {
+    M.makeScale(s, 1, s).setPosition(x, 0.017, z)
+    this.shadows.setMatrixAt(n, M)
+    return n + 1
+  }
 }
 
-/** Bun's size: a big storybook rabbit, 45 cm sitting (the rabbit is built 1 m sitting). */
+/** A game of catch: seconds per round trip, and per throw. */
+const CATCH = { cycle: 2.6, flight: 1.1 } as const
+
 /**
  * The game of catch, closed-form: A throws over 1.1 s, B holds it a beat, throws back, every 2.6 s.
- * Where the frisbee is at `t`, whether A threw it, and how far along the throw it is (0 to 1).
+ * Where the frisbee is at `t`, whether A threw it, and how far along the throw it is (0 to 1). It is
+ * caught and thrown at one height, so the throw back leaves from where the catch held it.
  */
 export function catchAt(t: number, a: Point2, b: Point2): { x: number; y: number; z: number; fromA: boolean; k: number } {
-  const cycle = 2.6
+  const { cycle, flight: seconds } = CATCH
   const u = ((t % cycle) + cycle) % cycle
   const fromA = u < cycle / 2
-  const k = Math.min(1, (fromA ? u : u - cycle / 2) / 1.1)
+  const k = Math.min(1, (fromA ? u : u - cycle / 2) / seconds)
   const [thrower, catcher] = fromA ? [a, b] : [b, a]
-  const pos = flight({ x: thrower.x, y: 1.1, z: thrower.z + 0.3 }, { x: catcher.x, y: 1.2, z: catcher.z + 0.3 }, 1.6, fromA ? 1.4 : -1.4, k)
+  const hand = 1.15
+  const pos = flight({ x: thrower.x, y: hand, z: thrower.z + 0.3 }, { x: catcher.x, y: hand, z: catcher.z + 0.3 }, 1.6, fromA ? 1.4 : -1.4, k)
   return { ...pos, fromA, k }
 }
 
+/**
+ * How far the great tree's crown tips (about x, about z, radians) `u` seconds after a shake: a jolt that
+ * rings down over 2.4 s, and still at any other time. Never shaken, `u` is infinite, and the sway must
+ * be zero there rather than 0 * sin(infinity): that NaN once emptied the crown's pose, and the canopy,
+ * its boughs and the upper trunk vanished, leaving a stump.
+ */
+export function canopySway(u: number): [number, number] {
+  if (!(u >= 0 && u < 2.4)) return [0, 0]
+  const k = Math.exp(-2.2 * u)
+  return [0.07 * k * Math.sin(u * 17), 0.09 * k * Math.sin(u * 13 + 1.1)]
+}
+
+/** Bun's size: a big storybook rabbit, 45 cm sitting (the rabbit is built 1 m sitting). */
 const BUN = 0.45
 /** The nearest Bun comes to whoever is looking, meters. */
 const BUN_NEAREST = 1.1
@@ -895,19 +987,35 @@ interface Drop {
 }
 const LEAVES = 24
 /**
- * A leaf's fall, `t` seconds after it lets go: knocked a meter down in the first 0.6 s, out of the
- * canopy to about a seated eye's height, then fluttering at a leaf's pace through the part of the view
- * a seat sees, so it's there long enough to watch.
+ * How far a shaken leaf has fallen, meters, `t` seconds after it lets go: knocked out of the canopy at
+ * 2.2 m/s, slowing smoothly to a flutter at a leaf's pace (0.3 m/s), so it's a meter down in the first
+ * 0.6 s, at about a seated eye's height, and then drifts through the view long enough to watch. Its
+ * speed eases from one to the other; it used to brake from 1.7 to 0.3 m/s in a single frame.
  */
-const fallen = (d: Drop, t: number) => d.y - Math.min(t, 0.6) / 0.6 - 0.3 * Math.max(0, t - 0.6)
-/** When a leaf lands, seconds after it lets go. */
-const landing = (d: Drop) => 0.6 + Math.max(0, d.y - 1 - d.rest) / 0.3
+export const LEAF_FALL = { start: 2.2, drift: 0.3, ease: 0.85 } as const
+export function leafFall(t: number): number {
+  const { start, drift, ease } = LEAF_FALL
+  return drift * t + (start - drift) * ease * (1 - Math.exp(-t / ease))
+}
+const fallen = (d: Drop, t: number) => d.y - leafFall(t)
+/** When a leaf lands, seconds after it lets go: where it has fallen to its rest, by Newton's method from the drift's estimate. */
+const landing = (d: Drop) => {
+  const { start, drift, ease } = LEAF_FALL
+  const height = Math.max(0, d.y - d.rest)
+  let t = 0.6 + Math.max(0, height - 1) / drift
+  for (let i = 0; i < 6; i++) t -= (leafFall(t) - height) / (drift + (start - drift) * Math.exp(-t / ease))
+  return Math.max(0, t)
+}
 /** How long a landed leaf lies there before it's gone. */
 const LEAF_REST = 1.2
 /** Mostly the canopy's greens, with a turned one here and there. */
 const LEAF_TINTS = ['#8fc07c', '#a3cc87', '#b3d38f', '#7fb37a', '#9cc77f', '#d6c77a'].map((c) => new Color(c))
 
 const UP = new Vector3(0, 1, 0)
+const AT = { x: 0, z: 0, heading: 0 }
+const AHEAD = { x: 0, z: 0, heading: 0 }
+const HAND = new Vector3()
+const COLLAR = new Vector3()
 const E = new Euler()
 const M = new Matrix4()
 const S = new Vector3()

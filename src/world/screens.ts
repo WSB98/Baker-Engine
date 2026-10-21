@@ -28,9 +28,11 @@ const SCREEN_VERTEX = /* glsl */ `
   uniform float uTime;
   uniform float uWave;
   varying vec2 vUv;
+  varying vec4 vRect;
   varying vec3 vWorld;
   void main() {
-    vUv = mix(aRect.xy, aRect.zw, uv);
+    vUv = uv;
+    vRect = aRect;
     vec3 p = position;
     // A banner ripples from the towline back, more the farther from it.
     float k = 1.0 - uv.x;
@@ -51,9 +53,12 @@ const SCREEN_FRAGMENT = /* glsl */ `
   uniform vec2 uFogRange;
   uniform float uGlow;
   varying vec2 vUv;
+  varying vec4 vRect;
   varying vec3 vWorld;
   void main() {
-    vec3 c = texture2D(uAtlas, vUv).rgb;
+    // A two-sided screen (the banner) seen from behind reads left to right too, not mirrored.
+    vec2 local = gl_FrontFacing ? vUv : vec2(1.0 - vUv.x, vUv.y);
+    vec3 c = texture2D(uAtlas, mix(vRect.xy, vRect.zw, local)).rgb;
     // Self-lit like a backlit sign, so a creative reads the same from every side of the sun.
     c *= uGlow;
     gl_FragColor = vec4(mix(c, uFog, smoothstep(uFogRange.x, uFogRange.y, length(vWorld.xz)) * 0.85), 1.0);
@@ -91,6 +96,22 @@ export interface Board {
   readonly frame?: boolean
 }
 
+/**
+ * How a board's frame sits behind its face: the gap the face stands proud by (2% of a big board's height,
+ * up to 30 cm; small signs keep 9 cm to the frame's middle), the frame's depth, and its border.
+ */
+function frameFit(b: Board): { gap: number; depth: number; border: number } {
+  const depth = Math.min(0.16, b.height * 0.1)
+  // A frame's border is 15 cm on a billboard, thinner on a small sign so it stays a border.
+  return { gap: Math.max(0.09 - depth / 2, Math.min(0.3, b.height * 0.02)), depth, border: Math.min(0.3, b.height * 0.08) }
+}
+
+/** How far behind a board's face the back of its frame stands: where legs and posts meet it. */
+export function frameBack(b: Board): number {
+  const { gap, depth } = frameFit(b)
+  return gap + depth
+}
+
 /** The yaw and tilt that turn a board at `at` to face `eye` head-on. */
 export function aim(at: Vector3, eye: { readonly x: number; readonly y: number; readonly z: number }): { yaw: number; tilt: number } {
   const [dx, dy, dz] = [eye.x - at.x, eye.y - at.y, eye.z - at.z]
@@ -104,6 +125,12 @@ const orient = (b: Board, q: Quaternion) =>
 /**
  * Flat ad screens on posts, walls and rooftops: one instanced draw for the faces and one for the
  * frames behind them, however many boards there are. Each board is also `Measured` for viewability.
+ *
+ * A face stands proud of its frame by a gap that grows with the board, and the frame is pushed back in
+ * the depth buffer (`polygonOffset`, counted in depth steps, so it grows with distance too): a rooftop
+ * board a hundred metres off had its navy frame 1 cm behind the creative, under the depth buffer's
+ * resolution there, and the frame blotched through the ad and crawled as the camera moved. `frame` is
+ * the frames' own material (the offset is set on it), not one shared with other scenery.
  */
 export class Billboards {
   readonly object = new Group()
@@ -119,16 +146,16 @@ export class Billboards {
     const face = new PlaneGeometry(1, 1)
     this.rects = withRects(face, boards.length)
     const faces = new InstancedMesh(face, screenMaterial(look, atlas.texture), boards.length)
+    Object.assign(frame, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 4 })
     const frames = new InstancedMesh(new BoxGeometry(1, 1, 1), frame, boards.length)
     const m = new Matrix4()
     const q = new Quaternion()
     boards.forEach((b, i) => {
       orient(b, q)
       faces.setMatrixAt(i, m.compose(b.at, q, new Vector3(b.width, b.height, 1)))
-      const back = new Vector3(0, 0, -0.09).applyQuaternion(q).add(b.at)
-      // A frame's border is 15 cm on a billboard, thinner on a small sign so it stays a border.
-      const border = Math.min(0.3, b.height * 0.08)
-      frames.setMatrixAt(i, m.compose(back, q, b.frame === false ? new Vector3(0, 0, 0) : new Vector3(b.width + border, b.height + border, Math.min(0.16, b.height * 0.1))))
+      const { gap, depth, border } = frameFit(b)
+      const back = new Vector3(0, 0, -(gap + depth / 2)).applyQuaternion(q).add(b.at)
+      frames.setMatrixAt(i, m.compose(back, q, b.frame === false ? new Vector3(0, 0, 0) : new Vector3(b.width + border, b.height + border, depth)))
     })
     faces.computeBoundingSphere()
     frames.computeBoundingSphere()

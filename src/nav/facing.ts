@@ -18,21 +18,40 @@ export interface FacingOptions {
   readonly hold: number
 }
 
-/** A body told to look somewhere: from what heading, toward what, starting when, and until when it holds. */
+/**
+ * A body told to look somewhere: from what heading, turning how fast (radians a second) at that
+ * moment, toward what, starting when, over how long a turn, and until when it holds.
+ */
 interface Look {
   readonly from: number
+  readonly spin: number
   readonly to: number
   readonly at: number
+  readonly turn: number
   readonly until: number
 }
 
+/** A heading and how fast it is changing. */
+interface Turning {
+  angle: number
+  rate: number
+}
+
 const smooth = (k: number) => k * k * (3 - 2 * k)
+const smoothRate = (k: number) => 6 * k * (1 - k)
+/** Hermite's start-velocity basis: zero at both ends, slope 1 at the start, flat at the end. */
+const carry = (k: number) => k * (1 - k) * (1 - k)
+const carryRate = (k: number) => (1 - k) * (1 - 3 * k)
+/** The shortest turn that soaks up a body's spin, seconds: a look at where it already faces still eases its spin out. */
+const SETTLE = 0.15
+const SCRATCH: Turning = { angle: 0, rate: 0 }
 
 /**
  * Bodies turning to face things (a target, the way they're going). Each body has a rest heading the
  * caller owns and passes in (a chess piece's is toward the far side); `look` turns it the short way
  * to a heading from a moment on, holds it, and lets it turn back to rest when the hold runs out. A
- * second `look` turns it on from wherever it has got to. Closed form from the last look, so a frozen
+ * second `look` turns it on from wherever it has got to, at the speed it was turning (a Hermite
+ * curve from that heading and spin), so a retarget bends the turn instead of stopping it dead. Closed form from the last look, so a frozen
  * clock, a dropped frame or a frame-rate cap never changes which way anything faces. Bodies never
  * told to look anywhere cost nothing.
  */
@@ -43,8 +62,10 @@ export class Facings {
 
   /** Turn body `id` toward `heading` from `at` (stage clock), and hold it there; `rest` is its heading at rest. */
   look(id: number, rest: number, heading: number, at: number): void {
-    const from = this.heading(id, rest, at)
-    this.looks.set(id, { from, to: nearestAngle(from, heading), at, until: at + this.turnTime(from, heading) + this.o.hold })
+    const { angle: from, rate: spin } = this.turning(id, rest, at)
+    const to = nearestAngle(from, heading)
+    const turn = Math.max(this.turnTime(from, to), spin ? SETTLE : 0)
+    this.looks.set(id, { from, spin, to, at, turn, until: at + turn + this.o.hold })
   }
 
   /** The heading body `id` is turning toward or holding, or null when it's at rest or on its way back. */
@@ -55,20 +76,7 @@ export class Facings {
 
   /** Which way body `id` faces at `now`, given its rest heading. */
   heading(id: number, rest: number, now: number): number {
-    const l = this.looks.get(id)
-    if (!l || now <= l.at) return l ? l.from : rest
-    if (now < l.until) {
-      const turn = this.turnTime(l.from, l.to)
-      return turn > 0 ? l.from + (l.to - l.from) * smooth(Math.min(1, (now - l.at) / turn)) : l.to
-    }
-    // The hold is over: back to rest, the short way.
-    const home = nearestAngle(l.to, rest)
-    const back = this.turnTime(l.to, home)
-    if (back <= 0 || now >= l.until + back) {
-      this.looks.delete(id)
-      return rest
-    }
-    return l.to + (home - l.to) * smooth((now - l.until) / back)
+    return this.turning(id, rest, now, SCRATCH).angle
   }
 
   /** Whether any body is turning or holding at `now`, so a render-on-demand loop keeps drawing. */
@@ -83,6 +91,37 @@ export class Facings {
 
   clear(): void {
     this.looks.clear()
+  }
+
+  private turning(id: number, rest: number, now: number, out: Turning = { angle: 0, rate: 0 }): Turning {
+    out.rate = 0
+    const l = this.looks.get(id)
+    if (!l || now <= l.at) {
+      out.angle = l ? l.from : rest
+      out.rate = l ? l.spin : 0
+      return out
+    }
+    if (now < l.until) {
+      if (l.turn <= 0) out.angle = l.to
+      else {
+        const k = Math.min(1, (now - l.at) / l.turn)
+        out.angle = l.from + (l.to - l.from) * smooth(k) + l.spin * l.turn * carry(k)
+        if (k < 1) out.rate = ((l.to - l.from) * smoothRate(k)) / l.turn + l.spin * carryRate(k)
+      }
+      return out
+    }
+    // The hold is over: back to rest, the short way.
+    const home = nearestAngle(l.to, rest)
+    const back = this.turnTime(l.to, home)
+    if (back <= 0 || now >= l.until + back) {
+      this.looks.delete(id)
+      out.angle = rest
+      return out
+    }
+    const k = (now - l.until) / back
+    out.angle = l.to + (home - l.to) * smooth(k)
+    out.rate = ((home - l.to) * smoothRate(k)) / back
+    return out
   }
 
   private turnTime(from: number, to: number): number {

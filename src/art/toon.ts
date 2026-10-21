@@ -75,6 +75,12 @@ export interface ToonOptions {
   /** Ink outline width in object units; 0 draws no outline. */
   readonly ink?: number
   readonly inkColor?: string
+  /**
+   * Push the outline along the geometry's `aInk` (normals averaged across hard edges, from `assemble`)
+   * rather than its true normals, so it stays closed round a box's corners and a cylinder's rim. For
+   * hooks that turn `n` (a crowd's swinging limbs), leave it off: they'd have to turn `aInk` too.
+   */
+  readonly smoothInk?: boolean
 }
 
 const vertex = (rig: number, hook: Hook) => /* glsl */ `
@@ -86,10 +92,17 @@ const vertex = (rig: number, hook: Hook) => /* glsl */ `
   varying vec3 vObj;
   varying float vPart;
   ${rig ? `uniform mat4 uPose[${rig}];\n  attribute float aPart;\n  attribute vec2 aBlend;` : ''}
+  #ifdef INK_SMOOTH
+    attribute vec3 aInk;
+  #endif
   ${hook.head ?? ''}
   void main() {
     vec3 p = position;
     vec3 n = normal;
+    #ifdef INK_SMOOTH
+      // A geometry without it reads zeros: fall back to the true normal.
+      vec3 inkN = dot(aInk, aInk) > 0.0 ? aInk : normal;
+    #endif
     vColor = vec3(1.0);
     #ifdef USE_COLOR
       vColor *= color.rgb;
@@ -101,7 +114,11 @@ const vertex = (rig: number, hook: Hook) => /* glsl */ `
     vPart = ${rig ? 'aPart' : '0.0'};
     ${rig ? RIG_POSE : ''}
     ${hook.body ?? ''}
-    p += normalize(n) * uInk;
+    #ifdef INK_SMOOTH
+      p += normalize(inkN) * uInk;
+    #else
+      p += normalize(n) * uInk;
+    #endif
     mat4 model = modelMatrix;
     #ifdef USE_INSTANCING
       model = modelMatrix * instanceMatrix;
@@ -120,7 +137,10 @@ const RIG_POSE = /* glsl */ `
     mat4 pose = uPose[int(aPart + 0.5)];
     mat4 other = uPose[int(aBlend.x + 0.5)];
     p = mix((pose * vec4(p, 1.0)).xyz, (other * vec4(p, 1.0)).xyz, aBlend.y);
-    n = mix(mat3(pose) * n, mat3(other) * n, aBlend.y);`
+    n = mix(mat3(pose) * n, mat3(other) * n, aBlend.y);
+    #ifdef INK_SMOOTH
+      inkN = mix(mat3(pose) * inkN, mat3(other) * inkN, aBlend.y);
+    #endif`
 
 const FOG = /* glsl */ `
   uniform mat4 uLocal;
@@ -186,7 +206,7 @@ export function toon(o: ToonOptions): { surface: ShaderMaterial; ink: ShaderMate
     fragmentShader: ink,
     uniforms: { ...shared, uColor: { value: new Color(o.inkColor ?? '#232838') }, uInk: { value: o.ink } },
     side: BackSide,
-    defines,
+    defines: o.smoothInk ? { ...defines, INK_SMOOTH: 1 } : defines,
   })
   return { surface: material, ink: outline }
 }

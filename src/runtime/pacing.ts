@@ -13,9 +13,21 @@ export function divisor(hz: number, fps: number): number {
 /** The frame rate a target actually gets on a display: 30 on 144 Hz is 28.8, 60 on 144 Hz is 72. */
 export const cadence = (fps: number, hz: number): number => hz / divisor(hz, fps)
 
+/**
+ * Whether an animation frame at `t` is due to render, given the last rendered at `last`, `n` refreshes
+ * per rendered frame, and the refresh `period` (any one time unit). Every refresh (`n` 1) is always
+ * due: a check there only ever skipped a frame whose callback came early after a late one. That dropped
+ * real frames, and with vsync off it cut a benchmark from 1,700 frames a second to 700. Slower rates
+ * allow half a refresh of slack, so a frame due on this refresh doesn't slip to the next on a wobble.
+ */
+export const due = (t: number, last: number, n: number, period: number): boolean => n <= 1 || t - last >= (n - 0.5) * period
+
 const GAPS = 31
-/** Gaps outside this window (ms) are a stall, a hidden tab or a timestamp tie, not the refresh. */
-const PLAUSIBLE = [2, 50] as const
+/**
+ * Gaps outside this window (ms) are a stall, a hidden tab or a timestamp tie, not the refresh. The floor
+ * is far under any display (500 Hz is 2 ms) so an uncapped benchmark run (vsync off) is measured too.
+ */
+const PLAUSIBLE = [0.25, 50] as const
 
 /**
  * The display's refresh period, measured from animation-frame timestamps: the median of the recent

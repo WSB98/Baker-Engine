@@ -265,18 +265,30 @@ export class Viewability {
     const center = this.q.copy(c[0]).add(c[2]).multiplyScalar(0.5)
     const reach = c[0].distanceTo(c[2]) / 2
     const toEye = eyeOf(center).clone()
-    const near = blocked.filter((b) => toSegmentSq(b, center, toEye) < (b.r + reach) ** 2)
+    // A box round the line from the surface to the eye rules most balls out with a few comparisons, before
+    // the exact distance (a call per ball against every surface, every sample, was the park's top allocation).
+    const [x0, x1] = [Math.min(center.x, toEye.x), Math.max(center.x, toEye.x)]
+    const [y0, y1] = [Math.min(center.y, toEye.y), Math.max(center.y, toEye.y)]
+    const [z0, z1] = [Math.min(center.z, toEye.z), Math.max(center.z, toEye.z)]
+    const near: Blocker[] = []
+    for (const b of blocked) {
+      const pad = b.r + reach
+      if (b.x < x0 - pad || b.x > x1 + pad || b.y < y0 - pad || b.y > y1 + pad || b.z < z0 - pad || b.z > z1 + pad) continue
+      if (toSegmentSq(b, center, toEye) < pad * pad) near.push(b)
+    }
     if (!near.length) return 1
     let seen = 0
     let hidden = 0
     for (let i = 0; i < 5; i++) {
       for (let j = 0; j < 3; j++) {
-        const [u, v] = [(i + 0.5) / 5, (j + 0.5) / 3]
+        const u = (i + 0.5) / 5
+        const v = (j + 0.5) / 3
         // Across the bottom edge (corner 0 to 1) and the top (3 to 2), then up between them.
         const p = this.p.copy(c[0]).lerp(c[1], u).lerp(this.e1.copy(c[3]).lerp(c[2], u), v)
         const n = this.e1.copy(p).project(camera)
         if (Math.abs(n.x) > 1 || Math.abs(n.y) > 1) continue
-        const [x, y] = [(n.x + 1) / 2, (1 - n.y) / 2]
+        const x = (n.x + 1) / 2
+        const y = (1 - n.y) / 2
         if (covered.some((r) => x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1)) continue
         seen++
         const eye = eyeOf(p)
@@ -287,12 +299,20 @@ export class Viewability {
   }
 }
 
-/** Squared distance from a ball's center to the segment a to b. */
+/**
+ * Squared distance from a ball's center to the segment a to b. Plain locals, no destructured array: it runs
+ * for every blocker against every board and sample point, and was the park's biggest allocation.
+ */
 function toSegmentSq(b: Blocker, a: Vector3, e: Vector3): number {
-  const [dx, dy, dz] = [e.x - a.x, e.y - a.y, e.z - a.z]
+  const dx = e.x - a.x
+  const dy = e.y - a.y
+  const dz = e.z - a.z
   const length = dx * dx + dy * dy + dz * dz
   const t = length > 0 ? Math.min(1, Math.max(0, ((b.x - a.x) * dx + (b.y - a.y) * dy + (b.z - a.z) * dz) / length)) : 0
-  return (a.x + dx * t - b.x) ** 2 + (a.y + dy * t - b.y) ** 2 + (a.z + dz * t - b.z) ** 2
+  const ox = a.x + dx * t - b.x
+  const oy = a.y + dy * t - b.y
+  const oz = a.z + dz * t - b.z
+  return ox * ox + oy * oy + oz * oz
 }
 
 type P = readonly [number, number]

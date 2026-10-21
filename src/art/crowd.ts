@@ -98,8 +98,14 @@ const GAIT: Record<Species, string> = {
   person: /* glsl */ `
     float swing = sin(aPose.x) * aPose.y;
     float a = 0.0;
+    float lift = 0.0;
     vec3 pivot = vec3(0.0, 0.7, 0.0);
-    if (aPart > 0.5 && aPart < 2.5) a = aPart < 1.5 ? swing : -swing;
+    if (aPart > 0.5 && aPart < 2.5) {
+      a = aPart < 1.5 ? swing : -swing;
+      // The leg swinging forward (its angle falling) clears the ground as it passes under the body.
+      float forward = aPart < 1.5 ? -cos(aPose.x) : cos(aPose.x);
+      lift = max(0.0, forward) * 0.09 * aPose.y;
+    }
     if (aPart > 2.5) {
       float raise = aPart < 3.5 ? aPose.w : aPose.z;
       pivot = vec3(0.0, 1.34, 0.0);
@@ -108,7 +114,10 @@ const GAIT: Record<Species, string> = {
     mat3 R = rotX(a);
     p = R * (p - pivot) + pivot;
     n = R * n;
-    p.y += abs(cos(aPose.x)) * 0.07 * aPose.y;`,
+    p.y += lift;
+    // Legs spread lift the feet by the hip's arc, so the body sinks by as much: the planted foot stays on
+    // the ground. (A bob upward left both feet hovering mid-stride.)
+    p.y -= 0.7 * (1.0 - cos(swing));`,
   dog: /* glsl */ `
     float swing = sin(aPose.x) * aPose.y;
     float a = 0.0;
@@ -123,7 +132,8 @@ const GAIT: Record<Species, string> = {
     }
     p = R * (p - pivot) + pivot;
     n = R * n;
-    p.y += abs(cos(aPose.x)) * 0.05 * aPose.y;`,
+    // The body sinks as the legs spread, keeping the planted paws on the ground.
+    p.y -= 0.34 * (1.0 - cos(swing));`,
   duck: /* glsl */ `
     float bob = sin(uTime * 2.2 + aPose.x);
     mat3 R = rotX(bob * 0.08);

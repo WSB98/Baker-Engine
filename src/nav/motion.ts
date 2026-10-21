@@ -77,13 +77,33 @@ export function hopPose(phase: number): HopPose {
   }
 }
 
-/** Where a chained hop cuts in and out: each hop's settle runs into the next one's crouch. */
-const CHAIN = { from: 0.12, to: 0.86 } as const
+/**
+ * Where a chained hop cuts in and out: each hop's settle runs into the next one's crouch. For `blend`
+ * of a hop's phase after the cut, the outgoing hop plays on (its rebound and settle) while the next
+ * crouch fades in over it: a cut with no blend popped the squash by 0.2 and the spine by 0.4.
+ */
+const CHAIN = { from: 0.12, to: 0.86, blend: 0.1 } as const
+
+const POSE_KEYS = ['lift', 'advance', 'squash', 'pitch', 'arch', 'ears', 'hind', 'fore'] as const
+
+function mixHop(a: HopPose, b: HopPose, w: number): HopPose {
+  const out: Record<(typeof POSE_KEYS)[number], number> = { ...a }
+  for (const key of POSE_KEYS) out[key] = lerp(a[key], b[key], w)
+  return out
+}
+
+/** How long a run of `count` hops takes, seconds, from its first crouch to its last settle. */
+export function chainSeconds(count: number, seconds: number): number {
+  if (count <= 0) return 0
+  if (count === 1) return seconds
+  return (CHAIN.to + (count - 2) * (CHAIN.to - CHAIN.from) + (1 - CHAIN.from)) * seconds
+}
 
 /**
  * A run of `count` hops as one pose stream, `t` seconds in: the first starts from rest and the last
- * settles, but between them the settle and the next crouch are cut, so the rabbit flows (a period of
- * about 0.74 of a full hop). `hops` is the distance covered, in hop lengths; `done` once it has settled.
+ * settles, but between them the settle crossfades into the next crouch, so the rabbit flows (a period
+ * of about 0.74 of a full hop) without a pop. `hops` is the distance covered, in hop lengths; `done`
+ * once it has settled.
  */
 export function hopChain(t: number, count: number, seconds: number): { pose: HopPose; hops: number; done: boolean } {
   let left = t
@@ -94,7 +114,14 @@ export function hopChain(t: number, count: number, seconds: number): { pose: Hop
     if (left < span || i === count - 1) {
       const k = Math.min(to, from + left / seconds)
       const pose = hopPose(k >= 1 ? 0.99999 : k)
-      // A cut-in hop starts 1% along (its crouch creeps), a jump too small to see.
+      // Just after a cut, the hop before is still settling: it fades out as this one's crouch fades in.
+      const into = (k - from) / CHAIN.blend
+      if (i > 0 && into < 1) {
+        const w = smoothstep(into)
+        const before = hopPose(CHAIN.to + (k - from))
+        // The hop before has landed (a whole hop along); this one's crouch creeps in on top.
+        return { pose: mixHop(before, pose, w), hops: i + w * pose.advance, done: false }
+      }
       return { pose, hops: i + pose.advance, done: left >= span }
     }
     left -= span

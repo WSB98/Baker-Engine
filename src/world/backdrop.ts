@@ -14,10 +14,22 @@ export type Liveliness = 'still' | 'living'
 export class BackdropClock {
   readonly uniform: IUniform<number> = { value: 0 }
   private last: number | null = null
+  /** Still, it runs on to here: what was in motion when it went still finishes rather than freezing mid-air. */
+  private settleUntil = -Infinity
   liveliness: Liveliness = 'living'
 
   get now(): number {
     return this.uniform.value
+  }
+
+  /** Still but not yet stopped: finishing what was in motion. */
+  get settling(): boolean {
+    return this.liveliness === 'still' && this.uniform.value < this.settleUntil
+  }
+
+  /** Run on for `seconds` more of backdrop time once still, then stop. */
+  settle(seconds: number): void {
+    this.settleUntil = this.uniform.value + seconds
   }
 
   /** Step with the stage clock. Gaps over a tenth of a second (a hidden tab, a stall) count as a tenth. */
@@ -25,6 +37,7 @@ export class BackdropClock {
     const dt = this.last === null ? 0 : Math.min(0.1, Math.max(0, stageNow - this.last))
     this.last = stageNow
     if (this.liveliness === 'living') this.uniform.value += dt
+    else if (this.settling) this.uniform.value = Math.min(this.settleUntil, this.uniform.value + dt)
     return this.uniform.value
   }
 }

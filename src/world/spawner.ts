@@ -1,4 +1,5 @@
 import { roll, type Rolls } from '../kernel'
+import { smoothstep } from '../math'
 import { findPath, adjacency, Route, type PathGraph } from '../nav'
 import { member, type Crowd, type Member } from './crowd'
 
@@ -57,6 +58,8 @@ export class Spawner<T> {
 
 /** Gait: one full cycle (two steps) per this many world units walked. */
 const STRIDE_LENGTH = 1.25
+/** A walker grows in over its first stretch of route and shrinks out over its last, rather than popping in at a gate. */
+const ARRIVE = 2
 
 /** A person or dog walking a route at a steady pace; `at` places it for any time without history. */
 export interface Walker {
@@ -64,12 +67,22 @@ export interface Walker {
   readonly route: Route
   readonly speed: number
   readonly start: number
+  /** The walker's own size: its body's scale once it has fully arrived. */
+  readonly size: number
 }
+
+const AT = { x: 0, z: 0, heading: 0 }
 
 export function walk(w: Walker, now: number): void {
   const d = (now - w.start) * w.speed
-  const p = w.route.at(d)
-  Object.assign(w.body, { x: p.x, z: p.z, heading: p.heading, phase: (d / STRIDE_LENGTH) * Math.PI * 2 })
+  const p = w.route.at(d, AT)
+  const grown = smoothstep(Math.min(1, Math.max(0, Math.min(d, w.route.length - d) / ARRIVE)))
+  const body = w.body
+  body.x = p.x
+  body.z = p.z
+  body.heading = p.heading
+  body.phase = (d / STRIDE_LENGTH) * Math.PI * 2
+  body.scale = w.size * grown
 }
 
 export interface PedestrianOptions {
@@ -106,10 +119,11 @@ export function pedestrians(o: PedestrianOptions & { capacity: number; every: nu
         return { x: node.x + ((b.z - a.z) / len) * side, z: node.z - ((b.x - a.x) / len) * side }
       })
       const ad = o.ads && chance(rolls, o.ads.share) ? pick(rolls, o.ads.cells) : -1
-      const body = o.crowd.add(member(o.looks(), { stride: 0.5, ad, scale: between(rolls, 0.92, 1.06) }))
+      const size = between(rolls, 0.92, 1.06)
+      const body = o.crowd.add(member(o.looks(), { stride: 0.5, ad, scale: size }))
       const route = new Route(pts)
       const speed = between(rolls, slow, fast)
-      const w = { body, route, speed, start: warm ? now - between(rolls, 0.1, 0.9) * (route.length / speed) : now }
+      const w = { body, route, speed, size, start: warm ? now - between(rolls, 0.1, 0.9) * (route.length / speed) : now }
       walk(w, now)
       return w
     },

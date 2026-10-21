@@ -5,7 +5,7 @@
  * stays smooth at any refresh rate. Turn-based screens don't need it: the stage renders on demand.
  */
 
-import { divisor, RefreshMeter } from './pacing'
+import { divisor, due, RefreshMeter } from './pacing'
 
 export interface StepOptions {
   /** Seconds per update; 1/60 by default. */
@@ -116,9 +116,9 @@ export class FixedLoop {
 
     const period = this.meter.sample(now / 1000) * 1000
     const cap = this.focused || !this.throttleUnfocused ? this.capFps : Math.min(this.capFps ?? UNFOCUSED_FPS, UNFOCUSED_FPS)
-    // A whole number of refreshes per render, so every frame lasts the same; half a refresh of slack for timestamp wobble.
+    // A whole number of refreshes per render, so every frame lasts the same.
     const n = cap === null ? 1 : divisor(1000 / period, cap)
-    if (now - this.lastRender >= (n - 0.5) * period) {
+    if (due(now, this.lastRender, n, period)) {
       this.render(alpha)
       this.lastRender = now
     }

@@ -28,8 +28,8 @@ export interface ProfSnapshot {
 
 /**
  * A snapshot cut down to what fits in a line of a log or an agent's context: frame rate and pacing,
- * CPU, the worst scopes, and every counter as a per-frame average (`why:<reason>` counters, one per
- * frame, read as each reason's share of frames; `mark:<name>` counters as events per frame).
+ * CPU, the worst scopes, every counter as a per-frame average (`why:<reason>` counters, one per frame,
+ * read as each reason's share of frames), and every mark as events per second.
  */
 export interface ProfReport {
   readonly fps: number
@@ -40,6 +40,8 @@ export interface ProfReport {
   /** Up to eight scopes, the worst p95 first, ms. */
   readonly top: readonly (readonly [scope: string, p95: number])[]
   readonly counters: Readonly<Record<string, number>>
+  /** Events a second, by mark name: a throw every 1.3 s reads 0.77. */
+  readonly marks: Readonly<Record<string, number>>
   readonly over: readonly string[]
 }
 
@@ -175,18 +177,24 @@ export class Profiler {
   report(): ProfReport {
     const s = this.snapshot()
     const ms = (v: number) => Math.round(v * 100) / 100
+    const fps = s.interval.avg > 0 ? 1000 / s.interval.avg : 0
     const counters: Record<string, number> = {}
-    for (const [name, stat] of Object.entries(s.counters)) counters[name] = ms(stat.avg)
+    const marks: Record<string, number> = {}
+    for (const [name, stat] of Object.entries(s.counters)) {
+      if (name.startsWith('mark:')) marks[name.slice(5)] = ms(stat.avg * fps)
+      else counters[name] = ms(stat.avg)
+    }
     const top = Object.entries(s.scopes)
       .sort(([, a], [, b]) => b.p95 - a.p95)
       .slice(0, 8)
       .map(([scope, stat]) => [scope, ms(stat.p95)] as const)
     return {
-      fps: s.interval.avg > 0 ? Math.round(10_000 / s.interval.avg) / 10 : 0,
+      fps: Math.round(fps * 10) / 10,
       interval: { p50: ms(s.interval.p50), p95: ms(s.interval.p95), p99: ms(s.interval.p99), max: ms(s.interval.max) },
       cpu: { p50: ms(s.cpu.p50), p95: ms(s.cpu.p95), max: ms(s.cpu.max) },
       top,
       counters,
+      marks,
       over: s.over,
     }
   }

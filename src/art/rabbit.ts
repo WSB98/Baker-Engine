@@ -64,6 +64,8 @@ const HAUNCH: V3 = [0, 0.12, -0.14]
 const TAIL: V3 = [0, 0.27, -0.4]
 
 const mirror = ([x, y, z]: V3, s: number): V3 => [x * s, y, z]
+/** Each side's joints, mirrored once: `apply` runs every frame. */
+const SIDES = ([-1, 1] as const).map((s) => ({ s, ear: mirror(EAR.base, s), shoulder: mirror(SHOULDER, s), hip: mirror(HIP, s) }))
 const smooth = (a: number, b: number, x: number) => {
   const k = Math.min(1, Math.max(0, (x - a) / (b - a)))
   return k * k * (3 - 2 * k)
@@ -351,15 +353,16 @@ export class Rabbit {
     const chest = this.rig.pose(PART.chest).copy(this.root).multiply(hinge(this.m, SPINE, -bend))
     // The head counters half the body's pitch, as animals keep their eyes level.
     const head = this.rig.pose(PART.head).copy(chest).multiply(hinge(this.m, NECK, p.headPitch - p.pitch * 0.5 + bend * 0.5, p.headYaw))
-    for (const s of [-1, 1] as const) {
+    for (const { s, ear, shoulder, hip } of SIDES) {
       const flick = Math.max(0, p.flick * s)
-      this.rig.pose(s < 0 ? PART.earL : PART.earR).copy(head).multiply(hinge(this.m, mirror(EAR.base, s), p.ears, p.swivel * s, -flick * s))
-      this.rig.pose(s < 0 ? PART.foreL : PART.foreR).copy(chest).multiply(hinge(this.m, mirror(SHOULDER, s), -p.fore))
-      this.rig.pose(s < 0 ? PART.hindL : PART.hindR).copy(rear).multiply(hinge(this.m, mirror(HIP, s), p.hind))
+      this.rig.pose(s < 0 ? PART.earL : PART.earR).copy(head).multiply(hinge(this.m, ear, p.ears, p.swivel * s, -flick * s))
+      this.rig.pose(s < 0 ? PART.foreL : PART.foreR).copy(chest).multiply(hinge(this.m, shoulder, -p.fore))
+      this.rig.pose(s < 0 ? PART.hindL : PART.hindR).copy(rear).multiply(hinge(this.m, hip, p.hind))
     }
     this.rig.pose(PART.tail).copy(rear).multiply(hinge(this.m, TAIL, -p.arch * 0.4 + p.lift * 0.3))
     this.face.uBlink.value = p.blink
-    this.face.uGaze.value = [p.gazeX, p.gazeY]
+    this.face.uGaze.value[0] = p.gazeX
+    this.face.uGaze.value[1] = p.gazeY
     this.face.uTwitch.value = p.twitch
   }
 }

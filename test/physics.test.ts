@@ -20,6 +20,16 @@ const at = (f: ReturnType<typeof bakeFlight>, t: number) => {
 }
 
 describe('baked flights', () => {
+  test('a settled spin comes to rest facing the way it set out', () => {
+    for (const spin of [4, -7, 9.3]) {
+      const f = bakeFlight({ ...throwing, spin, settle: true })
+      const [start, end] = [at(f, 0), at(f, f.duration)]
+      // The quaternion at rest equals the start's (or its negative: the same turn).
+      const dot = Math.abs(start[3]! * end[3]! + start[4]! * end[4]! + start[5]! * end[5]! + start[6]! * end[6]!)
+      expect(dot).toBeCloseTo(1, 4)
+    }
+  })
+
   test('lands exactly where it is sent, whatever the drag and the kick do', () => {
     for (const o of [throwing, { ...throwing, drag: 1.2 }, unboosted, { ...throwing, to: { x: 3.4, y: 0.5, z: 3.2 }, apex: 1 }]) {
       const f = bakeFlight(o)

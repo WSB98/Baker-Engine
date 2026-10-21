@@ -30,6 +30,12 @@ export interface FlightOptions {
   readonly lean?: number
   /** Radians a second about its own up axis while it flies; it slows to a stop once it lands. Default 0. */
   readonly spin?: number
+  /**
+   * Settle the spin on a whole number of turns, so the body comes to rest facing the way it set out: a
+   * game that hands the body back to its own facing when the flight ends sees no snap. The spin is
+   * adjusted to the nearest rate that does it (at least a turn, when there is any spin). Default false.
+   */
+  readonly settle?: boolean
   /** Share of its fall speed it bounces back up with. Default 0.3. */
   readonly bounce?: number
   /** Samples a second. Default 120. */
@@ -47,6 +53,8 @@ export interface Flight {
 }
 
 const STEP = 1 / 480
+/** Seconds the spin takes to run down once the body lands. */
+const RUNDOWN = 0.35
 /** The lean's spring: stiff enough to follow the path, damped so it settles in a wobble or two. */
 const SPRING = { k: 90, c: 11 }
 /** Seconds before landing it starts righting itself, so it comes down on its base. */
@@ -119,14 +127,17 @@ export function bakeFlight(o: FlightOptions): Flight {
   }
 
   const lean = o.lean ?? 0.5
-  const spin = o.spin ?? 0
+  // How far the spin has turned it by `t`: full rate in the air, then running down to nothing over RUNDOWN once it lands.
+  const turned = (t: number) => (t < land.t ? t : land.t + (Math.min(t, land.t + RUNDOWN) - land.t) * (1 - (Math.min(t, land.t + RUNDOWN) - land.t) / (2 * RUNDOWN)))
+  const total = turned(Infinity)
+  const turns = o.spin ? Math.sign(o.spin) * Math.max(1, Math.round(Math.abs(o.spin * total) / (2 * Math.PI))) : 0
+  const spin = o.settle ? (turns * 2 * Math.PI) / total : (o.spin ?? 0)
   const end = at + 0.6
   const count = Math.ceil(end * rate) + 1
   const samples = new Float32Array(count * 7)
   // The lean: the body's up axis on a damped spring toward where it should point.
   let u = { x: 0, y: 1, z: 0 }
   let w = { x: 0, y: 0, z: 0 }
-  let turn = 0
   let next = 0
   let i = 0
   for (let t = 0; i < count; t += STEP) {
@@ -142,8 +153,6 @@ export function bakeFlight(o: FlightOptions): Flight {
     }
     w = { x: w.x + (SPRING.k * (want.x - u.x) - SPRING.c * w.x) * STEP, y: w.y + (SPRING.k * (want.y - u.y) - SPRING.c * w.y) * STEP, z: w.z + (SPRING.k * (want.z - u.z) - SPRING.c * w.z) * STEP }
     u = norm({ x: u.x + w.x * STEP, y: u.y + w.y * STEP, z: u.z + w.z * STEP })
-    // The spin carries on in the air and runs down over a third of a second after it lands.
-    turn += spin * (flying ? 1 : Math.max(0, 1 - (t - land.t) / 0.35)) * STEP
     if (t + 1e-9 >= next) {
       let p: Vec3
       if (now) {
@@ -154,7 +163,7 @@ export function bakeFlight(o: FlightOptions): Flight {
         const lift = hop ? hop.up * (t - hop.start) - 0.5 * o.gravity * (t - hop.start) ** 2 : 0
         p = { x: o.to.x, y: o.to.y + lift, z: o.to.z }
       }
-      const q = orient(u, turn)
+      const q = orient(u, spin * turned(t))
       samples.set([p.x, p.y, p.z, q[0], q[1], q[2], q[3]], i * 7)
       i++
       next = i / rate

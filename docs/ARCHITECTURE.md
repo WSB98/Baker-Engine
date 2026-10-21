@@ -12,6 +12,21 @@ This doc is the source of truth for how the engine is shaped: locked decisions, 
   - `warm(object)` compiles shaders off the frame. It renders through any `CameraRig`, so Churn's `SeatRig` runs on it.
   - The Profiler gained `mark` and `report`, and the park reports per-system scopes and event marks.
   - A new suite, `test/loops.test.ts`, checks animation cycles for seams and pops by bisection. Five known defects are recorded as expected failures, to flip when fixed: the hop chain's cut, route corners, the frisbee's handover, Bun's heading snap and the idle-to-hop pop.
+  - **Phase 3, the same day: the seams and the boards' flicker are fixed.**
+    - The hop chain crossfades its cuts, `Route` headings turn through corners, and the frisbee is caught and thrown at one height. Bun turns in the crouch, and its idle life fades in and out of a run. The five expected failures are now plain tests.
+    - Billboard frames stand back from their faces and are pushed back in depth. Measured in Churn: the rooftop boards had their frames showing through 7 to 11% of the ad on average across 40 jittered views, up to 99% of it in the worst frame (the blinking). Now none, even at a near plane of 0.25.
+    - The profiler reports marks as events a second.
+  - **Phase 3's second part, the same day: the park's construction and motion.**
+    - **The great tree:** it had shown only its root flare. Never shaken, its sway was `0 * sin(Infinity)`, a NaN that emptied the crown's pose; now it stands whole.
+    - **Boards and the plane:** board rigs (legs leaning with each board, rooftop catwalks), the plane's bank and speed, and the banner read right from behind.
+    - **Walkers:** a planted gait, and growing in at the gates.
+    - **Smaller fixes:** shadows on the paths and in the fog, the bench's backrest, eased leaf falls, and settling before Still.
+    - **Ink:** closed round hard edges (`aInk`, `smoothInk`).
+    - Measured in Churn at 144 Hz: frames steady at 6.9 to 7.3 ms, about 1 to 1.5 ms of CPU. The whole park costs about 0.3 ms of submit time, and no one group more than 0.1 ms.
+    - **The uncapped drop, pinned the same evening (`runtime/pacing.ts`, `due`).**
+      - **Measured:** each state of the day was rebuilt from git into scratch copies and run side by side, uncapped (vsync off), on the real GPU, the same way. The morning's code ran at about 1,100 to 1,230 fps (the morning's "2,000" was a different setup). After Phase 1 it ran at about 610 to 950. Phase 3 changed nothing measurable.
+      - **The cause:** the Stage checked "has half a refresh passed?" even when its target was every refresh. That only ever skipped a frame whose callback came early after a late one: it dropped real frames, and with vsync off, about a third of them.
+      - **Fixed:** every refresh is always due. Uncapped, about 1,720 to 1,840 fps, faster than the morning's. Pacing at 144 Hz is unchanged: High 143.7 fps at 6.9 to 7.3 ms, Mid an even 72, Low an even 28.8.
   - **Churn now runs on this Stage.** Measured in Churn on a real GPU at 144 Hz: the idle living park went from 28.7 fps to 143.8 at High (72 even at Mid, 28.8 even at Low), and the park's first frame went from 0.7 s to under 0.1 s.
 
 - **The world layers: a baseline.** Four new layers built at the user's direction for living backdrops with in-world ads: `nav` (pure: path graphs, A*, routes, the hop cycle, flights), `art` (the toon look, rigs, Bun the Dutch rabbit, crowd folk), `world` (crowds, spawning, the backdrop clock, the ad atlas, ad sources, viewability, 3D screens) and `scenes` (Central Park). `Stage.setLook` adds a perspective look-around camera. 51 tests, two new dev pages (`dev/park.html`, `dev/rabbit.html`), all seen in a real browser.
@@ -202,6 +217,28 @@ Done is decided by these, not by judgment:
 4. **A consumer still passes its own gates** when an engine change affects it (M1 onward): Churn's typecheck, tests and `npm run sim`.
 
 ## Decisions log
+
+- **2026-10-20 (facings keep their spin):** `Facings.look` starts a new turn at the angular speed the body had, from a Hermite curve (heading and spin at the start, the target at rest at the end), so a body told to look somewhere else mid-turn bends its turn instead of stopping dead. A look at where it already faces still eases its spin out over 0.15 s. Churn's pieces use it when they retarget in battle.
+
+- **2026-10-20 (settled spin):** `bakeFlight` takes `settle`: the spin is solved, from a closed-form turn (full rate in the air, a linear run-down over 0.35 s after landing), so the body comes to rest on whole turns. A game that hands the body back to its own facing when the flight ends sees no snap. Churn's silo flights use it.
+
+- **2026-10-20 (allocation):** found with Chrome's sampling heap profiler, from Churn's Phase 2.
+  - **`Route.at(d, out?)`** writes into `out` when given, an optional and trailing argument.
+  - **The viewability check** rules out blockers by a bounding box before the exact distance, and that distance uses plain locals. It had allocated more than anything else in the park, about 1 MB a second.
+  - **Static blockers** (trees, the canopy) are transformed to world space once per park matrix.
+  - **Reused objects:** the park's pose, Bun's mirrored joints and `hinge` reuse their objects.
+  - **Measured in Churn:** idle planning allocates 3.5 MB a second, down from 6.3.
+
+- **2026-10-20 (every refresh is always due):** `due(t, last, n, period)` in `runtime/pacing.ts` decides whether a tick renders, for the `Stage` and `FixedLoop` alike. At `n` 1 it is always true. Half a refresh of slack still applies to slower rates. Found by bisecting today's states, measured uncapped.
+
+- **2026-10-20 (the park's construction and motion):**
+  - **`Placed` gains `tilt`,** so a sign's legs lean with it.
+  - **`blobShadows` takes the look,** so shadows fade with the fog.
+  - **`CentralPark.setLiveliness` returns seconds,** the time to let a throw and a run of hops land before holding; a host keeps drawing that long. `BackdropClock.settle`, `Hopper.sit` and `Hopper.restsIn` serve it.
+  - **`toon`'s `smoothInk`** is opt-in, because a vertex hook that turns `n` would have to turn `aInk` too.
+  - **The refresh meter's floor drops to 0.25 ms,** so uncapped benchmark runs are paced at their real rate rather than the 60 Hz default.
+
+- **2026-10-20 (seams and the boards' flicker):** the user's distant billboards blinking were depth fighting between each board's face and its frame 1 cm behind, not a missing LOD. The fix is in `Billboards`: a gap that grows with the board, and `polygonOffset` on the frame material, which the park now gives its boards apart from the posts. A larger near plane was also tried in Churn (2 units): it wasn't needed, and leaning all the way in it sliced the pieces nearest the eye, so Churn's stays 0.5. `Route` gained `corner`, a constructor argument with a default, so existing callers are unchanged. `hopChain` crossfades its cuts.
 
 - **2026-10-20 (pacing):** from Churn's visual and performance pass (Churn's `docs/research/visual-performance-pass.md`), with the user's go-ahead.
   - **The measurement.** Churn's 30 fps ambient cap measured 28.8 fps on a 144 Hz display, swinging to 144 whenever anything moved. So every Stage rate is now a whole divisor of the measured refresh. "30" honestly reads as 28.8 there.

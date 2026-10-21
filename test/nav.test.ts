@@ -66,7 +66,8 @@ describe('hopChain', () => {
     const one = 0.86 * seconds
     // The first hop's cut-out lands it a whole hop along, and the next is already crouching.
     expect(hopChain(one - 1e-6, 3, seconds).hops).toBeCloseTo(1, 2)
-    expect(hopChain(one + 1e-6, 3, seconds).hops).toBeGreaterThan(1)
+    // The next hop's crouch fades in over the landing, so it creeps on from there.
+    expect(hopChain(one + 0.02, 3, seconds).hops).toBeGreaterThan(1)
     const total = one + 0.74 * seconds + 0.88 * seconds
     expect(hopChain(total - 1e-3, 3, seconds).done).toBe(false)
     const end = hopChain(total + 1e-3, 3, seconds)
@@ -134,5 +135,19 @@ describe('Facings', () => {
     f.look(1, 0, -Math.PI / 2, Math.PI / 4 / rate)
     expect(f.heading(1, 0, Math.PI / 4 / rate)).toBeCloseTo(mid)
     expect(f.heading(1, 0, 0.5)).toBeCloseTo(-Math.PI / 2)
+  })
+
+  test('a new look mid-turn keeps the speed it was turning at, so the turn bends instead of stopping dead', () => {
+    const f = make()
+    f.look(1, 0, 3, 0)
+    const at = 1.5 / rate
+    const h = 1e-4
+    const before = (f.heading(1, 0, at) - f.heading(1, 0, at - h)) / h
+    f.look(1, 0, Math.PI / 2 + 0.3, at)
+    const after = (f.heading(1, 0, at + h) - f.heading(1, 0, at)) / h
+    expect(before).toBeGreaterThan(rate)
+    expect(after).toBeCloseTo(before, 0)
+    // And it still gets there, and holds.
+    expect(f.heading(1, 0, at + 0.5)).toBeCloseTo(Math.PI / 2 + 0.3)
   })
 })

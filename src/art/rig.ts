@@ -14,9 +14,9 @@ export interface Piece {
 }
 
 /**
- * Merges a character's pieces into one geometry carrying `color`, `aPart`, `aBlend` and `aSlot`, so the
- * whole body draws in one call per material however many pieces it has. Pieces are posed by part on the
- * GPU (`Rig`, or a crowd's vertex hook), which is how a hopping rabbit stays two draw calls.
+ * Merges a character's pieces into one geometry carrying `color`, `aPart`, `aBlend`, `aSlot` and `aInk`,
+ * so the whole body draws in one call per material however many pieces it has. Pieces are posed by part
+ * on the GPU (`Rig`, or a crowd's vertex hook), which is how a hopping rabbit stays two draw calls.
  */
 export function assemble(pieces: readonly Piece[]): BufferGeometry {
   const parts = pieces.map(({ geometry, part, color, slot = 0 }) => {
@@ -41,8 +41,35 @@ export function assemble(pieces: readonly Piece[]): BufferGeometry {
   })
   const merged = mergeGeometries(parts)
   if (!merged) throw new Error('assemble: pieces have mismatched attributes')
+  merged.setAttribute('aInk', inkNormals(merged))
   merged.computeBoundingSphere()
   return merged
+}
+
+/**
+ * Each vertex's normal averaged with every vertex at the same spot: the direction an ink outline pushes
+ * (`toon`'s `smoothInk`). Along the true normals, a box's faces push apart at its edges and the outline
+ * cracks open at every corner; along these, the outline closes round them.
+ */
+function inkNormals(g: BufferGeometry): BufferAttribute {
+  const pos = g.attributes.position!
+  const nor = g.attributes.normal!
+  const key = (i: number) => `${Math.round(pos.getX(i) * 1e4)},${Math.round(pos.getY(i) * 1e4)},${Math.round(pos.getZ(i) * 1e4)}`
+  const sums = new Map<string, [number, number, number]>()
+  for (let i = 0; i < pos.count; i++) {
+    const k = key(i)
+    const s = sums.get(k) ?? [0, 0, 0]
+    sums.set(k, [s[0] + nor.getX(i), s[1] + nor.getY(i), s[2] + nor.getZ(i)])
+  }
+  const out = new Float32Array(pos.count * 3)
+  for (let i = 0; i < pos.count; i++) {
+    const [x, y, z] = sums.get(key(i))!
+    const len = Math.hypot(x, y, z)
+    // Normals that cancel (a paper-thin fin seen from both sides) keep their own.
+    const [nx, ny, nz] = len > 1e-4 ? [x / len, y / len, z / len] : [nor.getX(i), nor.getY(i), nor.getZ(i)]
+    out.set([nx, ny, nz], i * 3)
+  }
+  return new BufferAttribute(out, 3)
 }
 
 /** A smooth ellipsoid: radii, center, and an optional tilt about x (radians, positive tips the top forward). */
@@ -81,7 +108,10 @@ export class Rig {
 
 /** Rotate about a pivot: the matrix a limb, an ear or a head takes. `out` is overwritten and returned. */
 export function hinge(out: Matrix4, pivot: readonly [number, number, number], rx: number, ry = 0, rz = 0): Matrix4 {
-  const [x, y, z] = pivot
+  // Read by index, not destructured: a hero's pose calls this a dozen times a frame.
+  const x = pivot[0]
+  const y = pivot[1]
+  const z = pivot[2]
   return out
     .makeTranslation(x, y, z)
     .multiply(SCRATCH.makeRotationX(rx))

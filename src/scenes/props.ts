@@ -1,6 +1,7 @@
 import {
   BoxGeometry,
   BufferGeometry,
+  Euler,
   CircleGeometry,
   Color,
   CylinderGeometry,
@@ -39,6 +40,8 @@ export interface Placed {
   readonly x: number
   readonly z: number
   readonly yaw?: number
+  /** Leans back by this much after the yaw, about its own horizontal (radians), as a `Board`'s `tilt` does: a sign's leg leaning with it. */
+  readonly tilt?: number
   readonly scale?: number
   /** Per-axis size, overriding `scale`: towers, posts. */
   readonly size?: readonly [number, number, number]
@@ -49,7 +52,7 @@ export interface Placed {
 export function placeAll(geometry: BufferGeometry, materials: readonly (Material | null)[], at: readonly Placed[], tint?: (i: number) => [number, number, number]): InstancedMesh[] {
   const m = new Matrix4()
   const q = new Quaternion()
-  const up = new Vector3(0, 1, 0)
+  const turn = new Euler()
   const color = new Color()
   return materials.flatMap((material) => {
     if (!material) return []
@@ -57,7 +60,7 @@ export function placeAll(geometry: BufferGeometry, materials: readonly (Material
     at.forEach((p, i) => {
       const s = p.scale ?? 1
       const size = p.size ? new Vector3(...p.size) : new Vector3(s, s, s)
-      mesh.setMatrixAt(i, m.compose(new Vector3(p.x, p.y ?? 0, p.z), q.setFromAxisAngle(up, p.yaw ?? 0), size))
+      mesh.setMatrixAt(i, m.compose(new Vector3(p.x, p.y ?? 0, p.z), q.setFromEuler(turn.set(-(p.tilt ?? 0), p.yaw ?? 0, 0, 'YXZ')), size))
       if (tint) mesh.setColorAt(i, color.setRGB(...tint(i)))
     })
     mesh.computeBoundingSphere()
@@ -230,7 +233,10 @@ export function benchGeometry(): BufferGeometry {
   const slat = (y: number, z: number, tilt = 0): Piece => ({ geometry: new BoxGeometry(1.8, 0.07, 0.16).rotateX(tilt).translate(0, y, z), part: 0, color: '#c7955f' })
   return assemble([
     slat(0.46, 0.18), slat(0.46, 0), slat(0.46, -0.18),
-    slat(0.75, -0.3, -0.25), slat(0.95, -0.34, -0.25),
+    // The backrest: two uprights rising from the backs of the legs (from y 0.44, z -0.24), leaning back
+    // 14 degrees, and two boards on their front faces (5.3 cm forward of the uprights' center line).
+    ...[0.68, 0.88].map((y): Piece => ({ geometry: new BoxGeometry(1.8, 0.15, 0.05).rotateX(-0.25).translate(0, y, -0.187 - (y - 0.44) * 0.255), part: 0, color: '#c7955f' })),
+    ...[-0.75, 0.75].map((x): Piece => ({ geometry: new BoxGeometry(0.08, 0.62, 0.06).rotateX(-0.25).translate(x, 0.74, -0.317), part: 0, color: '#2b3047' })),
     ...[-0.75, 0.75].map((x): Piece => ({ geometry: new BoxGeometry(0.08, 0.46, 0.5).translate(x, 0.23, -0.02), part: 0, color: '#2b3047' })),
   ])
 }
@@ -295,22 +301,37 @@ export const WINDOWS = {
     base = mix(base, base * vec3(0.78, 0.84, 0.95), floorBand * column * 0.8);`,
 }
 
-/** Soft round shadows under everything that moves: one instanced draw, positions written per frame. */
-export function blobShadows(capacity: number): InstancedMesh {
+/**
+ * Soft round shadows under everything that moves: one instanced draw, positions written per frame. Lay
+ * them just above the ground's top layer (the paths, 1.5 cm): drawn after the bodies over them, a shadow
+ * tints whatever part of a foot is below it. They fade into the fog with everything else.
+ */
+export function blobShadows(capacity: number, look: ToonLook): InstancedMesh {
   const material = new ShaderMaterial({
     transparent: true,
     depthWrite: false,
+    // Lifted a few depth steps toward the eye, so they never fight the path they lie on.
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -2,
+    uniforms: { uFogRange: look.uFogRange },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
+      varying vec3 vWorld;
       void main() {
         vUv = uv;
-        gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(position, 1.0);
+        vec4 world = modelMatrix * instanceMatrix * vec4(position, 1.0);
+        vWorld = world.xyz;
+        gl_Position = projectionMatrix * viewMatrix * world;
       }`,
     fragmentShader: /* glsl */ `
+      uniform vec2 uFogRange;
       varying vec2 vUv;
+      varying vec3 vWorld;
       void main() {
         float d = length(vUv - 0.5) * 2.0;
-        gl_FragColor = vec4(0.12, 0.14, 0.24, smoothstep(1.0, 0.2, d) * 0.22);
+        float fog = smoothstep(uFogRange.x, uFogRange.y, length(vWorld.xz));
+        gl_FragColor = vec4(0.12, 0.14, 0.24, smoothstep(1.0, 0.2, d) * 0.22 * (1.0 - fog));
       }`,
   })
   const mesh = new InstancedMesh(new PlaneGeometry(1, 1).rotateX(-Math.PI / 2), material, capacity)

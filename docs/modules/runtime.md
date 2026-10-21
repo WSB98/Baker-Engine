@@ -26,12 +26,13 @@ A browser shows frames only on display refreshes, so a rate that doesn't divide 
 ```ts
 divisor(144, 30)                       // 5: refreshes per frame for a target rate (nearest whole); 0 fps means every refresh
 cadence(60, 144)                       // 72: the rate a target actually gets
+due(t, last, n, period)                // render this tick? every refresh (n 1) always; slower rates with half a refresh of slack
 const meter = new RefreshMeter()       // starts at 60 Hz
 meter.sample(timestampSeconds)         // every animation frame, rendered or not; returns the period
 meter.pause()                          // the loop stopped: the next timestamp starts a new gap
 ```
 
-`RefreshMeter` takes the median of the last 31 gaps between 2 and 50 ms, so a long task or a dropped frame doesn't move it, and a window dragged to another monitor (or a battery saver halving the rate) is picked up within a few dozen frames. The `Stage` and `FixedLoop` both pace through it. Added 2026-10-20 (Churn's visual and performance pass).
+`RefreshMeter` takes the median of the last 31 gaps between 0.25 and 50 ms (the floor is under any display, so an uncapped benchmark with vsync off is measured too), so a long task or a dropped frame doesn't move it, and a window dragged to another monitor (or a battery saver halving the rate) is picked up within a few dozen frames. The `Stage` and `FixedLoop` both pace through it. Added 2026-10-20 (Churn's visual and performance pass).
 
 ## FixedStep and FixedLoop: for games that simulate continuously
 
@@ -91,7 +92,7 @@ prof.mark('park.throw')                // an event a spike might line up with: c
 prof.report()                          // the snapshot cut to a few lines: fps, intervals, cpu, the 8 worst scopes, counters per frame
 ```
 
-`report()` is the one to read from a script or an agent (`--do "eval:JSON.stringify(churn.prof.report())"` in Churn). Its counters are per-frame averages: the `Stage` counts one `why:<reason>` per rendered frame, so `why:ambient: 0.9` means nine frames in ten were drawn only for ambient motion; `mark:<name>` reads as events per frame. A counter first seen mid-window counts as zero on the frames before it. The park marks `park.throw`, `park.shake`, `bun.hop` and `ads.upload`, and scopes `park.walkers`, `park.hopper`, `park.sync`, `park.canopy` and `park.viewability`.
+`report()` is the one to read from a script or an agent (`--do "eval:JSON.stringify(churn.prof.report())"` in Churn). Its counters are per-frame averages: the `Stage` counts one `why:<reason>` per rendered frame, so `why:ambient: 0.9` means nine frames in ten were drawn only for ambient motion; marks are reported apart, as events a second (`marks`). A counter first seen mid-window counts as zero on the frames before it. The park marks `park.throw`, `park.shake`, `bun.hop` and `ads.upload`, and scopes `park.walkers`, `park.hopper`, `park.sync`, `park.canopy` and `park.viewability`.
 
 Off by default, and every call returns on one boolean check, so instrumented hot paths cost nothing measurable in a release build. Windows are the last 240 frames (about four seconds). `over` lists scopes whose p95 exceeds their budget. Take snapshots a few times a second for an overlay, never per frame (each one sorts). With tracing on, scopes appear as a custom track in the DevTools Performance panel.
 

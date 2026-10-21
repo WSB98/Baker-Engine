@@ -4,9 +4,9 @@
 
 | File | What |
 |---|---|
-| `toon.ts` | `toonLook()` (one light, shadow color, rim, distance fog, time, shared by every material on a stage) and `toon(options)`: the house toon surface plus its inverted-hull ink outline, running one vertex program (rig pose, hooks, instancing) so the outline follows every animation |
+| `toon.ts` | `toonLook()` (one light, shadow color, rim, distance fog, time, shared by every material on a stage) and `toon(options)`: the house toon surface plus its inverted-hull ink outline, running one vertex program (rig pose, hooks, instancing) so the outline follows every animation. `smoothInk` pushes the outline along `aInk` (from `assemble`) so it stays closed round hard edges; leave it off where a hook turns `n` (the crowd's limbs) |
 | `sdf.ts` | Bodies as signed distance functions: `field(prims)` fuses ellipsoids and capsules with Quilez's smooth minimum and sculpts with bumps; `gradient`; `shrinkWrap` meshes the zero set once at build time by projecting and relaxing a cube-sphere (exactly 12 n^2 triangles), with normals from the field |
-| `rig.ts` | `assemble(pieces)` merges a character's pieces into one geometry with `color`, `aPart`, `aBlend`, `aSlot`; a piece binds to one part or, per vertex, to two (`Binding`); `ellipsoid`; `Rig` (a `uPose` matrix per part, posed on the CPU); `hinge` |
+| `rig.ts` | `assemble(pieces)` merges a character's pieces into one geometry with `color`, `aPart`, `aBlend`, `aSlot`, and `aInk` (each normal averaged with every normal at its spot: a box corner's points along its diagonal); a piece binds to one part or, per vertex, to two (`Binding`); `ellipsoid`; `Rig` (a `uPose` matrix per part, posed on the CPU); `hinge` |
 | `rabbit.ts` | **Bun**, the studio's Dutch rabbit: an SDF body on three bones, rigid ears, legs, feet and tail, the breed's markings as a shader mask, a rubber-hose face painted in the shader, `apply(pose)`, `idlePose(t, seed)`, `groomPose(k)`, five coats, three quality tiers |
 | `crowd.ts` | `crowdArt(species)`: Mii-simple people, dogs and ducks for instanced crowds, limbs swung in the vertex shader from `aPose`, colors picked from a palette by `aLook`, a shirt print from the ad atlas by `aAd` |
 
