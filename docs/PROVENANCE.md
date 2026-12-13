@@ -48,6 +48,7 @@ No asset files ship with the engine. The ad creatives in `src/world/house.ts` ar
 | `tsconfig*.json`, `vite.config.ts` | Churn's equivalents | Three projects instead of four (no Worker yet); port 5180. |
 | `src/render/look.ts` | New (2026-10-19) | The look-around camera; `Stage.setLook` renders through it. Churn's Stage gained the same `setLook` against this class. |
 | `src/nav/*` | New (2026-10-19) | Path graphs, A*, routes, `hopPose`, `flight`. The hop's keys follow `research/creature-craft.md`'s cartoon timing, pushed for readability. |
+| `src/nav/heap.ts` | Ensonya RTS `src/client/heap.ts` (2026-12-13, uncommitted) | Unchanged but for its doc comment, which now names the 32-bit cost trap found in Ensonya's sea lanes. Ensonya's copy is deleted. |
 | `src/art/toon.ts` | Loaf (`dev/loaf.ts`): its crust shader and inverted-hull ink | Generalized: shared `ToonLook` uniforms, a rig pose, GLSL hooks, instancing, distance fog. Loaf's own page keeps its bespoke shader. |
 | `src/art/rig.ts`, `rabbit.ts`, `crowd.ts` | New (2026-10-19) | Bun the Dutch rabbit (rebuilt the same day on `sdf.ts`) and the crowd folk. Proportions and markings from the research doc; no third-party reference was traced or copied. |
 | `src/world/*` | New (2026-10-19) | IAB/MRC Intrinsic In-Game 2.0 thresholds in `ads.ts` are quoted from the guideline (see Churn's `docs/research/in-world-ads.md` for the source). |

@@ -246,6 +246,12 @@ Done is decided by these, not by judgment:
 
 ## Decisions log
 
+- **2026-12-13 (`nav` gains `Heap`):** a binary min-heap of grid cells by key, from Ensonya RTS's
+  walkable-grid, road and sea-lane searches, which run A* over grids of tens of thousands of cells
+  where `findPath`'s linear open list is meant for under about 200 nodes. An addition only (a new
+  file and export); nothing existing changes. Pure, no imports. Ensonya imports it from here now
+  and its own copy is gone. Churn's and Wave Dash's gates re-run green after it.
+
 - **2026-11-18 (a second game: Wave Dash):** the user chose to build Wave Dash, a first-person movement racer, on Baker Engine, and to grow the engine for it in the same night rather than fork a second project. "Always ensure that underlying game systems are not altered in ways that would hurt Churn." Every addition is new and additive; Churn's typecheck, tests and sim stay green after each one.
   - **`math/dtrig.ts`:** deterministic trigonometry, because a sim a server re-runs cannot call `Math.sin`.
   - **`physics` swept boxes** (`brush.ts`, `trace.ts`, `move.ts`): a kinematic character controller in the Quake lineage, chosen over a rigid-body library (Rapier, cannon-es), whose solvers are neither bit-deterministic across engines nor built for air-strafing. Written new from the published design; no GPL source copied. Touching a brush counts as inside it, so bodies are placed a hair above floors. Wave Dash's spawns found that one.

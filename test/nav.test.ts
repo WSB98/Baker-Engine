@@ -1,5 +1,24 @@
 import { describe, expect, test } from 'vitest'
-import { ellipseLoop, Facings, findPath, flight, headingTo, hopChain, hopPose, nearestNode, Route, type PathGraph } from '../src/nav'
+import { ellipseLoop, Facings, findPath, flight, headingTo, Heap, hopChain, hopPose, nearestNode, Route, type PathGraph } from '../src/nav'
+import { seedRng, roll } from '../src/kernel'
+
+describe('Heap', () => {
+  test('pops ids in key order, ties and duplicates included, and is reusable after clear', () => {
+    const heap = new Heap()
+    const rolls = { rng: seedRng(11) }
+    const keys = Array.from({ length: 500 }, () => roll(rolls, 50))
+    keys.forEach((k, id) => heap.push(id, k))
+    const popped: number[] = []
+    while (heap.size) popped.push(keys[heap.pop()]!)
+    expect(popped).toEqual([...keys].sort((a, b) => a - b))
+    heap.push(3, 1)
+    heap.clear()
+    expect(heap.size).toBe(0)
+    heap.push(7, 2)
+    heap.push(8, 1)
+    expect(heap.pop()).toBe(8)
+  })
+})
 
 // A square with one diagonal shortcut, and a node cut off from the rest.
 const GRAPH: PathGraph = {
