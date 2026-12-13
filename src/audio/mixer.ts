@@ -28,8 +28,12 @@ const DEFAULTS: MixerSettings = { muted: false, master: 0.8, ui: 0.8, game: 1 }
 
 export interface MixerOptions<S extends SoundTable> {
   readonly sounds: S
-  /** localStorage key for the player's levels: one per game, so two games on one origin don't share them. */
-  readonly storageKey: string
+  /**
+   * localStorage key for the player's levels: one per game, so two games on one origin don't share
+   * them. Left out, the levels live only in memory: for a game that keeps them in its own settings
+   * and calls `setLevels`, so there's one saved copy, not two.
+   */
+  readonly storageKey?: string
   /** Sounds that answer the player's hand in menus and the HUD play on the `ui` bus; the rest on `game`. */
   readonly ui?: readonly (keyof S & string)[]
   /**
@@ -55,28 +59,51 @@ export class Mixer<S extends SoundTable> {
   private readonly engine = new AudioEngine()
   private readonly last = new Map<string, number>()
   private readonly ui: ReadonlySet<string>
-  private readonly stored: Persisted<MixerSettings>
+  private readonly stored: Persisted<MixerSettings> | null
+  private memory: MixerSettings = DEFAULTS
+  private readonly listeners = new Set<(settings: MixerSettings) => void>()
+  private uninstall: (() => void) | null = null
 
   constructor(private readonly options: MixerOptions<S>) {
     this.ui = new Set(options.ui ?? [])
-    this.stored = new Persisted<MixerSettings>(options.storageKey, DEFAULTS, (s) =>
-      defined<MixerSettings>({ muted: pick.boolean(s.muted), master: pick.level(s.master), ui: pick.level(s.ui), game: pick.level(s.game) }),
-    )
+    this.stored = options.storageKey
+      ? new Persisted<MixerSettings>(options.storageKey, DEFAULTS, (s) =>
+          defined<MixerSettings>({ muted: pick.boolean(s.muted), master: pick.level(s.master), ui: pick.level(s.ui), game: pick.level(s.game) }),
+        )
+      : null
   }
 
   get settings(): MixerSettings {
-    return this.stored.get()
+    return this.stored?.get() ?? this.memory
   }
 
   /** Listen for the first gesture (browsers allow audio only after one), tab visibility, and page exit. */
   install(): void {
+    if (this.uninstall) return
     const unlock = () => {
       if (this.engine.unlock()) this.apply(0)
     }
+    const visibility = () => this.engine.suspend(document.hidden)
+    const save = () => this.stored?.save()
     window.addEventListener('pointerdown', unlock, { capture: true })
     window.addEventListener('keydown', unlock, { capture: true })
-    document.addEventListener('visibilitychange', () => this.engine.suspend(document.hidden))
-    window.addEventListener('pagehide', () => this.stored.save())
+    document.addEventListener('visibilitychange', visibility)
+    window.addEventListener('pagehide', save)
+    this.uninstall = () => {
+      window.removeEventListener('pointerdown', unlock, { capture: true })
+      window.removeEventListener('keydown', unlock, { capture: true })
+      document.removeEventListener('visibilitychange', visibility)
+      window.removeEventListener('pagehide', save)
+    }
+  }
+
+  /** Done with sound: stop listening, save the levels, and close the audio context (a page allows only a few). */
+  dispose(): void {
+    this.uninstall?.()
+    this.uninstall = null
+    this.stored?.dispose()
+    this.listeners.clear()
+    this.engine.close()
   }
 
   /** A cue for `name`, its parameters checked against the recipe's. */
@@ -98,22 +125,30 @@ export class Mixer<S extends SoundTable> {
     const cues = this.options.muteCues
     if (muted) {
       if (cues) this.schedule({ sound: cues.off, params: [], delay: 0 })
-      this.stored.set({ muted })
+      this.store({ muted })
       this.engine.level(0, 0.09)
     } else {
-      this.stored.set({ muted })
+      this.store({ muted })
       this.apply(0.02)
       if (cues) this.schedule({ sound: cues.on, params: [], delay: 0 })
     }
   }
 
   setLevels(patch: Partial<Omit<MixerSettings, 'muted'>>): void {
-    this.stored.set(patch)
+    this.store(patch)
     this.apply()
   }
 
   subscribe(listener: (settings: MixerSettings) => void): () => void {
-    return this.stored.subscribe(listener)
+    if (this.stored) return this.stored.subscribe(listener)
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  private store(patch: Partial<MixerSettings>): void {
+    if (this.stored) return this.stored.set(patch)
+    this.memory = { ...this.memory, ...patch }
+    for (const listener of this.listeners) listener(this.memory)
   }
 
   private apply(ramp = 0.06): void {

@@ -4,7 +4,16 @@ Baker Engine is a web game engine in TypeScript. Games are built on it, and it i
 
 This doc is the source of truth for how the engine is shaped: locked decisions, layers and their rules, the contracts between them, budgets, verification gates, and status. Keep it true: update it when a milestone lands or a decision changes. Plans and milestones are in [`ROADMAP.md`](./ROADMAP.md); where each file came from is in [`PROVENANCE.md`](./PROVENANCE.md); each layer's full reference is in [`modules/`](./modules/).
 
-## Status (2026-10-20)
+## Status (2026-11-18)
+
+- **Wave Dash, the second consumer: growing the engine overnight, 2026-11-18.** New, all additive:
+  - deterministic trig (`math/dtrig.ts`);
+  - swept-box collision and the character slide move (`physics/brush.ts`, `trace.ts`, `move.ts`);
+  - the `input` layer;
+  - the render layer's post pass (`render/post.ts`, and `Stage.setPipeline`).
+  - One fix, at 03:50: a box closer than the trace epsilon to a face could creep through it (`modules/physics.md`, Stopping distance). Churn uses only `physics/flight`, which the fix doesn't touch.
+  - Details are in the decisions log. Gates after all four, and after the fix: Baker typecheck clean and 148 tests; Churn typecheck clean and 481 tests. The post pass was seen in headless Chrome and on a real GPU (RTX 3080, 144 fps, about 1.5 to 1.9 ms of render either way).
+
 
 - **Pacing and frame attribution: done, 2026-10-20** (Churn's visual and performance pass, Phase 0 steps 1 to 3 and Phase 1).
   - The Stage paces every rate as a whole divisor of the display's measured refresh (`runtime/pacing.ts`).
@@ -67,7 +76,11 @@ flowchart BT
   runtime[runtime<br/>browser: clock, loop, store, settings, profiler]
   render[render<br/>Three.js: stage, instanced layers, picking]
   audio[audio<br/>Web Audio: synth, recipes, mixer]
+  input[input<br/>browser: keys, mouse, gamepad to actions]
   math --> pixel
+  runtime --> input
+  math --> input
+  input --> game
   math --> runtime
   runtime --> render
   math --> render
@@ -89,6 +102,7 @@ Arrows point from a layer to the layers that may use it. Each layer may import e
 | `runtime` | no (browser) | math | `lit` (types) | [modules/runtime.md](./modules/runtime.md) |
 | `render` | no (browser) | runtime, math | `three` | [modules/render.md](./modules/render.md) |
 | `audio` | no (browser) | runtime, math | (none) | [modules/audio.md](./modules/audio.md) |
+| `input` | no (browser) | runtime, math | (none) | [modules/input.md](./modules/input.md) |
 | `nav` | yes | math | (none) | [modules/nav.md](./modules/nav.md) |
 | `physics` | yes | math | (none) | [modules/physics.md](./modules/physics.md) |
 | `art` | no (Three.js) | nav, math | `three` | [modules/art.md](./modules/art.md) |
@@ -115,6 +129,7 @@ src/
   math/                  PURE. Small numeric helpers anyone may use.
     ease.ts              easing curves (outBack for a chosen overshoot), the Tween primitive (start + seconds on any clock), nearestAngle
     color.ts             OKLCH -> linear RGB and CSS; palette -> CSS custom properties
+    dtrig.ts             dsin, dcos, datan, datan2, wrapAngle: bit-identical on every JS engine, for sims a server re-runs
   pixel/                 PURE. Pixel art as data.
     format.ts            glyph rows <-> IndexedImage (Uint8Array palette indices); Spellbox's geometry form
   runtime/               BROWSER, no renderer.
@@ -126,7 +141,10 @@ src/
     profiler.ts          Profiler: scope timers, counters, percentiles, budgets, DevTools tracks, marks, a compact report
   render/                THREE.JS.
     stage.ts             Stage: renderer, ortho camera, render on demand paced to the refresh, frame reasons (why),
-                         warm (shaders off the frame), views, orbit, zoom, shift, camera rigs (CameraRig), hooks, capture
+                         warm (shaders off the frame), views, orbit, zoom, shift, camera rigs (CameraRig), hooks, capture,
+                         pipelines (setPipeline)
+    post.ts              PostPipeline: low internal resolution upscaled crisp, outlines from depth, fog, tone mapping,
+                         vignette, grain, posterize with Bayer dither; one extra draw
     instanced-layer.ts   InstancedLayer: one draw call per family; sync and ring modes
     picking.ts           rayAt, pickGround
     look.ts              LookRig: a perspective look-around camera a Stage can render through (setLook)
@@ -135,6 +153,11 @@ src/
     graph.ts             PathGraph, adjacency, nearestNode, findPath (A*)
     route.ts             Route (a polyline by distance travelled), ellipseLoop
     motion.ts            hopPose (keyframe tables), flight (a thrown arc)
+  physics/               PURE. Things that move and hit.
+    flight.ts            bakeFlight, sampleFlight: a throw simulated once, played back from samples
+    brush.ts             Plane, Brush (convex, axial bevels), boxBrush, prismBrush, brushFaces for rendering
+    trace.ts             CollisionWorld: box traces through brushes on a uniform grid; TRACE_EPSILON; touching is inside
+    move.ts              clipVelocity, slideMove, stepSlideMove, groundTrace, fits: the Quake-lineage character slide
   art/                   THREE.JS. Characters built in code.
     toon.ts              toonLook, toon(): the house toon surface and its ink outline, with GLSL hooks
     rig.ts               assemble, ellipsoid, Rig, hinge: many pieces, one geometry, posed by part
@@ -156,8 +179,13 @@ src/
     modal.ts             renderStrike: modal synthesis of struck resonators
     engine.ts            AudioEngine: buses, limiter, room reverb, voice cap, layer rendering
     mixer.ts             Mixer<S>: a game's sound table, settings, unlock, lookahead, throttles
+  input/                 BROWSER. Actions from keys, mouse, wheel and gamepad.
+    binding.ts           Binding (key, mouse, wheel, pad, padAxis), ActionMap, bindingLabel
+    state.ts             InputState: the DOM-free state machine; held, latched presses, axis, stick, look, rebind
+    input.ts             Input: InputState wired to the page; pointer lock, gamepad polling, isTextEntry
 dev/                     dev pages that exercise layers in a real browser (index.html links them)
-test/                    Vitest: architecture, kernel (with the tally fixture game), math, pixel, runtime, render, audio
+test/                    Vitest: architecture, kernel (with the tally fixture game), math, dtrig, pixel, runtime, render, post,
+                         audio, input, physics, collision, nav, world, loops
 tools/shot.ts            headless Chrome driver: steps, evals, screenshots
 ```
 
@@ -218,6 +246,13 @@ Done is decided by these, not by judgment:
 
 ## Decisions log
 
+- **2026-11-18 (a second game: Wave Dash):** the user chose to build Wave Dash, a first-person movement racer, on Baker Engine, and to grow the engine for it in the same night rather than fork a second project. "Always ensure that underlying game systems are not altered in ways that would hurt Churn." Every addition is new and additive; Churn's typecheck, tests and sim stay green after each one.
+  - **`math/dtrig.ts`:** deterministic trigonometry, because a sim a server re-runs cannot call `Math.sin`.
+  - **`physics` swept boxes** (`brush.ts`, `trace.ts`, `move.ts`): a kinematic character controller in the Quake lineage, chosen over a rigid-body library (Rapier, cannon-es), whose solvers are neither bit-deterministic across engines nor built for air-strafing. Written new from the published design; no GPL source copied. Touching a brush counts as inside it, so bodies are placed a hair above floors. Wave Dash's spawns found that one.
+  - **`input` layer:** an action map over keys, mouse buttons, wheel notches and the gamepad, with pointer lock and raw mouse look, distilled from Spellbox's `InputManager`. The pure `InputState` is tested in Node; `Input` wires it to the page and was first run in a browser in Wave Dash.
+  - **A pipeline on the Stage:** `Stage.setPipeline(draw | null)`, with `type Pipeline = (renderer, scene, camera) => void`, draws each frame through `draw` instead of `renderer.render(scene, activeCamera)`. It wakes the stage with reason `pipeline`, and there is one at a time. Unset, a frame is exactly what it was. Added for `PostPipeline` (Wave Dash's look, and the start of M2's pixel preset). Churn's gates pass unchanged.
+  - **`PostPipeline`:** renders at a low internal height, upscaled by a whole number so pixels stay square and don't crawl; outlines from the second difference of depth; fog, tone mapping, vignette, grain, posterize with a Bayer dither. `warm()` compiles the render-target variants, which `stage.warm()` would miss.
+  - **Tagging:** Wave Dash links the folder (`file:../Baker-Engine`) like Churn. A `v0.2.0` tag, made by the user, lets cloud and CI builds install the engine from GitHub instead (`guides/using-baker-in-a-game.md`).
 - **2026-10-20 (facings keep their spin):** `Facings.look` starts a new turn at the angular speed the body had, from a Hermite curve (heading and spin at the start, the target at rest at the end), so a body told to look somewhere else mid-turn bends its turn instead of stopping dead. A look at where it already faces still eases its spin out over 0.15 s. Churn's pieces use it when they retarget in battle.
 
 - **2026-10-20 (settled spin):** `bakeFlight` takes `settle`: the spin is solved, from a closed-form turn (full rate in the air, a linear run-down over 0.35 s after landing), so the body comes to rest on whole turns. A game that hands the body back to its own facing when the flight ends sees no snap. Churn's silo flights use it.

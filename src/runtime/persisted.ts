@@ -6,24 +6,25 @@ const SAVE_DELAY_MS = 150
  * of whatever was saved (an old shape, a hand edit), so a bad value falls back to its default
  * instead of breaking the page. Storage can refuse (a private window); the values still hold for
  * the visit.
+ *
+ * Two tabs of one game share the key. Each follows the other's saves (the `storage` event) and
+ * writes only its own unsaved changes on top: before, the tab closed last wrote its whole stale copy
+ * back over whatever the other had changed (found 2026-11-18).
  */
 export class Persisted<T extends object> {
   private value: T
   private readonly listeners = new Set<(value: T) => void>()
   private timer: ReturnType<typeof setTimeout> | null = null
+  /** Fields changed here and not yet written: they win over another tab's save until they are. */
+  private pending: Partial<T> = {}
 
   constructor(
     private readonly key: string,
-    defaults: T,
-    read: (saved: Partial<Record<keyof T, unknown>>) => Partial<T>,
+    private readonly defaults: T,
+    private readonly read: (saved: Partial<Record<keyof T, unknown>>) => Partial<T>,
   ) {
-    let saved: Partial<T> = {}
-    try {
-      saved = read(JSON.parse(localStorage.getItem(key) ?? '{}') as Partial<Record<keyof T, unknown>>)
-    } catch {
-      // Unreadable or unavailable: defaults.
-    }
-    this.value = { ...defaults, ...saved }
+    this.value = { ...defaults, ...this.load() }
+    if (typeof addEventListener === 'function') addEventListener('storage', this.onStorage)
   }
 
   get(): T {
@@ -32,7 +33,8 @@ export class Persisted<T extends object> {
 
   set(patch: Partial<T>): void {
     this.value = { ...this.value, ...patch }
-    for (const listener of this.listeners) listener(this.value)
+    this.pending = { ...this.pending, ...patch }
+    this.notify()
     if (this.timer !== null) clearTimeout(this.timer)
     this.timer = setTimeout(() => this.save(), SAVE_DELAY_MS)
   }
@@ -42,14 +44,48 @@ export class Persisted<T extends object> {
     return () => this.listeners.delete(listener)
   }
 
-  /** Write now (also on the way out of the page, so a last change is never lost). */
+  /**
+   * Write unsaved changes now (also on the way out of the page, so a last change is never lost), over
+   * what's stored now rather than over this tab's copy of it. Nothing unsaved, nothing written.
+   */
   save(): void {
+    if (this.timer !== null) clearTimeout(this.timer)
     this.timer = null
+    if (Object.keys(this.pending).length === 0) return
+    const merged = { ...this.defaults, ...this.load(), ...this.pending }
+    this.pending = {}
     try {
-      localStorage.setItem(this.key, JSON.stringify(this.value))
+      localStorage.setItem(this.key, JSON.stringify(merged))
     } catch {
       // Refused: the setting still holds for this visit.
     }
+  }
+
+  /** Stop following other tabs and write anything unsaved. */
+  dispose(): void {
+    this.save()
+    if (typeof removeEventListener === 'function') removeEventListener('storage', this.onStorage)
+    this.listeners.clear()
+  }
+
+  /** The valid fields of what's stored, or none. */
+  private load(): Partial<T> {
+    try {
+      return this.read(JSON.parse(localStorage.getItem(this.key) ?? '{}') as Partial<Record<keyof T, unknown>>)
+    } catch {
+      return {}
+    }
+  }
+
+  /** Another tab saved: take its values, keeping this tab's unsaved changes on top. */
+  private readonly onStorage = (e: StorageEvent): void => {
+    if (e.key !== this.key) return
+    this.value = { ...this.defaults, ...this.load(), ...this.pending }
+    this.notify()
+  }
+
+  private notify(): void {
+    for (const listener of this.listeners) listener(this.value)
   }
 }
 

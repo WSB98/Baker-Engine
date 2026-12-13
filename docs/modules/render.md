@@ -1,6 +1,6 @@
-# render: Stage, InstancedLayer, picking
+# render: Stage, InstancedLayer, picking, post
 
-`baker-engine/render` · browser, Three.js · `src/render/` · tests: `test/render.test.ts` · dev page: `dev/stage.html`
+`baker-engine/render` · browser, Three.js · `src/render/` · tests: `test/render.test.ts`, `test/post.test.ts` · dev pages: `dev/stage.html`, `dev/post.html`
 
 The engine draws with Three.js `WebGLRenderer` and an orthographic camera. 3D and 2D are the same renderer: a three-quarter view (`ISO`) for 3D scenes, a fixed straight-down camera (`TOP`) for 2D, and, in M2, a pixel preset on top of `TOP` (integer-scaled virtual resolution, indexed sprites). There is deliberately no renderer abstraction over Canvas 2D: see ARCHITECTURE.md, "Locked decisions".
 
@@ -56,8 +56,10 @@ The stage renders only while something is happening. Anything that changes the s
 
 - `onFrame(fn, name)`: runs before each render with the stage time, after the camera has moved (glides, the rig), so labels projected over the scene and viewability measure this frame's view: where CPU tweens move things. `name` is its profiler scope. Returns its remover. A `wake` from inside a hook only extends the busy span; it never asks for another frame by itself.
 - `onRendered(fn)`: runs after each render: metrics, captures. Returns its remover.
+- `setPipeline(draw | null)`: draw each frame through `draw(renderer, scene, camera)` instead of `renderer.render(scene, activeCamera)`; null goes back. One at a time; it wakes the stage (reason `pipeline`). `PostPipeline` installs itself with it. Added 2026-11-18 for the post pass; with no pipeline set, a frame is exactly what it was.
 - `frames`, `renderMs`, `drawn` (`{ calls, triangles }` of the last frame), `why`, `refreshHz`: a metrics readout's source. With the profiler on, each frame reports `update` (camera and hooks, each hook its own scope) and `render` scopes, `draws`, and its `why`.
 - The drawing buffer is resized only when the canvas size or pixel ratio actually changed (a resize clears it).
+- `displayRatio`: device pixels per CSS pixel the stage draws for (the screen's, up to `pixelRatioCap`). `setBufferScale(scale)`: draw `scale` times coarser than that and let the page upscale the canvas (give it CSS `image-rendering: pixelated`). `PostPipeline` sets it so the drawing buffer is its internal resolution (added 2026-11-18; 1 is the default and what disposing the pass restores).
 - `dispose()`: stops the loop, disconnects the resize observer, removes the capture mirror, frees Three's resources and releases the WebGL context (`forceContextLoss`; browsers cap live contexts per page).
 
 ## InstancedLayer: the batching primitive
@@ -104,12 +106,48 @@ Shader contract: the layer always provides `uniform float uTime` and, in ring mo
 
 For meshes, raycast the returned ray against them as usual (Churn's piece layer maps an instance id back to a piece).
 
+## Post: the stylizing pass
+
+```ts
+const post = new PostPipeline(stage, {
+  height: 360,                             // about this many rows, upscaled crisp; 0 is native
+  posterize: 7,                            // levels per channel, in display space; below 2 is off
+  dither: 0.6,                             // 0..1, a 4x4 Bayer dither before quantizing (needs posterize)
+  outline: 1,                              // 0..1, lines at silhouettes and folds, from depth alone
+  outlineColor: [0.18, 0.02, 260],         // OKLCH
+  fog: { color: [0.62, 0.03, 240], near: 6, far: 70 },   // world units from the eye; null is none
+  vignette: 0.35,
+  grain: 0.12,                             // moves with the stage clock (uTime)
+})
+post.set({ posterize: 0 })                 // live, from a settings menu: the rest keep their values
+post.setEdgeGlow([0.84, 0.13, 88], 0.3)    // a colored glow in from the edges (an effect, a hit); 0 is none; per frame is fine
+post.setStreaks(1)                         // speed lines down the screen's sides, 0..1
+post.size                                  // { width, height, scale }: the internal resolution now
+await post.warm()                          // instead of stage.warm() while the pass is on
+post.dispose()                             // off the stage, GPU resources freed
+```
+
+`post.ts` (`PostPipeline`, `postSize`, `mergePost`, `POST_DEFAULTS`). The look of Lethal Company and Machine Party, and the start of the pixel preset (M2): the scene renders into a render target with a `DepthTexture` at a low internal resolution, then one fullscreen triangle with one `ShaderMaterial` does everything else, straight onto a canvas whose drawing buffer is that same resolution (`Stage.setBufferScale`); the page upscales it crisp. The cost is one extra draw call, counted in `stage.drawn`.
+
+- **Square pixels.** `height` is a request: the scale is the nearest whole number of screen pixels per pixel (`postSize`), so every pixel is the same square. A fractional scale mixes 2- and 3-pixel columns that crawl as the camera moves. The page stretches the remainder (under one pixel). A resize or pixel-ratio change refits it on the next frame; the check is a few compares.
+- **Per internal pixel, nothing at screen size.** Every per-pixel cost in the pass, and the drawing buffer itself, is at the internal resolution. Two earlier designs were measured against on 2026-11-18 for a player at 1440p with hardware acceleration off: a composite per screen pixel repeated its 13 depth reads 16 times over, and a screen-sized buffer with a blit into it still cost a full-screen pass plus the browser reading the whole frame back to composite it (about 15 MB a frame). No MSAA on the target: hard pixel edges are the look, and a resolved depth would put lines between surfaces.
+- **Edge glow and speed lines** (`setEdgeGlow`, `setStreaks`), mixed in display space after the vignette. As page overlays (a blurred full-screen shadow, an animated mask) they repainted the whole screen every frame on a software renderer; here they are two uniforms.
+- **Outlines from depth alone,** no normal buffer and no second geometry pass. Depth as nearness (1/z under perspective, -z under orthographic, from the camera's inverse projection, so any near, far, lens shift or projection works) is affine across a plane on screen, so its second difference is zero on every flat face at any angle. Per neighbor pair, a silhouette is the neighbor sitting behind this pixel's plane (the line goes on the near pixel only), and a fold is the change of slope across the pair, a jump cancelled out (the line goes on the crest: the nearer pixel of a ridge, the farther of a valley). Both are measured in slope units (a change in tan of the surface's tilt), so the thresholds hold at any resolution and distance. Precision falls with distance, as depth does; fog drawn over the lines hides it.
+- **Fog** is distance from the eye under perspective, so it doesn't slide as a wide view turns (three's own fog is planar), and distance from the camera plane under orthographic, whose eye the Stage parks at least 30 units back: set orthographic fog ranges from there. The cleared background counts as infinitely far, so fog swallows the sky.
+- **Color.** The scene renders into the target linear and untone-mapped (three does this for any render target), into half floats where the GPU can render them (8 bits otherwise), so light above 1 survives to the tone mapping and darks don't band. The pass tone maps and encodes itself (`finishDefines`, from the renderer's settings), as three would have on the canvas, then works in display space: vignette, grain, and posterize with dither, where equal steps look equal. Under the pass every material is tone mapped, including `ShaderMaterial`s that leave out the tone-mapping chunk (they were not when drawn straight to the canvas); with the default `NeutralToneMapping` the difference shows only above about 0.76.
+- **Live options.** Every option is a uniform: `set` never recompiles and allocates nothing per frame. It wakes the stage (reason `post`).
+- **Warm through it.** three compiles a material differently for a render target than for the canvas, so `stage.warm()` would compile variants the pass never draws; `post.warm(object)` compiles the right ones, and the pass.
+- **Measured 2026-11-18** (`dev/post.html`, 155 draws of scene): on an RTX 3080 (Chrome, ANGLE D3D11) at 924x558, a synced frame took 1.9 ms direct and 1.5 to 1.7 ms through the pass with every effect on: the pass is lost in the noise. Under headless swiftshader at 1400x820 it adds about 30 to 50 ms, which is the software rasterizer filling a full-screen pass, not a GPU number.
+- **Tests:** `test/post.test.ts` (sizes, option merging). The shader is checked by eye on the dev page.
+
 ## The dev page
 
 `dev/stage.html` (run `npm run dev`, open `http://localhost:5180/dev/stage.html`): an 8x8 floor (sync layer, opaque), bobbing orbs (sync layer, gated on `uAmbient`), and click bursts (ring layer, transparent) with a struck-plate sound through the audio mixer. Buttons switch views and ambient motion; the readout shows frame rate (or "idle"), draw calls, triangles and submit time. Presets: `?view=top`, `?zoom=1.5`, `?freeze=2`, `?still`, `?seed=7`, `?capture`. `window.baker` exposes `stage`, `tiles`, `orbs`, `bursts`, `mixer` in dev builds.
 
 Verified 2026-10-15 in the preview browser: 3 layers in 3 draw calls; a click at the screen's center picked the floor at (-0.06, 0.1, 0.08); a burst frozen 0.3 s in drew its ring at the click; `?view=top` gave a pitch of 89.9 degrees and a flat checkerboard; 0 frames over 1.5 s idle and 0 while frozen with ambient on.
 
+`dev/post.html`: flat-shaded blocks, steps and ramps down a long yard, seen through a perspective `LookRig` (or the orthographic camera), through `PostPipeline`, with a slider per option. Presets: `?preset=lethal` (the whole look), `?height=360&posterize=8&dither=0.6&outline=1&vignette=0.4&grain=0.2`, `?fog=1` or `?fog=<near>,<far>`, `?off` (no pass), `?ortho`, `?fly` (walk down the yard every frame, for crawling pixels), `?yaw`, `?pitch`, `?t`, `?seed`, `?capture`. `window.baker` exposes `stage`, `post`, `rig`, `setPost`. Verified 2026-11-18 with `tools/shot.ts` (swiftshader) and the preview browser (RTX 3080): one-pixel lines on the near side of silhouettes and along folds, none on the grazing ground, fog over the far yard and the sky, an even Bayer pattern, whole-scale square pixels, and 144 fps flying with the pass on.
+
 ## Not here yet
 
-The pixel preset (M2), a sprite atlas and texture loading, post-processing, glTF loading, a camera rig for perspective scenes, input gestures (Churn's orbit, pinch and drag-threshold handling in its `input.ts` are the source; M1).
+The rest of the pixel preset (M2: indexed sprites, a palette-locked quantize where `posterize` is per channel), a sprite atlas and texture loading, glTF loading, a camera rig for perspective scenes, input gestures (Churn's orbit, pinch and drag-threshold handling in its `input.ts` are the source; M1).

@@ -1,8 +1,11 @@
-# physics: baked flights
+# physics: baked flights and swept boxes
 
-`baker-engine/physics` · pure · `src/physics/` · tests: `test/physics.test.ts`
+`baker-engine/physics` · pure · `src/physics/` · tests: `test/physics.test.ts`, `test/collision.test.ts`
 
-A small, deterministic simulation run once when something is thrown, and played back from samples. It costs a lookup a frame however many things are in the air, and it freezes, rewinds and replays with whatever clock reads it, exactly like a closed-form motion.
+Two kinds of motion, both deterministic and both pure, so a server, a bot and a test run them exactly as the client does.
+
+- **Baked flights** (`flight.ts`): a throw simulated once and played back from samples. It costs a lookup a frame however many things are in the air, and it freezes, rewinds and replays with whatever clock reads it, exactly like a closed-form motion.
+- **Swept boxes** (`brush.ts`, `trace.ts`, `move.ts`): a box moved through a world of convex solids, sliding along what it hits. This is a kinematic character controller in the Quake lineage, for games whose movement is the product. Wave Dash is the first user.
 
 ## flight.ts
 
@@ -16,3 +19,87 @@ sampleFlight(flight, t, out)   // out[0..2] position, out[3..6] orientation (x, 
 - **Bounces** in place, each `bounce` times the last, until one is too low to see. `contacts` lists each touchdown and how hard it hit, for sounds and squash.
 - **Orientation:** the body's up axis rides a damped spring toward its velocity (`lean`, 0 stays upright, 1 points along the path), rights itself in the last fifth of a second so it lands on its base, and wobbles still afterward. `spin` turns it about its own up axis in the air and runs down once it lands.
 - **Pure:** plain numbers in, a `Float32Array` out (seven numbers a sample); no Three, no clock. Churn bakes one per piece fired out of its table's silos.
+
+## brush.ts: the world as convex solids
+
+```ts
+interface Plane { nx, ny, nz, d }            // inside is n . p <= d
+interface Brush { planes, faces, min, max, surface }
+brushFromPlanes(planes, surface?)            // normalizes, finds the corners, adds axial bevels
+boxBrush(min, max, surface?)
+prismBrush(axis: 'x' | 'z', profile: [u, y][], from, to, surface?)   // a 2D outline swept along x or z: ramps, wedges
+brushContains(brush, p)   brushVertices(planes)   brushFaces(brush)  // faces for a renderer to triangulate
+```
+
+- **Axial bevels:** every brush gets the six axis-aligned planes of its bounds if it lacks them. Without them, a box swept past a sloped brush's edge catches on a corner that isn't there. Quake adds bevel planes for the same reason.
+- **`surface`** is the game's own number (concrete, metal, surf ramp), handed back on a hit.
+- **Winding:** a prism's profile may wind either way; the code detects it.
+
+## trace.ts: sweep a box
+
+```ts
+const TRACE_EPSILON = 0.001
+class CollisionWorld(brushes, cell = 4)
+  trace(start, end, hull, out?): Trace       // fraction, end, normal, brush, surface, startSolid, allSolid
+  overlapping(min, max): number[]            // brush indices whose bounds overlap a box
+```
+
+- **Exact for boxes:**
+  - Each plane is pushed out by the box's support along its normal (a Minkowski sum).
+  - The segment is then clipped against the brush: the latest entering plane before the earliest leaving one.
+- **Stopping distance:** the box stops `TRACE_EPSILON` short of what it hits, so it rests just off a surface, never in it.
+  - A box can still end up closer than that. The grid gathers a brush only once the swept box overlaps it, so a box can creep up to a face it hasn't been tested against yet. A move into a face from closer than the epsilon stops at fraction 0. The search for the entering plane starts at -Infinity, not Quake's -1, because the fraction for that case falls below -1.
+  - Wave Dash found this the hard way too. A bot crept into the end face of a surf ramp 0.2 mm at a time, passed through it and stayed sealed inside for the rest of the race.
+- **Touching counts as inside.** A box whose face lies exactly on a brush's plane is `startSolid`. This is Quake's rule: the test is "strictly outside".
+  - Place a new body a hair above the floor and let it drop, never exactly on it.
+  - Wave Dash learned this the hard way. Its spawns sat exactly on the floor, so every runner stuck at the start line. Its tests missed it because they lifted every test player by hand.
+- **Broadphase:**
+  - A uniform grid of `cell` meters. Keys pack 17 bits per axis, so a world can be up to about 260 km a side at 4 m cells.
+  - A brush seen through several cells is tested once (a stamp, not a set).
+  - No allocation per trace.
+- **Deterministic ties:** when two brushes are hit at the same fraction, the lower index wins, whatever order the grid visits them in.
+
+## move.ts: slide along the world
+
+```ts
+interface Body { x, y, z, vx, vy, vz }
+clipVelocity(v, nx, ny, nz, overbounce = 1.001)       // remove the part into a plane, and a hair more
+slideMove(world, body, hull, dt, contacts?)            // up to 4 bumps; creases between two planes; stops if turned back on itself
+stepSlideMove(world, body, hull, dt, stepHeight, minGroundNy, contacts?, needGround = true)   // stairs: try the move stepped up, keep the better
+groundTrace(world, at, hull, distance, out?)           // what is under the box
+fits(world, at, hull)                                  // a placement test
+```
+
+- **The slide move, as in Quake and Source:**
+  - Each bump traces the rest of the move.
+  - The velocity is clipped against every plane touched during the move.
+  - When two planes fight, the body follows the crease between them.
+  - The 1.001 overbounce keeps a body from re-touching the plane it just left, as both engines do.
+- **No launch off stairs:** the step move keeps the vertical speed from before the step, so stepping up a stair never launches a jump. This is Source's choice.
+- **Stepping in the air** (`needGround` false, added 2026-11-18 for Wave Dash): on the ground the step is kept only if it lands on ground and went further (Source). In the air it needn't land (Quake 3 steps there too), so a low obstacle is cleared and a ledge's lip met at the very end of a move costs no speed; a tie goes to whichever move kept more speed, so a wall both met keeps the flat move and its contact. It never keeps a step that ends on a slope too steep to stand on, which would climb a surf ramp a little every tick. Tests in `test/collision.test.ts`: a rail stepped over in mid-air (stopped on the ground's rule), and a surf ramp moved along identically with and without the step.
+- **`contacts`** collects every plane touched (up to `MAX_CONTACTS`). A game can find walls to run along or ramps to surf without tracing again.
+- **What the game decides:** gravity, friction, acceleration, what counts as ground (`minGroundNy`), and modes. The engine moves a box; the game decides how it wants to move. Wave Dash's `src/sim/move/` is the reference.
+
+## Lineage
+
+The swept-box code is new. It was written from the published design of the Quake III collision model and player movement, as players and modders have long described it:
+- brushes as plane sets, with bevels;
+- box traces with an epsilon;
+- clip velocity;
+- the step slide move.
+
+No id Software or Valve source was copied. Quake III's source is GPL-2.0, and nothing GPL may ship here.
+
+## Tests
+
+- **`physics.test.ts`:** flights land on the mark, bounce, settle and lean.
+- **`collision.test.ts`:**
+  - box and prism brushes, bevels and winding;
+  - traces against faces and slopes;
+  - touching counts as inside;
+  - a box closer than the epsilon, creeping into a face, stops;
+  - the grid at large coordinates;
+  - sliding along walls and surfing ramps;
+  - stepping up curbs but not walls;
+  - ground traces;
+  - bit-identical reruns.

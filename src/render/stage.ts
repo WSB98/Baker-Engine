@@ -74,6 +74,12 @@ export interface StageOptions {
 
 type Hook = (now: number) => void
 
+/**
+ * Draws a frame in place of `renderer.render(scene, camera)`: a post-process that renders the scene
+ * into its own target and then draws to the canvas (`PostPipeline`). It owns the whole frame.
+ */
+export type Pipeline = (renderer: WebGLRenderer, scene: Scene, camera: Camera) => void
+
 /** Profiler counter keys for each frame reason, built once per reason so a frame never allocates one. */
 const WHY_KEYS = new Map<string, string>()
 const whyKey = (why: string): string => {
@@ -128,6 +134,9 @@ export class Stage {
   private lastFrame = 0
   private lastVsync = -Infinity
   private size = { width: 0, height: 0, ratio: 0 }
+  private pixelRatioCap: number
+  /** Canvas pixels per drawing-buffer pixel: a post pass with a low internal resolution sets it (`setBufferScale`). */
+  private bufferScale = 1
   private view: CameraAngles
   private glideTo: (Tween & { from: CameraAngles; to: CameraAngles; zoomFrom: number; zoomTo: number }) | null = null
   private radius = 4
@@ -136,6 +145,7 @@ export class Stage {
   private shift = 0
   private shiftTo: (Tween & { from: number; to: number }) | null = null
   private look: CameraRig | null = null
+  private pipeline: Pipeline | null = null
 
   constructor(
     readonly canvas: HTMLCanvasElement,
@@ -154,12 +164,13 @@ export class Stage {
     this.clock = clock
     this.ambientFps = this.options.ambientFps
     this.view = this.options.view
+    this.pixelRatioCap = pixelRatioCap
     this.renderer = new WebGLRenderer({ canvas, antialias, alpha: background === null, powerPreference: 'high-performance', preserveDrawingBuffer: capture })
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, pixelRatioCap))
+    this.renderer.setPixelRatio(this.displayRatio)
     this.renderer.toneMapping = toneMapping
     if (background) this.scene.background = new Color(...oklchToLinear(background))
     this.mirror = capture ? canvas.parentElement!.insertBefore(new Image(), canvas.nextSibling) : null
-    if (this.mirror) this.mirror.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none'
+    if (this.mirror) this.mirror.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;image-rendering:pixelated'
     this.resizer = new ResizeObserver(() => this.resize())
     this.resizer.observe(canvas)
     this.resize()
@@ -227,9 +238,25 @@ export class Stage {
   }
 
   setPixelRatioCap(cap: number): void {
-    const ratio = Math.min(devicePixelRatio, cap)
-    if (ratio === this.renderer.getPixelRatio()) return
-    this.renderer.setPixelRatio(ratio)
+    this.pixelRatioCap = cap
+    this.resize()
+  }
+
+  /** Device pixels per CSS pixel the stage draws for: the screen's, up to the cap. */
+  get displayRatio(): number {
+    return Math.min(devicePixelRatio, this.pixelRatioCap)
+  }
+
+  /**
+   * Draw `scale` times coarser than `displayRatio`, letting the page upscale the canvas (CSS
+   * `image-rendering: pixelated` keeps it crisp). A post pass with a low internal resolution sets this
+   * so the drawing buffer *is* that resolution: no full-size buffer to fill, and, with hardware
+   * acceleration off, no full-size frame for the browser to read back and composite (2026-11-18).
+   */
+  setBufferScale(scale: number): void {
+    const s = scale >= 1 ? scale : 1
+    if (s === this.bufferScale) return
+    this.bufferScale = s
     this.resize()
   }
 
@@ -308,6 +335,15 @@ export class Stage {
   setLook(rig: CameraRig | null): void {
     this.look = rig
     this.wake(0, 'look')
+  }
+
+  /**
+   * Draw each frame through `draw` instead of rendering the scene straight to the canvas; null goes
+   * back. One pipeline at a time: setting one replaces the last.
+   */
+  setPipeline(draw: Pipeline | null): void {
+    this.pipeline = draw
+    this.wake(0, 'pipeline')
   }
 
   get looking(): boolean {
@@ -451,7 +487,8 @@ export class Stage {
     prof.end('update')
     prof.begin('render')
     const start = performance.now()
-    this.renderer.render(this.scene, this.activeCamera)
+    if (this.pipeline) this.pipeline(this.renderer, this.scene, this.activeCamera)
+    else this.renderer.render(this.scene, this.activeCamera)
     this.renderMs = performance.now() - start
     prof.end('render')
     this.frames++
@@ -484,10 +521,11 @@ export class Stage {
   private resize(): void {
     const { clientWidth: width, clientHeight: height } = this.canvas
     if (!width || !height) return
-    const ratio = this.renderer.getPixelRatio()
+    const ratio = this.displayRatio / this.bufferScale
     const size = this.size
     if (width === size.width && height === size.height && ratio === size.ratio) return
     this.size = { width, height, ratio }
+    if (ratio !== this.renderer.getPixelRatio()) this.renderer.setPixelRatio(ratio)
     this.renderer.setSize(width, height, false)
     this.frustum()
     this.wake(0, 'resize')

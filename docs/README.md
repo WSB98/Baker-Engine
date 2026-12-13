@@ -8,12 +8,14 @@ About an hour, start to finish:
 2. **[ROADMAP.md](./ROADMAP.md)** (10 min): M1 (Churn runs on the engine), M2 (the pixel preset through a Pokemon-style slice), M3 (Spellbox keeps its own engine and borrows the renderer-free layers), and the **open questions that need your answers**.
 3. **[modules/](./modules/)** (25 min): one reference per layer, in dependency order:
    - [kernel.md](./modules/kernel.md): the rules contract, the RNG, replay. The most important one.
-   - [math.md](./modules/math.md): easing, the tween primitive, OKLCH color.
+   - [math.md](./modules/math.md): easing, the tween primitive, OKLCH color, deterministic trig.
    - [pixel.md](./modules/pixel.md): pixel art as data.
    - [runtime.md](./modules/runtime.md): clock, fixed-step loop, store, settings, profiler.
    - [render.md](./modules/render.md): Stage, InstancedLayer, picking, the dev page.
    - [audio.md](./modules/audio.md): recipes, modal strikes, the mixer.
+   - [input.md](./modules/input.md): keys, mouse, wheel and gamepad as a game's actions; pointer lock.
    - [nav.md](./modules/nav.md): path graphs, A*, routes, the hop cycle.
+   - [physics.md](./modules/physics.md): baked flights, and swept-box collision with the character slide move.
    - [art.md](./modules/art.md): the toon look, rigs, Bun the rabbit, crowd folk.
    - [world.md](./modules/world.md): crowds, spawning, the backdrop clock, ad screens and viewability.
    - [scenes.md](./modules/scenes.md): Central Park.

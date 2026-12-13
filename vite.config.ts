@@ -13,7 +13,7 @@ export default defineConfig({
     target: 'es2023',
     // three.js alone is ~550 kB minified; the real budget is gzip size (docs/ARCHITECTURE.md).
     chunkSizeWarningLimit: 700,
-    rollupOptions: { input: { index: page('index.html'), stage: page('dev/stage.html'), loaf: page('dev/loaf.html'), park: page('dev/park.html'), rabbit: page('dev/rabbit.html') } },
+    rollupOptions: { input: { index: page('index.html'), stage: page('dev/stage.html'), loaf: page('dev/loaf.html'), park: page('dev/park.html'), rabbit: page('dev/rabbit.html'), post: page('dev/post.html') } },
   },
   test: {
     include: ['test/**/*.test.ts'],

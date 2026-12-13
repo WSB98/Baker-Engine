@@ -94,6 +94,14 @@ export class AudioEngine {
     void (hidden ? this.ctx.suspend() : this.ctx.resume()).catch(() => {})
   }
 
+  /** Close the context for good (a page may hold only a few); a later `unlock` makes a fresh one. */
+  close(): void {
+    const ctx = this.ctx
+    this.ctx = null
+    this.voices.length = 0
+    if (ctx) void ctx.close().catch(() => {})
+  }
+
   /** Ramp the master level, starting `after` seconds from now. */
   level(to: number, after = 0, ramp = 0.06): void {
     if (!this.ctx) return

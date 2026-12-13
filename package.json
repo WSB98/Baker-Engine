@@ -12,6 +12,7 @@
     "./runtime": "./src/runtime/index.ts",
     "./render": "./src/render/index.ts",
     "./audio": "./src/audio/index.ts",
+    "./input": "./src/input/index.ts",
     "./nav": "./src/nav/index.ts",
     "./physics": "./src/physics/index.ts",
     "./art": "./src/art/index.ts",

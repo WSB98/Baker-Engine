@@ -8,7 +8,7 @@ import { describe, expect, test } from 'vitest'
  * row in these tables, decided in ARCHITECTURE.md first.
  */
 const SRC = resolve(import.meta.dirname, '../src')
-const LAYERS = ['kernel', 'math', 'pixel', 'runtime', 'render', 'audio', 'nav', 'physics', 'art', 'world', 'scenes'] as const
+const LAYERS = ['kernel', 'math', 'pixel', 'runtime', 'render', 'audio', 'input', 'nav', 'physics', 'art', 'world', 'scenes'] as const
 type Layer = (typeof LAYERS)[number]
 
 /** Which layers each layer may import, itself included. */
@@ -19,6 +19,7 @@ const ALLOWED: Record<Layer, readonly Layer[]> = {
   runtime: ['runtime', 'math'],
   render: ['render', 'runtime', 'math'],
   audio: ['audio', 'runtime', 'math'],
+  input: ['input', 'runtime', 'math'],
   nav: ['nav', 'math'],
   physics: ['physics', 'math'],
   art: ['art', 'nav', 'math'],
@@ -34,6 +35,7 @@ const PACKAGES: Record<Layer, readonly string[]> = {
   runtime: ['lit'],
   render: ['three'],
   audio: [],
+  input: [],
   nav: [],
   physics: [],
   art: ['three'],

@@ -27,6 +27,16 @@ Colors are authored in OKLCH (`[lightness 0..1, chroma, hue degrees]`), where eq
 
 One palette object feeds both the canvas and the HTML, so they cannot drift. Spellbox kept two hand-synced copies (`Theme.ts` and `tokens.css`) and its docs record that they did drift.
 
+## dtrig.ts: trigonometry that is the same everywhere
+
+`Math.sin`, `cos`, `atan2` and friends are not specified to the last bit, and browser engines differ. A simulation that a server re-runs to check a client (prediction, replay-verified times) must give the same bits on V8, SpiderMonkey, JavaScriptCore and Node, so a pure layer that steps a world never calls them:
+
+```ts
+dsin(x)  dcos(x)  datan(x)  datan2(y, x)  wrapAngle(a)   // wrapAngle: into [-pi, pi)
+```
+
+They use only `+ - * /`, `floor`, `round` and `abs`, which IEEE 754 and the language pin exactly: a Cody-Waite reduction by pi/2 and Taylor kernels on [-pi/4, pi/4]. They are within 1e-12 of `Math` over the ranges a game uses, which no player can see; the point is that they are identical everywhere. Wave Dash's sim is the first user, and its architecture test bans the `Math` versions in its pure layers.
+
 ## Tests
 
-Curves start at 0 and end at 1; `outBack(1.2)` equals Churn's curve; `progress` before, during and after; zero-length tweens; the short way round; OKLCH white and black; out-of-gamut clamping; token naming.
+`dtrig.test.ts`: pinned values (its own bits, not `Math`'s: `datan2(1, 2)` is one ulp off V8), agreement with `Math` across ranges and quadrants. `math.test.ts`: curves start at 0 and end at 1; `outBack(1.2)` equals Churn's curve; `progress` before, during and after; zero-length tweens; the short way round; OKLCH white and black; out-of-gamut clamping; token naming.
