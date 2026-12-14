@@ -151,6 +151,7 @@ src/
     picking.ts           rayAt, pickGround
     look.ts              LookRig: a perspective look-around camera a Stage can render through (setLook)
     seat.ts              SeatRig: a perspective seat at a board (orbit, tilt, lean, eased), framed inside a UI's insets
+    surfaces.ts          SURFACE_GLSL: brick, stone, plaster, wood, roofing drawn from world position, fading by screen size
   nav/                   PURE. Where things go and how they move.
     graph.ts             PathGraph, adjacency, nearestNode, findPath (A*)
     route.ts             Route (a polyline by distance travelled), ellipseLoop
@@ -165,6 +166,8 @@ src/
     rig.ts               assemble, ellipsoid, Rig, hinge: many pieces, one geometry, posed by part
     rabbit.ts            Bun, the Dutch rabbit; idlePose; coats
     crowd.ts             crowdArt: people, dogs, ducks for instanced crowds, animated in the vertex shader
+    figure.ts            figures: a plan, a build and colours by role, at four levels of detail; template, bake
+    cast.ts              Cast: every figure in view in one BatchedMesh draw, posed in the vertex shader; Actor
   world/                 BROWSER. Living backdrops and in-world ads.
     backdrop.ts          BackdropClock, Liveliness
     crowd.ts             Crowd, member
@@ -305,6 +308,31 @@ Done is decided by these, not by judgment:
   tests (5 new: seeds whole, in range and distinct by copy; the share lit and every light changing;
   crackle bounded; the GLSL carrying the functions; a merged point keeping a seed; shares hiding the
   mesh). Churn's 481 and Wave Dash's 173 tests and all three typechecks pass after it.
+- **2026-12-14 (`render` gains `surfaces.ts`):** what a face is made of, drawn by the shader from
+  world position with no image files (`SURFACES`: brick, ashlar, rubble, plaster, timber, planks,
+  shingles, slate, thatch, tile, moonstone; `surfaceCode`, `SURFACE_CODES`, `SURFACE_GLSL`), for
+  Ensonya's street level (its `docs/OUTLINE.md` section 18, A2). Why a code per vertex and one
+  shader: every surface stays in the one batched draw a chunk of scenery already is. Why world
+  position and the face's own normal: kit geometry has no UVs, and courses that run level round a
+  wall and rows that climb a roof's slope need none. Why the fade is measured on screen (`fwidth`)
+  rather than by distance: it works at any lens and resolution and never shimmers. Sizes in metres
+  with the game's units a metre passed in. Measured in Ensonya: 0.1 to 0.4 ms of a frame with a
+  house filling a 1024 by 768 view. New file and exports only; no game's gates are touched by it. 201
+  tests (2 new: the codes, and a pattern and a cell size for every surface).
+- **2026-12-14 (`art` gains figures and the cast):** `figure.ts` (a person or creature from one
+  description: a plan of features, a build of proportions as numbers, colours by role, at four levels
+  of detail from 35 to 2,212 triangles for a human) and `cast.ts` (`Cast`: every figure in view in one
+  `BatchedMesh` draw, ranges reserved per level, a row of four float texels a figure read by
+  `gl_DrawID`, posed in the vertex shader on a biped or a dragon frame), for Ensonya RTS's townsfolk
+  (its `docs/OUTLINE.md` section 18, B2 and B4), which use them the same day: all its people, of 25
+  kinds, with their tools, in 1 draw call where they had been about 1 a kind and 1 a tool
+  (`docs/modules/art.md`, "Figures and the cast"). Why a bake per figure rather than an instanced
+  mesh per kind: one draw whatever the mix, each person's own proportions, and gear fitted to any
+  build by the same deform. New files and exports only; nothing existing changes. 199 tests in this
+  working copy (4 new: triangles by level, every
+  plan standing 1.7 on the ground at every level, a build moving the body, a dragon on its own
+  frame). Churn's 481 and Wave Dash's 173 tests and all three typechecks pass after it. `ACTS` are
+  named but not yet moved in the shader.
 
 - **2026-11-18 (a second game: Wave Dash):** the user chose to build Wave Dash, a first-person movement racer, on Baker Engine, and to grow the engine for it in the same night rather than fork a second project. "Always ensure that underlying game systems are not altered in ways that would hurt Churn." Every addition is new and additive; Churn's typecheck, tests and sim stay green after each one.
   - **`math/dtrig.ts`:** deterministic trigonometry, because a sim a server re-runs cannot call `Math.sin`.

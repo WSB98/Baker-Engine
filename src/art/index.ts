@@ -1,4 +1,32 @@
+export { ACTS, actor, Cast, rgbOf, type Act, type Actor, type CastOptions, type Frame } from './cast'
 export { crowdArt, type CrowdArt, type Species } from './crowd'
+export {
+  bake,
+  blob,
+  BONE,
+  BUILD,
+  deform,
+  DETAILS,
+  FACE,
+  figurePieces,
+  heightsOf,
+  JOINT,
+  loft,
+  ROLES,
+  template,
+  trianglesOf,
+  verticesOf,
+  type Bone,
+  type Build,
+  type Colours,
+  type Detail,
+  type FigurePiece,
+  type FigurePlan,
+  type Rgb,
+  type Ring,
+  type Role,
+  type Template,
+} from './figure'
 export { COATS, groomPose, idlePose, PART, Rabbit, REST, type Coat, type RabbitOptions, type RabbitPose, type RabbitQuality } from './rabbit'
 export { assemble, ellipsoid, hinge, Rig, type Binding, type Piece } from './rig'
 export { field, gradient, shrinkWrap, type Field, type Prim, type V3, type WrapOptions } from './sdf'

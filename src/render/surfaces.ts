@@ -1,0 +1,226 @@
+/**
+ * Surfaces drawn by the shader, from world position, with no image files: brick courses and mortar,
+ * ashlar, rubble, plaster with its wear, timber and planks with their grain, wooden shingles, slate,
+ * thatch, clay tile and moonstone. Added for Ensonya's street level (2026-12-14): flat-shaded,
+ * vertex-coloured kit geometry keeps its shapes, and up close the shader draws what each face is made
+ * of over its colour.
+ *
+ * - Each vertex carries a surface code (`surfaceCode`, 0 for none), so one material and one draw call
+ *   hold every surface: the code picks the pattern per fragment.
+ * - Patterns lie on the face by its own normal: a wall's courses run level round it, a roof's rows run
+ *   along its eaves and climb its slope, a flat top takes the ground's axes. Sizes are in metres, and
+ *   the game says how many world units a metre is (`unit`), so a brick is a brick in any game.
+ * - Up close a pattern is whole; as its cells shrink toward two pixels it fades to the face's own
+ *   colour, measured on screen (`fwidth`), so it never shimmers and costs nothing far off. The
+ *   patterns keep their average near 1, so the fade doesn't shift the colour.
+ * - Light falls from above in every pattern: a course's mortar is shadowed under the brick above it,
+ *   a shingle's lower course is shadowed under its butt, a pantile's crown catches the light.
+ *
+ * Use: put `SURFACE_GLSL` at file scope in a fragment shader, carry the code in a flat varying, and
+ * call `surfaced(base, code, uv, px, world, N)` on the unlit colour before lighting, with `uv` and
+ * `px` from `surfaceUV` and `surfacePixel` computed outside any branch (derivatives need every
+ * fragment of a quad to run them).
+ */
+
+export const SURFACES = ['brick', 'ashlar', 'rubble', 'plaster', 'timber', 'planks', 'shingles', 'slate', 'thatch', 'tile', 'moonstone'] as const
+export type Surface = (typeof SURFACES)[number]
+
+/**
+ * The code a vertex carries for a surface: two apart for each, the odd one with its grain across
+ * (timber and planks lying level rather than standing; ignored by the rest). 0 is no surface.
+ */
+export function surfaceCode(surface: Surface, across = false): number {
+  return (SURFACES.indexOf(surface) + 1) * 2 + (across ? 1 : 0)
+}
+
+/** The highest code `surfaceCode` gives: what a vertex attribute must hold. */
+export const SURFACE_CODES = SURFACES.length * 2 + 1
+
+export const SURFACE_GLSL = /* glsl */ `
+  // Hash without sin (Dave Hoskins' hash12): stable for the large cell indices a city's walls reach.
+  float sfHash(vec2 p) {
+    vec3 q = fract(vec3(p.xyx) * 0.1031);
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+  }
+  float sfNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(sfHash(i), sfHash(i + vec2(1.0, 0.0)), f.x), mix(sfHash(i + vec2(0.0, 1.0)), sfHash(i + vec2(1.0, 1.0)), f.x), f.y);
+  }
+  // A line's coverage, 0 to 1: a band of half-width h round distance 0, antialiased over a pixel px.
+  float sfLine(float d, float h, float px) {
+    return 1.0 - smoothstep(h - 0.5 * px, h + 0.5 * px, d);
+  }
+  float sfLum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+  // Mortar or a joint: toward a grey of the face's own lightness, lighter by k.
+  vec3 sfMortar(vec3 base, float k) { return mix(base, vec3(sfLum(base) * k + 0.02), 0.8); }
+
+  // The face's own coordinates, metres: across the face level, and up it (along a roof's slope).
+  vec2 surfaceUV(vec3 world, vec3 N, float unit) {
+    vec3 p = world / unit;
+    float level = length(N.xz);
+    if (level < 0.2) return p.xz;
+    vec2 out2 = N.xz / level;
+    return vec2(dot(p.xz, vec2(-out2.y, out2.x)), p.y / level);
+  }
+  // Metres a pixel spans on the face.
+  float surfacePixel(vec2 uv) {
+    vec2 w = fwidth(uv);
+    return max(w.x, w.y);
+  }
+
+  // Courses of blocks, each block its own tone, mortar between, the joint under each course in shadow.
+  // size: block and course (joint included), metres; joint: its width; shift: each course's offset,
+  // in blocks (a half for a running bond); wander: a further offset at random per course.
+  vec3 sfCourses(vec3 base, vec2 uv, float px, vec2 size, float joint, float shift, float wander, float jitter, float mortarK) {
+    float row = floor(uv.y / size.y);
+    float x = uv.x / size.x + shift * row + wander * sfHash(vec2(row, 7.0));
+    float col = floor(x);
+    vec2 f = vec2(fract(x) * size.x, fract(uv.y / size.y) * size.y);
+    float h = sfLine(min(f.y, size.y - f.y), joint * 0.5, px);
+    float v = sfLine(min(f.x, size.x - f.x), joint * 0.5, px);
+    float tone = 1.0 + (sfHash(vec2(col, row)) - 0.5) * jitter;
+    // A block's top edge catches the light; the joint beneath a block lies in its shadow.
+    tone *= 1.0 + 0.05 * smoothstep(size.y - joint * 3.0, size.y - joint, f.y);
+    vec3 block = base * tone * (1.0 - 0.06 * mortarK);
+    vec3 mortar = sfMortar(base, mortarK) * mix(1.0, 0.72, step(f.y, size.y * 0.5) * h);
+    return mix(block, mortar, max(h, v));
+  }
+
+  // Irregular stones: a stretched cell pattern, a joint where two cells meet.
+  vec3 sfRubble(vec3 base, vec2 uv, float px, float stone) {
+    vec2 q = uv / vec2(stone * 1.3, stone * 0.85);
+    vec2 i = floor(q);
+    vec2 f = fract(q);
+    float d1 = 8.0;
+    float d2 = 8.0;
+    vec2 id = vec2(0.0);
+    for (int y = -1; y <= 1; y++) {
+      for (int x = -1; x <= 1; x++) {
+        vec2 g = vec2(float(x), float(y));
+        vec2 o = vec2(sfHash(i + g), sfHash(i + g + 17.0)) * 0.8 + 0.1;
+        float d = length(g + o - f);
+        if (d < d1) { d2 = d1; d1 = d; id = i + g; }
+        else if (d < d2) d2 = d;
+      }
+    }
+    float joint = sfLine(d2 - d1, 0.09, px / stone);
+    float tone = 1.0 + (sfHash(id) - 0.5) * 0.26;
+    // Each stone rounded: darker toward its edge.
+    tone *= 1.0 - 0.12 * (1.0 - smoothstep(0.0, 0.4, d2 - d1));
+    return mix(base * tone, sfMortar(base, 1.25), joint);
+  }
+
+  // Grain along v: long streaks and fine lines.
+  float sfGrain(vec2 g) {
+    float streak = sfNoise(vec2(g.x * 18.0, g.y * 0.8));
+    float fine = sfNoise(vec2(g.x * 70.0 + sfNoise(g * 3.0) * 4.0, g.y * 2.0));
+    return (streak - 0.5) * 0.14 + (fine - 0.5) * 0.1;
+  }
+
+  // Boards side by side, each its own tone, a dark seam between; across lays them level, lapped.
+  vec3 sfPlanks(vec3 base, vec2 uv, float px, bool across) {
+    vec2 g = across ? uv.yx : uv;
+    float w = 0.2;
+    float board = floor(g.x / w);
+    float f = fract(g.x / w) * w;
+    float seam = sfLine(min(f, w - f), 0.006, px);
+    float tone = 1.0 + (sfHash(vec2(board, 3.0)) - 0.5) * 0.2 + sfGrain(vec2(g.x, g.y + board * 7.3));
+    // Lapped boards: each one's lower edge shades the board under it.
+    if (across) tone *= 1.0 - 0.14 * smoothstep(w * 0.7, w, w - f);
+    return mix(base * tone, base * 0.45, seam);
+  }
+
+  // Overlapping courses up a roof: shingles, slate, tile. size: piece across, course up the slope.
+  vec3 sfShingles(vec3 base, vec2 uv, float px, vec2 size, float jitter, float shadow) {
+    float row = floor(uv.y / size.y);
+    float x = uv.x / size.x + 0.5 * mod(row, 2.0) + 0.25 * sfHash(vec2(row, 11.0));
+    float col = floor(x);
+    float fx = fract(x) * size.x;
+    float fy = fract(uv.y / size.y);
+    float tone = 1.0 + (sfHash(vec2(col, row)) - 0.5) * jitter;
+    // The course above overlaps this one: its butt shades the top of this course.
+    tone *= 1.0 - shadow * smoothstep(0.62, 1.0, fy);
+    float gap = sfLine(min(fx, size.x - fx), 0.006, px);
+    return mix(base * tone * (1.0 + shadow * 0.15), base * 0.5, gap * (1.0 - smoothstep(0.75, 1.0, fy)));
+  }
+
+  vec3 sfThatch(vec3 base, vec2 uv) {
+    float straw = sfNoise(vec2(uv.x * 22.0, uv.y * 1.6)) - 0.5;
+    float fine = sfNoise(vec2(uv.x * 60.0, uv.y * 3.0)) - 0.5;
+    float fy = fract(uv.y / 0.34);
+    float tone = 1.0 + straw * 0.22 + fine * 0.12;
+    tone *= 1.0 - 0.16 * smoothstep(0.7, 1.0, fy);
+    return base * tone * 1.02;
+  }
+
+  vec3 sfTile(vec3 base, vec2 uv) {
+    vec2 size = vec2(0.22, 0.3);
+    float row = floor(uv.y / size.y);
+    float col = floor(uv.x / size.x);
+    float fx = fract(uv.x / size.x);
+    float fy = fract(uv.y / size.y);
+    // A pantile's round: its crown lit, its trough dark.
+    float round = sin(3.14159 * fx);
+    float tone = 0.8 + 0.28 * round;
+    tone *= 1.0 + (sfHash(vec2(col, row)) - 0.5) * 0.12;
+    tone *= 1.0 - 0.18 * smoothstep(0.7, 1.0, fy);
+    return base * tone * 1.04;
+  }
+
+  vec3 sfPlaster(vec3 base, vec2 uv, float px) {
+    float mottle = (sfNoise(uv * 0.7) - 0.5) * 0.09 + (sfNoise(uv * 2.3) - 0.5) * 0.05;
+    // Weather runs down a wall: faint streaks, longer than wide.
+    float streak = (sfNoise(vec2(uv.x * 3.0, uv.y * 0.25)) - 0.5) * 0.07;
+    vec3 col = base * (1.0 + mottle + streak);
+    // Where it has fallen away the stone shows, a rim of broken plaster round it.
+    float wear = sfNoise(uv * 0.85 + 13.0) * 0.75 + sfNoise(uv * 3.1) * 0.25;
+    float bare = smoothstep(0.775, 0.79, wear);
+    float rim = smoothstep(0.76, 0.775, wear) * (1.0 - bare);
+    vec3 stone = sfCourses(base * vec3(0.78, 0.72, 0.68), uv, px, vec2(0.225, 0.075), 0.011, 0.5, 0.0, 0.2, 1.1);
+    return mix(col * (1.0 - 0.07 * rim), stone, bare);
+  }
+
+  vec3 sfMoonstone(vec3 base, vec2 uv, float px, vec3 world, vec3 N) {
+    vec3 col = sfCourses(base, uv, px, vec2(0.9, 0.45), 0.006, 0.5, 0.0, 0.05, 1.08);
+    // Milky veins drifting through the stone.
+    float vein = sfNoise(uv * 1.2 + vec2(sfNoise(uv * 0.6) * 3.0, 0.0));
+    col *= 1.0 + 0.035 * (smoothstep(0.5, 0.62, vein) - smoothstep(0.62, 0.76, vein));
+    // A pearly sheen toward the edges of what faces you, cool blue-violet.
+    vec3 V = normalize(cameraPosition - world);
+    col += vec3(0.05, 0.055, 0.1) * pow(1.0 - abs(dot(N, V)), 2.0);
+    return col;
+  }
+
+  // The surface \`code\` names, drawn over \`base\`: whole up close, fading to \`base\` as its cells
+  // near two pixels.
+  // The size of each surface's cell, metres, by its order in SURFACES: a pattern fades out between a
+  // quarter and a half of a cell a pixel (a brick course of 7.5 cm is gone once it spans 2 pixels).
+  float sfCell(float k) {
+    return k < 1.5 ? 0.075 : k < 2.5 ? 0.3 : k < 3.5 ? 0.25 : k < 4.5 ? 0.075 : k < 5.5 ? 0.05 : k < 6.5 ? 0.15
+      : k < 7.5 ? 0.12 : k < 8.5 ? 0.1 : k < 9.5 ? 0.1 : k < 10.5 ? 0.2 : 0.4;
+  }
+
+  vec3 surfaced(vec3 base, float code, vec2 uv, float px, vec3 world, vec3 N) {
+    float k = floor(code * 0.5 + 0.01);
+    if (k < 1.0) return base;
+    float cell = sfCell(k);
+    if (px >= cell * 0.5) return base;
+    bool across = fract(code * 0.5) > 0.25;
+    vec3 col;
+    if (k < 1.5) col = sfCourses(base, uv, px, vec2(0.225, 0.075), 0.011, 0.5, 0.0, 0.18, 1.3);
+    else if (k < 2.5) col = sfCourses(base, uv, px, vec2(0.75, 0.38), 0.013, 0.0, 1.0, 0.12, 1.12);
+    else if (k < 3.5) col = sfRubble(base, uv, px, 0.3);
+    else if (k < 4.5) col = sfPlaster(base, uv, px);
+    else if (k < 5.5) col = base * (1.0 + sfGrain(across ? uv.yx : uv));
+    else if (k < 6.5) col = sfPlanks(base, uv, px, across);
+    else if (k < 7.5) col = sfShingles(base, uv, px, vec2(0.16, 0.14), 0.24, 0.3);
+    else if (k < 8.5) col = sfShingles(base, uv, px, vec2(0.24, 0.11), 0.1, 0.24);
+    else if (k < 9.5) col = sfThatch(base, uv);
+    else if (k < 10.5) col = sfTile(base, uv);
+    else col = sfMoonstone(base, uv, px, world, N);
+    return mix(col, base, smoothstep(cell * 0.25, cell * 0.5, px));
+  }
+`

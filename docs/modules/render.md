@@ -1,6 +1,6 @@
-# render: Stage, InstancedLayer, picking, post
+# render: Stage, InstancedLayer, picking, post, surfaces
 
-`baker-engine/render` · browser, Three.js · `src/render/` · tests: `test/render.test.ts`, `test/post.test.ts` · dev pages: `dev/stage.html`, `dev/post.html`
+`baker-engine/render` · browser, Three.js · `src/render/` · tests: `test/render.test.ts`, `test/post.test.ts`, `test/surfaces.test.ts` · dev pages: `dev/stage.html`, `dev/post.html`
 
 The engine draws with Three.js `WebGLRenderer` and an orthographic camera. 3D and 2D are the same renderer: a three-quarter view (`ISO`) for 3D scenes, a fixed straight-down camera (`TOP`) for 2D, and, in M2, a pixel preset on top of `TOP` (integer-scaled virtual resolution, indexed sprites). There is deliberately no renderer abstraction over Canvas 2D: see ARCHITECTURE.md, "Locked decisions".
 
@@ -139,6 +139,42 @@ post.dispose()                             // off the stage, GPU resources freed
 - **Warm through it.** three compiles a material differently for a render target than for the canvas, so `stage.warm()` would compile variants the pass never draws; `post.warm(object)` compiles the right ones, and the pass.
 - **Measured 2026-11-18** (`dev/post.html`, 155 draws of scene): on an RTX 3080 (Chrome, ANGLE D3D11) at 924x558, a synced frame took 1.9 ms direct and 1.5 to 1.7 ms through the pass with every effect on: the pass is lost in the noise. Under headless swiftshader at 1400x820 it adds about 30 to 50 ms, which is the software rasterizer filling a full-screen pass, not a GPU number.
 - **Tests:** `test/post.test.ts` (sizes, option merging). The shader is checked by eye on the dev page.
+
+## Surfaces: what a face is made of
+
+`render/surfaces.ts` (2026-12-14, for Ensonya's street level). Eleven surfaces drawn by the fragment
+shader over a face's own colour, from world position, with no image files: `brick`, `ashlar`,
+`rubble`, `plaster` (mottled, weather streaks, patches fallen away to brick), `timber` and `planks`
+(grain, seams, lapped boards), `shingles`, `slate`, `thatch`, `tile` (pantiles) and `moonstone`
+(dressed blocks, milky veins, a pearly sheen at grazing angles).
+
+```ts
+import { SURFACE_GLSL, surfaceCode } from 'baker-engine/render'
+
+// Geometry: one float a vertex, 0 for none; the odd code lays timber and planks level.
+geometry.setAttribute('aSurface', new Float32BufferAttribute(codes, 1))
+// Vertex: `attribute float aSurface; flat varying float vSurface; vSurface = aSurface;`
+// Fragment, before lighting, the first two outside any branch (they take derivatives):
+//   vec2 uv = surfaceUV(vWorld, normalize(vNormal), uUnit);   // uUnit: world units a metre
+//   float px = surfacePixel(uv);
+//   base = surfaced(base, vSurface, uv, px, vWorld, normalize(vNormal));
+```
+
+- **On the face, by its normal.** A wall's coordinates run level round it and straight up; a roof's
+  run along its eaves and up its slope (height over the slope's sine); a top takes the ground's axes.
+  So courses stay level on any building turned any way, and no geometry needs UVs.
+- **Fading by screen size.** Each surface has a cell (a brick course 7.5 cm, an ashlar course 38 cm);
+  it fades to the plain colour between a quarter and a half of a cell a pixel, measured with `fwidth`,
+  and returns early past that, so far faces cost one branch. Patterns keep their average near 1, so
+  the fade doesn't shift the colour.
+- **Light from above** in every pattern: the joint under a course is shadowed, a block's top edge
+  catches light, a shingle course is shaded under the butts of the one above, a pantile's crown is lit.
+- **Not for moving things.** Patterns are fixed to the world, so on a ship or a cart they would slide
+  across it; give those no surface.
+- **Measured** in Ensonya (its `docs/ARCHITECTURE.md`, Budgets): 0.1 to 0.4 ms of a frame with a house
+  filling a 1024 by 768 view, on the desktop it was built on.
+- **Tests:** `test/surfaces.test.ts` (codes distinct, a pattern and a cell for every surface). The
+  look is checked by eye on Ensonya's terrain page.
 
 ## The dev page
 
