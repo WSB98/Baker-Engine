@@ -88,11 +88,12 @@ export interface FigurePiece {
 
 /**
  * Segments by level: round the torso, round a limb, a head's sphere (round and down), a hair cap's.
- * Tuned to the budgets: about 40 triangles far, 150 local, 650 street, 2,100 portrait for a person
- * before clothes; the head takes the most at the finer levels, since a face is what is looked at.
+ * Tuned to the budgets: about 40 triangles far, 160 local, 850 street, 2,300 portrait for a person
+ * before clothes; the head takes the most at the finer levels, since a face is what is looked at, and
+ * street limbs are 6-sided, since at a quarter of the screen fewer sides read as boxes.
  */
 const SIDES: Readonly<Record<Detail, number>> = { far: 3, local: 5, street: 8, portrait: 10 }
-const LIMB_SIDES: Readonly<Record<Detail, number>> = { far: 3, local: 3, street: 5, portrait: 8 }
+const LIMB_SIDES: Readonly<Record<Detail, number>> = { far: 3, local: 3, street: 6, portrait: 8 }
 const HEAD_SEGMENTS: Readonly<Record<Detail, readonly [number, number]>> = { far: [4, 2], local: [5, 4], street: [10, 8], portrait: [24, 18] }
 const HAIR_SEGMENTS: Readonly<Record<Detail, readonly [number, number]>> = { far: [3, 1], local: [5, 2], street: [10, 4], portrait: [16, 7] }
 const WING_SEGMENTS: Readonly<Record<Detail, readonly [number, number]>> = { far: [3, 2], local: [4, 2], street: [6, 4], portrait: [8, 5] }
@@ -108,22 +109,38 @@ export interface Ring {
 
 /**
  * A tube through rings stacked bottom to top, `sides` round, starting at the front (+z), with flat caps
- * where asked. The workhorse of a figure: a torso, a limb, a sleeve, a robe's skirt.
+ * where asked. The workhorse of a figure: a torso, a limb, a sleeve, a robe's skirt. With `arc`, only
+ * that part of each ring, as turns from the front toward +x (`[0.25, 0.75]` is the back half): a cloak,
+ * an apron; an arc is never capped.
  */
-export function loft(rings: readonly Ring[], sides: number, { bottom = false, top = false }: { bottom?: boolean; top?: boolean } = {}): BufferGeometry {
+export function loft(
+  rings: readonly Ring[],
+  sides: number,
+  { bottom = false, top = false, arc }: { bottom?: boolean; top?: boolean; arc?: readonly [number, number] } = {},
+): BufferGeometry {
   const pos: number[] = []
   const idx: number[] = []
+  const [from, to] = arc ?? [0, 1]
+  // An open arc has a vertex at each end; a closed ring wraps round to its first.
+  const across = arc ? sides + 1 : sides
   const at = (r: Ring, j: number): [number, number, number] => {
-    const a = (j / sides) * Math.PI * 2
+    const a = (from + ((to - from) * j) / sides) * Math.PI * 2
     return [(r.x ?? 0) + Math.sin(a) * r.rx, r.y, (r.z ?? 0) + Math.cos(a) * r.rz]
   }
-  for (const r of rings) for (let j = 0; j < sides; j++) pos.push(...at(r, j))
+  for (const r of rings) for (let j = 0; j < across; j++) pos.push(...at(r, j))
   for (let i = 0; i + 1 < rings.length; i++) {
     for (let j = 0; j < sides; j++) {
-      const a = i * sides + j
-      const b = i * sides + ((j + 1) % sides)
-      idx.push(a, b, b + sides, a, b + sides, a + sides)
+      const a = i * across + j
+      const b = i * across + ((j + 1) % across)
+      idx.push(a, b, b + across, a, b + across, a + across)
     }
+  }
+  if (arc) {
+    const g = new BufferGeometry()
+    g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3))
+    g.setIndex(idx)
+    g.computeVertexNormals()
+    return g
   }
   // Caps get vertices of their own, so their edge stays crisp under smooth normals.
   const cap = (r: Ring, up: boolean) => {
@@ -310,40 +327,63 @@ function headFeatures(plan: FigurePlan, detail: Detail): FigurePiece[] {
   return pieces
 }
 
-/** Torso rings, bottom to top: crotch, hips, waist, ribs, chest, shoulders, collar, the neck's root. */
+/**
+ * Torso rings, bottom to top: crotch, hips, waist, ribs, chest, shoulders, collar, the neck's root. The
+ * waist narrower than hips and chest, the chest deeper and forward of the belly, the back flatter.
+ */
 const TORSO: readonly Ring[] = [
   { y: 0.76, rx: 0.13, rz: 0.1 },
   { y: 0.86, rx: 0.165, rz: 0.115 },
-  { y: 0.98, rx: 0.15, rz: 0.105 },
-  { y: 1.12, rx: 0.165, rz: 0.115 },
-  { y: 1.26, rx: 0.18, rz: 0.12 },
-  { y: 1.36, rx: 0.185, rz: 0.11 },
-  { y: 1.42, rx: 0.13, rz: 0.085 },
+  { y: 0.98, rx: 0.142, rz: 0.1 },
+  { y: 1.12, rx: 0.16, rz: 0.113, z: 0.004 },
+  { y: 1.26, rx: 0.178, rz: 0.126, z: 0.012 },
+  { y: 1.36, rx: 0.185, rz: 0.112, z: 0.004 },
+  { y: 1.42, rx: 0.135, rz: 0.088 },
   { y: 1.46, rx: 0.06, rz: 0.055 },
 ]
+/** Leg rings, ankle to hip: the calf full and a little behind, the knee narrow, the thigh round. */
 const LEG: readonly Ring[] = [
-  { y: 0.1, rx: 0.038, rz: 0.042 },
-  { y: 0.25, rx: 0.052, rz: 0.058 },
-  { y: 0.42, rx: 0.05, rz: 0.057 },
-  { y: 0.52, rx: 0.054, rz: 0.06 },
-  { y: 0.72, rx: 0.072, rz: 0.078 },
+  { y: 0.1, rx: 0.036, rz: 0.04 },
+  { y: 0.27, rx: 0.05, rz: 0.058, z: -0.008 },
+  { y: 0.44, rx: 0.044, rz: 0.05 },
+  { y: 0.52, rx: 0.05, rz: 0.056, z: 0.004 },
+  { y: 0.72, rx: 0.07, rz: 0.076 },
   { y: 0.88, rx: 0.08, rz: 0.085 },
 ]
+/**
+ * Arm rings, wrist to the top of the shoulder, hanging relaxed: coming in toward the hip from the
+ * shoulder and bent forward at the elbow, the forearm fuller below the elbow and flatter at the
+ * wrist, the shoulder a round cap (the last rings close over the deltoid) wider than the torso's line.
+ */
 const ARM: readonly Ring[] = [
-  { y: 0.88, rx: 0.028, rz: 0.03 },
-  { y: 1.0, rx: 0.038, rz: 0.04 },
-  { y: 1.16, rx: 0.043, rz: 0.047 },
-  { y: 1.3, rx: 0.05, rz: 0.055 },
-  { y: 1.41, rx: 0.055, rz: 0.06 },
+  { y: 0.9, rx: 0.024, rz: 0.03, x: -0.022, z: 0.04 },
+  { y: 1.03, rx: 0.034, rz: 0.042, x: -0.016, z: 0.016 },
+  { y: 1.15, rx: 0.033, rz: 0.038, x: -0.008, z: -0.008 },
+  { y: 1.29, rx: 0.045, rz: 0.05, z: -0.004 },
+  { y: 1.39, rx: 0.058, rz: 0.062 },
+  { y: 1.445, rx: 0.034, rz: 0.04, x: -0.012 },
 ]
 /** The arm hangs this far out from the middle, metres. */
 const ARM_X = 0.235
 
+/**
+ * The reference body's rings (`Ring`, metres), for a game's clothing to fit over: a tunic is the
+ * torso's rings a little larger, a sleeve the arm's. Arms are drawn at `ARM_X` either side, legs at
+ * `JOINT.hipX`.
+ */
+export const BODY = { torso: TORSO, leg: LEG, arm: ARM, armX: ARM_X } as const
+
+/**
+ * Where each hand holds, metres (the right hand at -x): the middle of the fist, below the wrist at
+ * 0.9, what a game's tools are placed by. A hand is about 0.18 long, fingertips at mid-thigh.
+ */
+export const HAND = { x: ARM_X - 0.022, y: 0.82, z: 0.045 } as const
+
 /** Which rings each level keeps: the indices into the full set, or all of them with rings between. */
 type Keep = Readonly<Record<Detail, readonly number[] | 'refine'>>
 const TORSO_KEEP: Keep = { far: [1, 3, 7], local: [1, 3, 5, 7], street: [0, 1, 2, 3, 4, 5, 6, 7], portrait: 'refine' }
-const LEG_KEEP: Keep = { far: [0, 5], local: [0, 5], street: [0, 2, 4, 5], portrait: [0, 1, 2, 3, 4, 5] }
-const ARM_KEEP: Keep = { far: [], local: [0, 4], street: [0, 2, 3, 4], portrait: [0, 1, 2, 3, 4] }
+const LEG_KEEP: Keep = { far: [0, 5], local: [0, 5], street: [0, 1, 2, 3, 4, 5], portrait: 'refine' }
+const ARM_KEEP: Keep = { far: [], local: [0, 2, 4], street: [0, 1, 2, 3, 4, 5], portrait: 'refine' }
 function rings(all: readonly Ring[], detail: Detail, keep: Keep): Ring[] {
   const k = keep[detail]
   return k === 'refine' ? refine(all, 1) : k.map((i) => all[i]!)
@@ -375,7 +415,7 @@ function biped(plan: FigurePlan, detail: Detail): FigurePiece[] {
       pieces.push({ geometry: shoe.translate(x, 0, 0), bone: leg, colour: 'shoes' })
     }
     if (detail !== 'far') {
-      const armRings = rings(ARM, detail, ARM_KEEP).map((r) => ({ ...r, x: s * ARM_X }))
+      const armRings = rings(ARM, detail, ARM_KEEP).map((r) => ({ ...r, x: s * (ARM_X + (r.x ?? 0)) }))
       pieces.push({ geometry: loft(armRings, limb, { top: true }), bone: arm, colour: 'shirt' })
       pieces.push(...hand(detail, s, arm))
     }
@@ -399,16 +439,20 @@ function biped(plan: FigurePlan, detail: Detail): FigurePiece[] {
   return pieces
 }
 
-/** A hand: a mitten at street level, a palm, a block of fingers and a thumb in portrait. */
+/**
+ * A hand at the wrist's end, turned in toward the thigh: a palm, the fingers as a block curling a
+ * little forward, and a thumb; a mitten at the local level.
+ */
 function hand(detail: Detail, s: -1 | 1, bone: Bone): FigurePiece[] {
-  const x = s * (ARM_X + 0.002)
-  if (detail === 'local') return [{ geometry: blob(4, 2, [0.024, 0.042, 0.032], [x, 0.84, 0.005]), bone, colour: 'skin' }]
+  const x = s * HAND.x
+  const z = HAND.z
+  if (detail === 'local') return [{ geometry: blob(4, 2, [0.02, 0.08, 0.036], [x, HAND.y, z - 0.004]), bone, colour: 'skin' }]
   const fine = detail === 'portrait'
-  const palm: FigurePiece = { geometry: blob(fine ? 6 : 5, fine ? 5 : 3, [0.022, 0.04, 0.036], [x, 0.85, 0.004]), bone, colour: 'skin', flat: true }
-  const thumb: FigurePiece = { geometry: new ConeGeometry(0.011, 0.045, fine ? 5 : 3, 1).rotateX(0.9).rotateZ(s * 0.3).translate(x - s * 0.012, 0.84, 0.032), bone, colour: 'skin', flat: true }
-  // In portrait, the fingers as a block below the palm, a little toward the body.
-  const fingers: FigurePiece = { geometry: blob(6, 4, [0.018, 0.04, 0.032], [x - s * 0.003, 0.8, 0.008]), bone, colour: 'skin', flat: true }
-  return fine ? [palm, fingers, thumb] : [palm, thumb]
+  // Palm and fingers hang flat to the thigh: thin across (x), long (y), broad front to back (z).
+  const palm: FigurePiece = { geometry: blob(fine ? 7 : 5, fine ? 5 : 4, [0.017, 0.048, 0.042], [x, HAND.y + 0.035, z - 0.006]), bone, colour: 'skin', flat: true }
+  const fingers: FigurePiece = { geometry: blob(fine ? 6 : 4, fine ? 4 : 3, [0.014, 0.046, 0.036], [x - s * 0.002, HAND.y - 0.035, z + 0.004]), bone, colour: 'skin', flat: true }
+  const thumb: FigurePiece = { geometry: new ConeGeometry(0.011, 0.055, fine ? 5 : 4, 1).rotateX(Math.PI - 0.5).rotateZ(s * 0.25).translate(x - s * 0.01, HAND.y + 0.02, z + 0.04), bone, colour: 'skin', flat: true }
+  return [palm, fingers, thumb]
 }
 
 /**

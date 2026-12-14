@@ -9,8 +9,8 @@
 | `rig.ts` | `assemble(pieces)` merges a character's pieces into one geometry with `color`, `aPart`, `aBlend`, `aSlot`, and `aInk` (each normal averaged with every normal at its spot: a box corner's points along its diagonal); a piece binds to one part or, per vertex, to two (`Binding`); `ellipsoid`; `Rig` (a `uPose` matrix per part, posed on the CPU); `hinge` |
 | `rabbit.ts` | **Bun**, the studio's Dutch rabbit: an SDF body on three bones, rigid ears, legs, feet and tail, the breed's markings as a shader mask, a rubber-hose face painted in the shader, `apply(pose)`, `idlePose(t, seed)`, `groomPose(k)`, five coats, three quality tiers |
 | `crowd.ts` | `crowdArt(species)`: Mii-simple people, dogs and ducks for instanced crowds, limbs swung in the vertex shader from `aPose`, colors picked from a palette by `aLook`, a shirt print from the ad atlas by `aAd` |
-| `figure.ts` | Figures: a person or a creature from one description (a `FigurePlan`, a `Build` of proportions as numbers, `Colours` by role) at four levels of detail (`far`, `local`, `street`, `portrait`); `figurePieces`, `template`, `bake`, `heightsOf`, `loft`, `blob`; `BONE`, `JOINT`, `ROLES` |
-| `cast.ts` | `Cast`: every figure in view, of every kind, at every level, with what it wears and carries, in one `BatchedMesh` draw; `Actor` (a figure's state for a frame, four texels a figure), `actor()`, `ACTS` |
+| `figure.ts` | Figures: a person or a creature from one description (a `FigurePlan`, a `Build` of proportions as numbers, `Colours` by role) at four levels of detail (`far`, `local`, `street`, `portrait`); `figurePieces`, `template`, `bake`, `heightsOf`, `loft` (closed, or an arc for a cloak or an apron), `blob`; `BONE`, `JOINT`, `ROLES`; `BODY` (the reference body's rings, for clothing to fit over) and `HAND` (where a hand holds) |
+| `cast.ts` | `Cast`: every figure in view, of every kind, at every level, with what it wears and carries, in one `BatchedMesh` draw; `room(detail)` before baking for a level; `Actor` (a figure's state for a frame, four texels a figure), `actor()`, `ACTS` |
 
 ## Contracts
 
@@ -50,12 +50,14 @@ Built 2026-12-14 for Ensonya RTS's townsfolk, which use it the same day (Ensonya
 
 `figurePieces(plan, detail)` builds the body; `template(pieces)` merges a level's pieces once; `bake(templates, build, colours)` makes one figure's geometry: a copy and a few multiply-adds a vertex, deforming by bone (legs scale the leg bones and lift the torso, shoulders move the arms, the head scales about the neck). Gear is deformed the same way, so a pack fits an ogre's back and a halfling's.
 
-| Level | Human, triangles (measured 2026-12-14) | Meant for |
+| Level | Human, triangles (measured 2026-12-14, before clothes) | Meant for |
 |---|---|---|
 | `far` | 35 | a few pixels tall: no face, no hands, no snout |
-| `local` | 147 | the town view: hair, ears, simple hands |
-| `street` | 666 | a quarter of the screen tall: a carved head with eyes, brows, nose and lips; shoes and hands with thumbs |
-| `portrait` | 2,212 | a card: the head at 24 by 18 with brow, eye sockets, cheekbones and jaw; fingers |
+| `local` | 159 | the town view: hair, ears, 3-sided limbs bent at the elbow, mitten hands |
+| `street` | 844 | a quarter of the screen tall: a carved head with eyes, brows, nose and lips; 6-sided limbs with calves, knees, elbows and round shoulder caps; shoes; hands of palm, fingers and thumb |
+| `portrait` | 2,580 | a card: the head at 24 by 18 with brow, eye sockets, cheekbones and jaw; 8-sided limbs |
+
+The body's shape is in its rings (`BODY`): a waist narrower than hips and chest, the chest deeper and forward of the belly; arms coming in from the shoulder toward the hip and bent forward at the elbow, the forearm flatter at the wrist; legs with a full calf behind, a narrow knee and a round thigh. A game's clothes are lofts over those rings a little larger (`loft` with `arc` for a cloak's back or an apron's front), so a tunic fits the same body the build deforms. Rings run bottom to top, which is how `loft` winds its faces outward: a skirt listed top to bottom is inside out and culled.
 
 **A cast** (`Cast`) holds every figure in one `BatchedMesh` (WebGL multi-draw), in ranges reserved per level (`CastOptions.slots`: a count and the most vertices a figure may have at that level) and reused as figures come and go. A figure's state for the frame is an `Actor`, written into a float texture of four texels a figure: where it stands and faces; scale, gait phase, stride and frame; arms, head turn and crest; act, beat, shown pieces and hip height. The vertex shader reads its row by `gl_DrawID` and poses each vertex about its joint (`aPivot`): legs swing with a lift, arms swing and raise, the head turns, a tail sways, wings breathe; the dragon frame trots on the diagonals with its neck and tail. `replace` moves a figure to another level; `remove` frees its range.
 
@@ -63,12 +65,14 @@ Built 2026-12-14 for Ensonya RTS's townsfolk, which use it the same day (Ensonya
 - **Baked per figure, not instanced per kind.** An instanced mesh per kind and level costs a draw call each (Ensonya had 29 for its people at one view) and cannot fit gear to a build. A bake is a few microseconds a figure and happens only when a figure appears or changes level.
 - **Levels by share of the screen,** chosen by the game. Ensonya uses street from 7% of the screen's height, local from 1.2%, with 1.2 times hysteresis and at most 12 rebakes a step.
 - **No ink outline** on a cast: at street level the toon shading and flat-shaded facets carry the form, and an outline would double the draw.
+- **Street limbs are 6-sided, local ones 3** (2026-12-14, on Ensonya's lead's look at the street band): at a quarter of the screen 5-sided limbs read as boxes and hung like slabs; at the local level, 12 to 70 pixels tall, 3 sides and an elbow ring are enough. The street body went from 666 to 844 triangles for it.
+- **`room` before `fits`:** a figure is baked only for a level with a free range, so a full level costs no bake; a game can then hand a range down from its smallest holder to a bigger figure (Ensonya's `relevel`).
 
 ## Known gaps
 
 - `ACTS` (idle, hammer, carry, pray, read, hoe, look, sit) are named and carried in the row but not yet moved in the shader; a game poses arms and the gait itself until then.
 - `BatchedMesh` falls back to one draw per figure where `WEBGL_multi_draw` is missing (old Safari). Not yet measured on a real phone.
-- Memory: every attribute is 32-bit floats, 72 bytes a vertex with 3 indices; Ensonya's desktop cast reserves 338,400 vertices, 24.3 MB. Colours, bones and shown bits fit in bytes, which would save about a fifth.
+- Memory: every attribute is 32-bit floats, 72 bytes a vertex with 3 indices; Ensonya's desktop cast reserves 367,200 vertices, 26.4 MB, since clothes came in. Colours, bones and shown bits fit in bytes, which would save about a fifth.
 - Ink width is in object units, so it thins with distance in look-around. Constant pixel width needs the projection in the vertex program (sketched in the research doc, 7.2).
 - The eye is a planar projection on a curved head, so close up its ring is a little angular; a curvature-corrected frame would round it.
 - Bun poses on the CPU (one rig). A crowd of rabbits needs the research doc's motion-key texture and per-instance animation.

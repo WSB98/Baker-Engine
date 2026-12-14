@@ -329,10 +329,19 @@ Done is decided by these, not by judgment:
   (`docs/modules/art.md`, "Figures and the cast"). Why a bake per figure rather than an instanced
   mesh per kind: one draw whatever the mix, each person's own proportions, and gear fitted to any
   build by the same deform. New files and exports only; nothing existing changes. 199 tests in this
-  working copy (4 new: triangles by level, every
-  plan standing 1.7 on the ground at every level, a build moving the body, a dragon on its own
-  frame). Churn's 481 and Wave Dash's 173 tests and all three typechecks pass after it. `ACTS` are
+  working copy (4 new: triangles by level, every plan standing 1.7 on the ground at every level, a
+  build moving the body, a dragon on its own frame). Churn's 481 and Wave Dash's 173 tests and all three typechecks pass after it. `ACTS` are
   named but not yet moved in the shader.
+- **2026-12-14 (figures reshaped for clothing):** on Ensonya's lead's look at the street band (arms
+  as stiff slabs with small hands, box legs, no chest or waist), the reference body's rings were
+  reshaped (a waist, a chest forward, shoulder caps, an elbow bend, calves and knees, hands 0.18
+  long) and street limbs went from 5 sides to 6: a human is 35, 159, 844 and 2,580 triangles from far
+  to portrait (was 35, 147, 666, 2,212). Added for Ensonya's clothing by slot (its section 18, B3):
+  `BODY` (the rings, for clothes to be lofted over), `HAND` (where a hand holds), an `arc` option on
+  `loft` (a cloak's back, an apron's front) and `Cast.room` (whether a level has a range free, asked
+  before baking for it). These change exports added the same night and not used outside Ensonya; no
+  other game uses `art`'s figures. The figure test's street bound rose from 800 to 950 triangles.
+  199 tests; Churn's 481 and Wave Dash's 173 and all three typechecks pass after it.
 
 - **2026-11-18 (a second game: Wave Dash):** the user chose to build Wave Dash, a first-person movement racer, on Baker Engine, and to grow the engine for it in the same night rather than fork a second project. "Always ensure that underlying game systems are not altered in ways that would hurt Churn." Every addition is new and additive; Churn's typecheck, tests and sim stay green after each one.
   - **`math/dtrig.ts`:** deterministic trigonometry, because a sim a server re-runs cannot call `Math.sin`.

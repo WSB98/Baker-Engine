@@ -166,7 +166,11 @@ geometry.setAttribute('aSurface', new Float32BufferAttribute(codes, 1))
 - **Fading by screen size.** Each surface has a cell (a brick course 7.5 cm, an ashlar course 38 cm);
   it fades to the plain colour between a quarter and a half of a cell a pixel, measured with `fwidth`,
   and returns early past that, so far faces cost one branch. Patterns keep their average near 1, so
-  the fade doesn't shift the colour.
+  the fade doesn't shift the colour. Plaster's cell is its mottle's (30 cm), so a plastered wall keeps
+  its weathering out to about 10 units in Ensonya; the brick in its worn patches fades on its own.
+- **Joints at least a pixel wide** (`sfJoint`: 0.6 of a pixel each side): a 1 cm mortar joint is under
+  a pixel from the street, and drawn true to size it averages away and the wall reads flat. Dressed
+  stone (ashlar, moonstone) also darkens toward its edges over 4 cm.
 - **Light from above** in every pattern: the joint under a course is shadowed, a block's top edge
   catches light, a shingle course is shaded under the butts of the one above, a pantile's crown is lit.
 - **Not for moving things.** Patterns are fixed to the world, so on a ship or a cart they would slide

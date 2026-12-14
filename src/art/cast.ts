@@ -210,12 +210,17 @@ export class Cast {
     return this.entries.size
   }
 
+  /** Whether a level has a range free for one more figure: asked before baking one for it. */
+  room(detail: Detail): boolean {
+    const slot = this.slots[detail]
+    return !!slot && (this.free.get(detail)!.length > 0 || this.made.get(detail)! < slot.count)
+  }
+
   /** Whether a figure of `detail` has room: a free range, and its geometry within the level's vertices. */
   fits(geometry: BufferGeometry, detail: Detail): boolean {
     const slot = this.slots[detail]
-    if (!slot) return false
-    const room = this.free.get(detail)!.length > 0 || this.made.get(detail)! < slot.count
-    return room && geometry.attributes.position!.count <= slot.vertices && (geometry.index?.count ?? 0) <= slot.vertices * INDICES_PER_VERTEX
+    if (!slot || !this.room(detail)) return false
+    return geometry.attributes.position!.count <= slot.vertices && (geometry.index?.count ?? 0) <= slot.vertices * INDICES_PER_VERTEX
   }
 
   /** Adds a figure baked at `detail` (`figure.ts` `bake`); false, and nothing added, if it doesn't fit. */

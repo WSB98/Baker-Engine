@@ -16,8 +16,9 @@ describe('figures', () => {
     expect(t.far).toBeLessThan(60)
     expect(t.local).toBeGreaterThan(70)
     expect(t.local).toBeLessThan(200)
+    // Street holds round 6-sided limbs, shoulder caps and hands with fingers: about 850 before clothes.
     expect(t.street).toBeGreaterThan(450)
-    expect(t.street).toBeLessThan(800)
+    expect(t.street).toBeLessThan(950)
     expect(t.portrait).toBeGreaterThan(1500)
     expect(t.portrait).toBeLessThan(2600)
   })

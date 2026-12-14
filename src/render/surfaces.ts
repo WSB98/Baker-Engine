@@ -71,19 +71,30 @@ export const SURFACE_GLSL = /* glsl */ `
     return max(w.x, w.y);
   }
 
+  // A joint's half-width, metres: its own, or at least 0.6 of a pixel, so a joint thinner than a pixel
+  // still reads as a line from the street rather than averaging away. The pattern fades out before
+  // the joints would fill its cells.
+  float sfJoint(float hw, float px) { return max(hw, px * 0.6); }
+
   // Courses of blocks, each block its own tone, mortar between, the joint under each course in shadow.
   // size: block and course (joint included), metres; joint: its width; shift: each course's offset,
-  // in blocks (a half for a running bond); wander: a further offset at random per course.
-  vec3 sfCourses(vec3 base, vec2 uv, float px, vec2 size, float joint, float shift, float wander, float jitter, float mortarK) {
+  // in blocks (a half for a running bond); wander: a further offset at random per course; bevel: how
+  // much darker a block's dressed edge is than its face (0 for brick).
+  vec3 sfCourses(vec3 base, vec2 uv, float px, vec2 size, float joint, float shift, float wander, float jitter, float mortarK, float bevel) {
     float row = floor(uv.y / size.y);
     float x = uv.x / size.x + shift * row + wander * sfHash(vec2(row, 7.0));
     float col = floor(x);
     vec2 f = vec2(fract(x) * size.x, fract(uv.y / size.y) * size.y);
-    float h = sfLine(min(f.y, size.y - f.y), joint * 0.5, px);
-    float v = sfLine(min(f.x, size.x - f.x), joint * 0.5, px);
+    float hw = sfJoint(joint * 0.5, px);
+    float ex = min(f.x, size.x - f.x);
+    float ey = min(f.y, size.y - f.y);
+    float h = sfLine(ey, hw, px);
+    float v = sfLine(ex, hw, px);
     float tone = 1.0 + (sfHash(vec2(col, row)) - 0.5) * jitter;
     // A block's top edge catches the light; the joint beneath a block lies in its shadow.
     tone *= 1.0 + 0.05 * smoothstep(size.y - joint * 3.0, size.y - joint, f.y);
+    // A dressed stone's edges are worn round, darker than its face, over 4 cm.
+    tone *= 1.0 - bevel * (1.0 - smoothstep(hw, hw + 0.04, min(ex, ey)));
     vec3 block = base * tone * (1.0 - 0.06 * mortarK);
     vec3 mortar = sfMortar(base, mortarK) * mix(1.0, 0.72, step(f.y, size.y * 0.5) * h);
     return mix(block, mortar, max(h, v));
@@ -106,8 +117,8 @@ export const SURFACE_GLSL = /* glsl */ `
         else if (d < d2) d2 = d;
       }
     }
-    float joint = sfLine(d2 - d1, 0.09, px / stone);
-    float tone = 1.0 + (sfHash(id) - 0.5) * 0.26;
+    float joint = sfLine(d2 - d1, sfJoint(0.09, px / stone), px / stone);
+    float tone = 1.0 + (sfHash(id) - 0.5) * 0.34;
     // Each stone rounded: darker toward its edge.
     tone *= 1.0 - 0.12 * (1.0 - smoothstep(0.0, 0.4, d2 - d1));
     return mix(base * tone, sfMortar(base, 1.25), joint);
@@ -126,7 +137,7 @@ export const SURFACE_GLSL = /* glsl */ `
     float w = 0.2;
     float board = floor(g.x / w);
     float f = fract(g.x / w) * w;
-    float seam = sfLine(min(f, w - f), 0.006, px);
+    float seam = sfLine(min(f, w - f), sfJoint(0.006, px), px);
     float tone = 1.0 + (sfHash(vec2(board, 3.0)) - 0.5) * 0.2 + sfGrain(vec2(g.x, g.y + board * 7.3));
     // Lapped boards: each one's lower edge shades the board under it.
     if (across) tone *= 1.0 - 0.14 * smoothstep(w * 0.7, w, w - f);
@@ -143,7 +154,7 @@ export const SURFACE_GLSL = /* glsl */ `
     float tone = 1.0 + (sfHash(vec2(col, row)) - 0.5) * jitter;
     // The course above overlaps this one: its butt shades the top of this course.
     tone *= 1.0 - shadow * smoothstep(0.62, 1.0, fy);
-    float gap = sfLine(min(fx, size.x - fx), 0.006, px);
+    float gap = sfLine(min(fx, size.x - fx), sfJoint(0.006, px), px);
     return mix(base * tone * (1.0 + shadow * 0.15), base * 0.5, gap * (1.0 - smoothstep(0.75, 1.0, fy)));
   }
 
@@ -170,21 +181,27 @@ export const SURFACE_GLSL = /* glsl */ `
     return base * tone * 1.04;
   }
 
+  // Lime plaster: a mottle and weather streaks that read from across a street, the trowel's marks up
+  // close, and patches fallen away to the brick behind, a broken rim round each. The brick is the
+  // plaster's own colour warmed and darkened, so it sits in the wall's light; its courses fade out on
+  // their own scale, the patch's shape much later.
   vec3 sfPlaster(vec3 base, vec2 uv, float px) {
-    float mottle = (sfNoise(uv * 0.7) - 0.5) * 0.09 + (sfNoise(uv * 2.3) - 0.5) * 0.05;
-    // Weather runs down a wall: faint streaks, longer than wide.
-    float streak = (sfNoise(vec2(uv.x * 3.0, uv.y * 0.25)) - 0.5) * 0.07;
-    vec3 col = base * (1.0 + mottle + streak);
-    // Where it has fallen away the stone shows, a rim of broken plaster round it.
+    float mottle = (sfNoise(uv * 0.7) - 0.5) * 0.14 + (sfNoise(uv * 2.3) - 0.5) * 0.08;
+    float trowel = (sfNoise(uv * 9.0) - 0.5) * 0.07 * (1.0 - smoothstep(0.02, 0.04, px));
+    // Weather runs down a wall: streaks, longer than wide.
+    float streak = (sfNoise(vec2(uv.x * 3.0, uv.y * 0.25)) - 0.5) * 0.1;
+    vec3 col = base * (1.0 + mottle + trowel + streak);
     float wear = sfNoise(uv * 0.85 + 13.0) * 0.75 + sfNoise(uv * 3.1) * 0.25;
-    float bare = smoothstep(0.775, 0.79, wear);
-    float rim = smoothstep(0.76, 0.775, wear) * (1.0 - bare);
-    vec3 stone = sfCourses(base * vec3(0.78, 0.72, 0.68), uv, px, vec2(0.225, 0.075), 0.011, 0.5, 0.0, 0.2, 1.1);
-    return mix(col * (1.0 - 0.07 * rim), stone, bare);
+    float bare = smoothstep(0.75, 0.765, wear);
+    float rim = smoothstep(0.735, 0.75, wear) * (1.0 - bare);
+    vec3 brick = base * vec3(0.66, 0.44, 0.34);
+    vec3 courses = sfCourses(brick, uv, px, vec2(0.225, 0.075), 0.011, 0.5, 0.0, 0.22, 1.25, 0.0);
+    brick = mix(courses, brick, smoothstep(0.019, 0.0375, px));
+    return mix(col * (1.0 - 0.12 * rim), brick, bare);
   }
 
   vec3 sfMoonstone(vec3 base, vec2 uv, float px, vec3 world, vec3 N) {
-    vec3 col = sfCourses(base, uv, px, vec2(0.9, 0.45), 0.006, 0.5, 0.0, 0.05, 1.08);
+    vec3 col = sfCourses(base, uv, px, vec2(0.9, 0.45), 0.006, 0.5, 0.0, 0.05, 1.08, 0.04);
     // Milky veins drifting through the stone.
     float vein = sfNoise(uv * 1.2 + vec2(sfNoise(uv * 0.6) * 3.0, 0.0));
     col *= 1.0 + 0.035 * (smoothstep(0.5, 0.62, vein) - smoothstep(0.62, 0.76, vein));
@@ -198,8 +215,9 @@ export const SURFACE_GLSL = /* glsl */ `
   // near two pixels.
   // The size of each surface's cell, metres, by its order in SURFACES: a pattern fades out between a
   // quarter and a half of a cell a pixel (a brick course of 7.5 cm is gone once it spans 2 pixels).
+  // Plaster's cell is its mottle's, not the brick behind it: the brick's courses fade on their own.
   float sfCell(float k) {
-    return k < 1.5 ? 0.075 : k < 2.5 ? 0.3 : k < 3.5 ? 0.25 : k < 4.5 ? 0.075 : k < 5.5 ? 0.05 : k < 6.5 ? 0.15
+    return k < 1.5 ? 0.075 : k < 2.5 ? 0.3 : k < 3.5 ? 0.25 : k < 4.5 ? 0.3 : k < 5.5 ? 0.05 : k < 6.5 ? 0.15
       : k < 7.5 ? 0.12 : k < 8.5 ? 0.1 : k < 9.5 ? 0.1 : k < 10.5 ? 0.2 : 0.4;
   }
 
@@ -210,8 +228,8 @@ export const SURFACE_GLSL = /* glsl */ `
     if (px >= cell * 0.5) return base;
     bool across = fract(code * 0.5) > 0.25;
     vec3 col;
-    if (k < 1.5) col = sfCourses(base, uv, px, vec2(0.225, 0.075), 0.011, 0.5, 0.0, 0.18, 1.3);
-    else if (k < 2.5) col = sfCourses(base, uv, px, vec2(0.75, 0.38), 0.013, 0.0, 1.0, 0.12, 1.12);
+    if (k < 1.5) col = sfCourses(base, uv, px, vec2(0.225, 0.075), 0.011, 0.5, 0.0, 0.22, 1.3, 0.0);
+    else if (k < 2.5) col = sfCourses(base, uv, px, vec2(0.75, 0.38), 0.018, 0.0, 1.0, 0.2, 1.15, 0.1);
     else if (k < 3.5) col = sfRubble(base, uv, px, 0.3);
     else if (k < 4.5) col = sfPlaster(base, uv, px);
     else if (k < 5.5) col = base * (1.0 + sfGrain(across ? uv.yx : uv));
