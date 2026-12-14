@@ -280,6 +280,31 @@ Done is decided by these, not by judgment:
   where `findPath`'s linear open list is meant for under about 200 nodes. An addition only (a new
   file and export); nothing existing changes. Pure, no imports. Ensonya imports it from here now
   and its own copy is gone. Churn's and Wave Dash's gates re-run green after it.
+- **2026-12-14 (`fx` gains `DistantLights`):** every light in a world as one point list, one draw
+  call: points sized on screen with a floor, merged into coarser cells only where the screen can no
+  longer part neighbours (chosen per point by pixels, cross-faded so the light sums the same), eight
+  kinds each faded by one uniform, a moving tail written each frame, a hand-over distance from a
+  game's own glowing geometry, flicker by kind, a GLSL hook for a game's dimming; `mergeLights`,
+  `lightLevels` and `levelShare` pure beside it. Built here first, on the user's answer that it
+  belongs in the engine now (Ensonya's `docs/OUTLINE.md` section 16), for Ensonya RTS's night map,
+  which uses it the same day, so the layer gains a piece with a real user. An addition only (a new
+  file and exports from `fx/index.ts`); nothing existing changes. 188 tests (3 new: a merge keeps
+  each kind's light, the levels' shares sum to one across 0.5 to 3,000 pixels, close cells refused
+  and kinds hide the mesh). Churn's 481 and Wave Dash's 173 tests and all three typechecks pass
+  after it. Seen in a real browser in Ensonya only; Baker's dev pages do not show it yet.
+- **2026-12-14 (`fx` gains `switching.ts`; `DistantLights` grows):** which lights are lit, the same
+  in TypeScript and GLSL (`lightOn`, `lightCrackle`, `lightSeed`, `lightSeedAt`, `lightDice`,
+  `switchGlsl`, `SWITCHING`, `SEEDS`), on the user's look at Ensonya's night map: about half the
+  windows lit, at random, each changing over time with a flicker, every light crackling up close,
+  the far points following. Whole-number dice (cubes modulo 251, sums below 2^24), because a float
+  hash differs between a GPU and JavaScript in its last bits and would light a window's glass and
+  leave its point dark. `DistantLights`, added the same day and not yet committed, gained a seed per
+  light, a share lit per kind (`setKinds(levels, shares)`, the second argument optional), the
+  `switching` and `close` options (a glow round a stand-in's glass up close, in place of hiding it)
+  and crackle by seed. New files and exports, and options on a class no game had committed to. 193
+  tests (5 new: seeds whole, in range and distinct by copy; the share lit and every light changing;
+  crackle bounded; the GLSL carrying the functions; a merged point keeping a seed; shares hiding the
+  mesh). Churn's 481 and Wave Dash's 173 tests and all three typechecks pass after it.
 
 - **2026-11-18 (a second game: Wave Dash):** the user chose to build Wave Dash, a first-person movement racer, on Baker Engine, and to grow the engine for it in the same night rather than fork a second project. "Always ensure that underlying game systems are not altered in ways that would hurt Churn." Every addition is new and additive; Churn's typecheck, tests and sim stay green after each one.
   - **`math/dtrig.ts`:** deterministic trigonometry, because a sim a server re-runs cannot call `Math.sin`.

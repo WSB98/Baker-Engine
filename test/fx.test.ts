@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { burstAt, DistantLights, LENS_DEPTHS, lensShift, levelShare, lightLevels, mergeLights, relaxStep, windowAt, type Burst, type LightPoint } from '../src/fx'
+import { burstAt, DistantLights, LENS_DEPTHS, lensShift, levelShare, lightCrackle, lightLevels, lightOn, lightSeed, lightSeedAt, mergeLights, relaxStep, SEEDS, switchGlsl, SWITCHING, windowAt, type Burst, type LightPoint } from '../src/fx'
 
 const still = { x: 0, y: 0, z: 0 }
 const drop: Burst = { x: 0, y: 5, z: 0, vx: 2, vy: 0, vz: 0, size: 0.1, color: [1, 1, 1], kind: 'dot' }
@@ -96,7 +96,7 @@ describe('distant lights', () => {
     expect(one).toHaveLength(2)
     const odd = street.filter((l) => l.kind === 1)
     expect(one.find((l) => l.kind === 1)!.x).toBeCloseTo(odd.reduce((s, l) => s + l.x, 0) / odd.length, 9)
-    expect(one.find((l) => l.kind === 1)!.size).toBeCloseTo(Math.sqrt(odd.length) * 0.04, 9)
+    expect(one.find((l) => l.kind === 1)!.size).toBeCloseTo(0.04, 9)
   })
 
   test('the levels blend so their light adds to one at every distance, finest near, coarsest far', () => {
@@ -129,6 +129,82 @@ describe('distant lights', () => {
     expect(lights.mesh.geometry.getAttribute('position').getX(points)).toBe(1)
     lights.setKinds([0, 0])
     expect(lights.mesh.visible).toBe(false)
+    // A kind lit but none of it on draws nothing either.
+    lights.setKinds([1, 1], [0, 0])
+    expect(lights.mesh.visible).toBe(false)
     lights.dispose()
+  })
+
+  test('a merged point keeps a seed of its own lights', () => {
+    const seeded = street.map((l, k) => ({ ...l, seed: lightSeed(k) }))
+    for (const m of mergeLights(seeded, 0.25)) expect(seeded.some((l) => l.seed === m.seed && l.kind === m.kind)).toBe(true)
+  })
+})
+
+describe('switching lights', () => {
+  const seeds = Array.from({ length: 4000 }, (_, k) => lightSeed(k))
+
+  test('seeds are whole, in range and spread; a copy is its own by where it stands', () => {
+    for (const s of seeds) {
+      expect(Number.isInteger(s)).toBe(true)
+      expect(s).toBeGreaterThanOrEqual(0)
+      expect(s).toBeLessThan(SEEDS)
+    }
+    expect(new Set(seeds).size).toBeGreaterThan(3900)
+    // One model's light in a hundred houses: a hundred seeds.
+    const copies = Array.from({ length: 100 }, (_, k) => lightSeedAt(seeds[7]!, (k % 10) * 0.6 - 40.2, Math.floor(k / 10) * 0.55 + 12.1))
+    expect(new Set(copies).size).toBe(100)
+    // In one place, every seed stays its own: no two lights of a copy share one.
+    const here = seeds.slice(0, 500).map((s) => lightSeedAt(s, 3.1, -7.9))
+    expect(new Set(here).size).toBe(new Set(seeds.slice(0, 500)).size)
+    // The same in a sixteenth of a unit either side of an eighth: the copy's own place is taken in eighths.
+    expect(lightSeedAt(seeds[3]!, 2.5, 1)).toBe(lightSeedAt(seeds[3]!, 2.5 + 1e-6, 1 - 1e-6))
+  })
+
+  test('about the share asked for is lit at any moment, every light changes now and then, sputtering as it does', () => {
+    for (const share of [0.25, 0.5, 0.8]) {
+      for (const t of [3, 100, 2000]) {
+        const lit = seeds.reduce((s, seed) => s + lightOn(seed, share, t), 0) / seeds.length
+        expect(Math.abs(lit - share)).toBeLessThan(0.04)
+      }
+    }
+    expect(seeds.every((s) => lightOn(s, 1, 5) === 1 && lightOn(s, 0, 5) === 0)).toBe(true)
+    // Over ten minutes nearly every light has been both lit and dark.
+    const both = seeds.slice(0, 400).filter((seed) => {
+      const states = new Set(Array.from({ length: 600 }, (_, k) => lightOn(seed, 0.5, k)))
+      return states.size === 2
+    })
+    expect(both.length).toBeGreaterThan(390)
+    // As one changes it blinks: in the first sputter after a change, both states show.
+    const blinks = seeds.slice(0, 200).filter((seed) => {
+      let last = lightOn(seed, 0.5, 0)
+      for (let t = 0.05; t < 300; t += 0.05) {
+        const now = lightOn(seed, 0.5, t)
+        if (now !== last) {
+          const after = Array.from({ length: 20 }, (_, k) => lightOn(seed, 0.5, t + k * SWITCHING.sputter / 20))
+          return new Set(after).size === 2
+        }
+        last = now
+      }
+      return false
+    })
+    expect(blinks.length).toBeGreaterThan(150)
+  })
+
+  test('a crackle wavers about nothing, each light its own way', () => {
+    const at = (seed: number) => Array.from({ length: 1000 }, (_, k) => lightCrackle(seed, k * 0.013))
+    for (const seed of seeds.slice(0, 20)) {
+      const values = at(seed)
+      expect(Math.max(...values.map(Math.abs))).toBeLessThanOrEqual(1)
+      expect(Math.abs(values.reduce((s, v) => s + v, 0) / values.length)).toBeLessThan(0.15)
+    }
+    expect(at(seeds[0]!)).not.toEqual(at(seeds[1]!))
+  })
+
+  test('the GLSL holds the same sums and the switching asked for', () => {
+    const glsl = switchGlsl({ period: [10, 30], sputter: 0.5 })
+    for (const name of ['lightDice', 'lightSeedAt', 'lightOn', 'lightCrackle']) expect(glsl).toContain(`float ${name}(`)
+    expect(glsl).toContain('10.0 + lightDice(seed, 3.0) * 20.0')
+    expect(glsl).toContain('into >= 0.5')
   })
 })

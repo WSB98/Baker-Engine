@@ -1,4 +1,5 @@
-import { AdditiveBlending, BufferGeometry, DynamicDrawUsage, Float32BufferAttribute, Points, ShaderMaterial, Vector2, type IUniform } from 'three'
+import { AdditiveBlending, BufferGeometry, DynamicDrawUsage, Float32BufferAttribute, Points, ShaderMaterial, Vector2, Vector4, type IUniform } from 'three'
+import { SEEDS, switchGlsl, type Switching } from './switching'
 
 /**
  * Distant lights: every light in a world drawn as a point sized in screen pixels, so a lit window or a
@@ -15,10 +16,14 @@ import { AdditiveBlending, BufferGeometry, DynamicDrawUsage, Float32BufferAttrib
  *   point by its level's spacing on screen, cross-fading so the light seen adds up to the same through
  *   every blend (`levelShare`). Chosen by pixels, so a bigger screen keeps lights apart further out.
  * - **Handed over.** A light the game also draws in its own geometry up close (a lit window in a wall)
- *   is a `standIn`: its point fades in over `handover`, where the game's detail stops drawing it.
- * - **Switched by kind.** Each light has a kind, 0 to 7, and the game sets how lit each kind is
- *   (`setKinds`): lamps by the hour, windows going dark through the night. All kinds at 0 hides the
- *   points: no draw call.
+ *   is a `standIn`: its point fades in over `handover`, where the game's detail stops drawing it. With
+ *   `close` set, every light inside `handover` is drawn as a glow instead: a core its own size in a
+ *   soft halo, over the game's own lit glass.
+ * - **Switched by kind.** Each light has a kind, 0 to 7, and the game sets how lit each kind is and
+ *   what share of it is lit at once (`setKinds`): lamps by the hour, about half the windows. Which are
+ *   lit is each light's own, from its seed (`switching.ts`), so the game's geometry can follow the same
+ *   lights. A merged point is lit by the share of its lights lit, varying as that many lights would.
+ *   All kinds at 0 hides the points: no draw call.
  * - **Moving lights** (a ship's lantern) are a tail of the same buffer, written whole each `setMoving`.
  *
  * Depth tested (a hill hides a valley's lights) but not written; drawn a little nearer the camera than
@@ -42,6 +47,8 @@ export interface LightPoint {
   readonly facing?: readonly [number, number, number]
   /** Drawn by the game's own geometry up close: the point only takes over past `handover`. */
   readonly standIn?: boolean
+  /** Its own dice, a whole number below `SEEDS` (default 0): when it is lit and how it crackles. */
+  readonly seed?: number
 }
 
 /** Kinds of light a list can switch apart. */
@@ -79,8 +86,20 @@ export interface DistantLightsOptions {
   readonly handover?: readonly [number, number]
   /** Share of its distance a point is drawn nearer the camera (default 0.004). */
   readonly pull?: number
-  /** How much each kind flickers, 0 to 1 (default none). Flicker runs on `time`. */
+  /**
+   * How much each kind crackles, 0 to 1 (default none), on `time`: fully up close, a third of it from
+   * afar, and less in a merged point, whose lights waver apart.
+   */
   readonly flicker?: readonly number[]
+  /** How lights of a kind lit at less than all switch: the game's geometry must pass the same to `switchGlsl`. */
+  readonly switching?: Switching
+  /**
+   * Up close (inside `handover`), each light drawn as a glow round its own lit glass, which the game
+   * draws: brightest at the glass's edge and spreading `reach` world units past it, faint over the
+   * glass itself (`glow`, 0 to 1, of the glow's peak), at most `max` CSS pixels across, `gain` bright.
+   * Unset, stand-ins are hidden up close instead.
+   */
+  readonly close?: { readonly reach: number; readonly max: number; readonly gain: number; readonly glow: number }
   /**
    * The game's own dimming, GLSL in the vertex shader: declarations (`head`) and an expression (`amount`,
    * 0 to 1) over `world` (vec3, the light's place) and `dist` (its distance from the camera), with any
@@ -93,18 +112,20 @@ export interface DistantLightsOptions {
 
 /**
  * The lights merged into cells `cell` world units across: a cell's lights of one kind (stand-ins apart
- * from the rest) become one point at their middle weighted by their light, with their summed light, their
- * colour mixed by light, and the size of all their areas together. Shining every way: a merged point
- * stands for lights on every side of a house.
+ * from the rest) become one point at their middle weighted by their light, with their summed light and
+ * their colour and size mixed by light. Its size stays a light's: what it holds shows in how bright and
+ * a little larger it is drawn (`gain`, `sizes.growth`), since a point as big as all its lights' areas
+ * would swell into its neighbours. Shining every way: a merged point stands for lights on every side of
+ * a house. It takes its first light's seed: which of its lights are lit is drawn as a share, not each.
  */
 export function mergeLights(lights: readonly LightPoint[], cell: number): LightPoint[] {
-  interface Sum { w: number; x: number; y: number; z: number; r: number; g: number; b: number; area: number; kind: number; standIn: boolean }
+  interface Sum { w: number; x: number; y: number; z: number; r: number; g: number; b: number; size: number; kind: number; standIn: boolean; seed: number }
   const cells = new Map<string, Sum>()
   for (const l of lights) {
     const w = l.weight ?? 1
     const key = `${Math.floor(l.x / cell)},${Math.floor(l.y / cell)},${Math.floor(l.z / cell)},${l.kind},${l.standIn ? 1 : 0}`
     let s = cells.get(key)
-    if (!s) cells.set(key, (s = { w: 0, x: 0, y: 0, z: 0, r: 0, g: 0, b: 0, area: 0, kind: l.kind, standIn: l.standIn ?? false }))
+    if (!s) cells.set(key, (s = { w: 0, x: 0, y: 0, z: 0, r: 0, g: 0, b: 0, size: 0, kind: l.kind, standIn: l.standIn ?? false, seed: l.seed ?? 0 }))
     s.w += w
     s.x += l.x * w
     s.y += l.y * w
@@ -112,7 +133,7 @@ export function mergeLights(lights: readonly LightPoint[], cell: number): LightP
     s.r += l.color[0] * w
     s.g += l.color[1] * w
     s.b += l.color[2] * w
-    s.area += l.size * l.size
+    s.size += l.size * w
   }
   return [...cells.values()].map((s) => ({
     x: s.x / s.w,
@@ -120,8 +141,9 @@ export function mergeLights(lights: readonly LightPoint[], cell: number): LightP
     z: s.z / s.w,
     color: [s.r / s.w, s.g / s.w, s.b / s.w] as const,
     weight: s.w,
-    size: Math.sqrt(s.area),
+    size: s.size / s.w,
     kind: s.kind,
+    seed: s.seed,
     ...(s.standIn ? { standIn: true } : {}),
   }))
 }
@@ -162,12 +184,16 @@ export function levelShare(spacing: number, finer: number, pixels: number, apart
   return separable(spacing) * (1 - separable(finer))
 }
 
-const VERTEX = (dim: string, amount: string) => /* glsl */ `
+/** Lights of a merged point whose switching is drawn one by one: more would cost more and look no different. */
+const SAMPLED = 6
+
+const VERTEX = (dim: string, amount: string, switching: string) => /* glsl */ `
   attribute vec4 aColor;
   attribute vec4 aShape;
   attribute vec2 aLevel;
   attribute vec3 aFacing;
   uniform float uKinds[${KINDS}];
+  uniform float uShares[${KINDS}];
   uniform float uFlicker[${KINDS}];
   uniform float uTime;
   uniform vec2 uScreen;
@@ -176,11 +202,26 @@ const VERTEX = (dim: string, amount: string) => /* glsl */ `
   uniform vec4 uRule;
   uniform vec4 uLook;
   uniform vec2 uHandover;
+  uniform vec4 uClose;
   varying vec3 vColor;
-  varying float vSize;
+  varying vec4 vShape;
+  ${switching}
   ${dim}
   float separable(float spacing, float pixels) {
     return smoothstep(uRule.x * (1.0 - uRule.y), uRule.x, spacing * pixels);
+  }
+  // How much of a point is lit by its lights' switching: one light's own state; for a merged point, the
+  // share lit among up to ${SAMPLED} of its lights, its swing narrowed to what its whole count would give.
+  float switched(float seed, float share, float weight, bool merged) {
+    if (share >= 1.0) return 1.0;
+    if (!merged) return lightOn(seed, share, uTime);
+    float m = clamp(floor(weight + 0.5), 1.0, ${SAMPLED}.0);
+    float sum = 0.0;
+    for (int j = 0; j < ${SAMPLED}; j++) {
+      if (float(j) >= m) break;
+      sum += lightOn(lightMod(seed + float(j) * 4001.0, ${SEEDS}.0), share, uTime);
+    }
+    return max(0.0, share + (sum / m - share) * sqrt(m / max(weight, m)));
   }
   void main() {
     int kind = int(aShape.y + 0.5);
@@ -193,40 +234,68 @@ const VERTEX = (dim: string, amount: string) => /* glsl */ `
     float pixels = uScreen.x / depth;
     // The same sum as levelShare (lights.ts).
     float share = separable(aLevel.x, pixels) * (1.0 - separable(aLevel.y, pixels));
-    if (aShape.z > 0.5) share *= smoothstep(uHandover.x, uHandover.y, dist);
+    // 1 inside the hand-over, 0 past it.
+    float near = uHandover.y > uHandover.x ? 1.0 - smoothstep(uHandover.x, uHandover.y, dist) : 0.0;
+    if (uClose.x <= 0.0) {
+      if (aShape.z > 0.5) share *= 1.0 - near;
+      near = 0.0;
+    }
     if (dot(aFacing, aFacing) > 0.5) share *= smoothstep(0.0, 0.3, dot(aFacing, normalize(cameraPosition - world)));
     share *= ${amount};
-    float light = aColor.w * uKinds[kind];
+    bool merged = aLevel.y > 0.0;
+    float crackle = uFlicker[kind] * mix(0.35, 1.0, near) / (merged ? sqrt(max(aColor.w, 1.0)) : 1.0);
+    // How lit it is now, and the light it holds: up close a glow is as bright as one light's whatever
+    // its size (a big pane glows wider, not whiter); from afar a point holds its lights' sum.
+    float lit = uKinds[kind] * switched(aShape.w, uShares[kind], aColor.w, merged) * (1.0 + crackle * lightCrackle(aShape.w, uTime));
+    float light = aColor.w * lit;
     if (share * light < 1e-3) {
       // Outside the clip box: no fragment, the cheapest way a point drops out.
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
       gl_PointSize = 0.0;
       return;
     }
-    float phase = fract(sin(dot(world.xz, vec2(12.9898, 78.233))) * 43758.5453) * 6.2832;
-    light *= 1.0 + uFlicker[kind] * (0.55 * sin(uTime * 7.3 + phase) + 0.35 * sin(uTime * 17.9 + 2.3 * phase));
-    view.xyz *= 1.0 - uRule.z;
+    float own = aShape.x * pixels;
+    float far = clamp(max(own * uLook.x, uSizes.x * pow(light, uSizes.z)), uSizes.x, uSizes.y);
+    // Up close: its glass and a glow reaching past it on every side, in world units.
+    float across = aShape.x + 2.0 * uClose.x;
+    float glow = near > 0.0 ? clamp(across * pixels, uSizes.x, max(uClose.y, uSizes.x)) : far;
+    float size = mix(far, glow, near);
+    // Drawn nearer the camera by a share of its distance, and up close by its glow's own radius, so the
+    // wall a window is on cuts neither its point nor its glow.
+    float pull = uRule.z + near * across * 0.5 / max(dist, 1e-3);
+    view.xyz *= 1.0 - min(pull, 0.5);
     gl_Position = projectionMatrix * view;
-    float own = aShape.x * pixels * uLook.x;
-    float size = clamp(max(own, uSizes.x * pow(light, uSizes.z)), uSizes.x, uSizes.y);
-    vSize = min(size * uScreen.y, uMaxPoint);
-    gl_PointSize = vSize;
-    vColor = aColor.rgb * min(1.0, uLook.y * pow(light, uLook.z)) * share;
+    float device = min(size * uScreen.y, uMaxPoint);
+    gl_PointSize = device;
+    // Glass wider than its glow's reach lights the wall round it itself: its glow is fainter by the
+    // square root of how much wider.
+    float closeGain = uClose.z * min(1.0, sqrt(uClose.x / max(aShape.x, 1e-4)));
+    vColor = aColor.rgb * mix(min(1.0, uLook.y * pow(light, uLook.z)), min(1.0, closeGain * lit), near) * share;
+    // From afar a core that tightens as the point grows: a two-pixel point is all core, or its pixel
+    // centres would miss a narrow one; a wide glow is a bright middle in a soft halo. Up close the
+    // glass's share of the point (its radius squared, of 1), where the glow rings it.
+    vec2 afar = vec2(mix(0.6, 10.0, smoothstep(2.0, 16.0, device)), uLook.w * smoothstep(3.0, 10.0, device));
+    float glass = near > 0.0 ? pow(aShape.x / across, 2.0) : 1.0;
+    vShape = vec4(mix(afar, vec2(1.0 / glass, 0.0), near), near, glass);
   }`
 
 const FRAGMENT = /* glsl */ `
-  uniform vec4 uLook;
+  uniform vec4 uClose;
   varying vec3 vColor;
-  varying float vSize;
+  varying vec4 vShape;
   void main() {
     vec2 q = gl_PointCoord * 2.0 - 1.0;
     float r2 = dot(q, q);
     if (r2 > 1.0) discard;
-    // A core that tightens as the point grows: a two-pixel point is all core, or its pixel centres would
-    // miss a narrow one; a wide glow is a bright middle in a soft halo.
-    float core = exp(-r2 * mix(0.6, 10.0, smoothstep(2.0, 16.0, vSize)));
+    float core = exp(-r2 * vShape.x);
     float halo = (1.0 - r2) * (1.0 - r2);
-    gl_FragColor = vec4(vColor * mix(core, halo, uLook.w * smoothstep(3.0, 10.0, vSize)), 1.0);
+    float afar = mix(core, halo, vShape.y);
+    // Up close the game draws the lit glass itself: the glow rises to the glass's edge, falls away past
+    // it, and lies faintly over the glass, so a bright pane is not washed to white.
+    float edge = smoothstep(0.2 * vShape.w, vShape.w, r2);
+    float ring = (1.0 - (r2 - vShape.w) / max(1.0 - vShape.w, 1e-3));
+    float close = mix(uClose.w, 1.0, edge) * clamp(ring, 0.0, 1.0) * clamp(ring, 0.0, 1.0);
+    gl_FragColor = vec4(vColor * mix(afar, close, vShape.z), 1.0);
     #include <colorspace_fragment>
   }`
 
@@ -235,6 +304,7 @@ const FLOATS = { aColor: 4, aShape: 4, aLevel: 2, aFacing: 3 } as const
 export class DistantLights {
   readonly mesh: Points<BufferGeometry, ShaderMaterial>
   private readonly kinds = new Float32Array(KINDS)
+  private readonly shares = new Float32Array(KINDS).fill(1)
   private readonly cells: readonly number[]
   private readonly spacing: number
   private readonly movingCapacity: number
@@ -257,11 +327,14 @@ export class DistantLights {
     ;(options.flicker ?? []).forEach((f, k) => (flicker[k] = f))
     const screen: IUniform<Vector2> = { value: new Vector2(1, 1) }
     const maxPoint: IUniform<number> = { value: 64 }
+    const close = options.close
     const material = new ShaderMaterial({
       uniforms: {
         ...(options.dim?.uniforms ?? {}),
         uKinds: { value: this.kinds },
+        uShares: { value: this.shares },
         uFlicker: { value: flicker },
+        uClose: { value: close ? new Vector4(close.reach, close.max, close.gain, close.glow) : new Vector4(0, 0, 0, 0) },
         uTime: options.time,
         uScreen: screen,
         uMaxPoint: maxPoint,
@@ -270,7 +343,7 @@ export class DistantLights {
         uLook: { value: [options.halo ?? 4, options.gain ?? 0.8, options.boost ?? 0.3, options.glow ?? 0.3] },
         uHandover: { value: new Vector2(...(options.handover ?? [0, 0])) },
       },
-      vertexShader: VERTEX(options.dim?.head ?? '', options.dim ? `(${options.dim.amount})` : '1.0'),
+      vertexShader: VERTEX(options.dim?.head ?? '', options.dim ? `(${options.dim.amount})` : '1.0', switchGlsl(options.switching)),
       fragmentShader: FRAGMENT,
       transparent: true,
       depthWrite: false,
@@ -328,12 +401,17 @@ export class DistantLights {
     this.range()
   }
 
-  /** How lit each kind is now, 0 up (1 is fully): set before each frame. All at 0 hides the points. */
-  setKinds(levels: readonly number[]): void {
+  /**
+   * How lit each kind is now, 0 up (1 is fully), and what share of each is lit at once, 0 to 1 (1, the
+   * default, is every one; less switches each light by its seed): set before each frame. All levels at
+   * 0 hides the points.
+   */
+  setKinds(levels: readonly number[], shares: readonly number[] = []): void {
     this.any = false
     for (let k = 0; k < KINDS; k++) {
       this.kinds[k] = levels[k] ?? 0
-      if (this.kinds[k]! > 0) this.any = true
+      this.shares[k] = shares[k] ?? 1
+      if (this.kinds[k]! > 0 && this.shares[k]! > 0) this.any = true
     }
     this.range()
   }
@@ -367,7 +445,7 @@ export class DistantLights {
     const g = this.mesh.geometry
     g.getAttribute('position').setXYZ(i, l.x, l.y, l.z)
     g.getAttribute('aColor').setXYZW(i, l.color[0], l.color[1], l.color[2], l.weight ?? 1)
-    g.getAttribute('aShape').setXYZW(i, l.size, l.kind, l.standIn ? 1 : 0, 0)
+    g.getAttribute('aShape').setXYZW(i, l.size, l.kind, l.standIn ? 1 : 0, l.seed ?? 0)
     g.getAttribute('aLevel').setXY(i, spacing, finer)
     const f = l.facing ?? [0, 0, 0]
     g.getAttribute('aFacing').setXYZ(i, f[0], f[1], f[2])
