@@ -206,10 +206,14 @@ export const SURFACE_GLSL = /* glsl */ `
     // Weather runs down a wall: streaks, longer than wide.
     float streak = (sfNoise(vec2(uv.x * 3.0, uv.y * 0.25)) - 0.5) * 0.1;
     vec3 col = base * (1.0 + mottle + trowel + streak);
-    float wear = sfNoise(uv * 0.85 + 13.0) * 0.75 + sfNoise(uv * 3.1) * 0.25;
+    // Wear: rare patches, about 2 m across and a few metres apart, and only up close (gone by a 3.5 cm
+    // pixel, about the street band's middle distance): from further out a wall is whole. What shows
+    // through is muted toward the plaster, so a patch reads as wear, not as a hole.
+    float wear = sfNoise(uv * 0.55 + 13.0) * 0.75 + sfNoise(uv * 2.4) * 0.25;
+    float near = 1.0 - smoothstep(0.015, 0.035, px);
     if (beneath > 1.5) return col * (1.0 - 0.06 * smoothstep(0.65, 0.8, wear));
-    float bare = smoothstep(0.75, 0.765, wear);
-    float rim = smoothstep(0.735, 0.75, wear) * (1.0 - bare);
+    float bare = smoothstep(0.8, 0.815, wear) * near;
+    float rim = smoothstep(0.785, 0.8, wear) * (1.0 - bare) * near;
     vec3 under;
     if (beneath < 0.5) {
       vec3 brick = base * vec3(0.66, 0.44, 0.34);
@@ -218,7 +222,7 @@ export const SURFACE_GLSL = /* glsl */ `
       vec3 stone = base * vec3(0.8, 0.79, 0.76);
       under = mix(sfCourses(stone, uv, px, vec2(0.75, 0.38), 0.018, 0.0, 1.0, 0.2, 1.15, 0.1), stone, smoothstep(0.075, 0.15, px));
     }
-    return mix(col * (1.0 - 0.12 * rim), under, bare);
+    return mix(col * (1.0 - 0.06 * rim), mix(col, under, 0.6), bare);
   }
 
   vec3 sfMoonstone(vec3 base, vec2 uv, float px, vec3 world, vec3 N) {

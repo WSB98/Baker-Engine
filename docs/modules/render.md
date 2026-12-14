@@ -144,7 +144,8 @@ post.dispose()                             // off the stage, GPU resources freed
 
 `render/surfaces.ts` (2026-12-14, for Ensonya's street level). Sixteen surfaces drawn by the fragment
 shader over a face's own colour, from world position, with no image files: `brick`, `ashlar`,
-`rubble`, `plaster` (mottled, weather streaks, patches fallen away to brick), `timber` and `planks`
+`rubble`, `plaster` (mottled, weather streaks, and up close, gone by 3.5 cm a pixel, a few patches
+fallen away to brick, muted toward the plaster), `timber` and `planks`
 (grain, seams, lapped boards), `shingles`, `slate`, `thatch`, `tile` (pantiles), `moonstone`
 (dressed blocks, milky veins, a pearly sheen at grazing angles), `bark` (ridged plates about 45 cm
 across between furrows that wander as they climb; on a pale face, a birch's smooth bark with dark
