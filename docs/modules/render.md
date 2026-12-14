@@ -170,7 +170,9 @@ geometry.setAttribute('aSurface', new Float32BufferAttribute(codes, 1))
   its weathering out to about 10 units in Ensonya; the brick in its worn patches fades on its own.
 - **Joints at least a pixel wide** (`sfJoint`: 0.6 of a pixel each side): a 1 cm mortar joint is under
   a pixel from the street, and drawn true to size it averages away and the wall reads flat. Dressed
-  stone (ashlar, moonstone) also darkens toward its edges over 4 cm.
+  stone (ashlar, moonstone) also darkens toward its edges over 4 cm. Mortar (`sfMortar`) is a grey of
+  the face's own lightness, never darker than lime mortar in shade (0.09 linear), so the courses of
+  soot-black or basalt stone still read (2026-12-14).
 - **Light from above** in every pattern: the joint under a course is shadowed, a block's top edge
   catches light, a shingle course is shaded under the butts of the one above, a pantile's crown is lit.
 - **Not for moving things.** Patterns are fixed to the world, so on a ship or a cart they would slide

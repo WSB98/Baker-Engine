@@ -53,26 +53,46 @@ Built 2026-12-14 for Ensonya RTS's townsfolk, which use it the same day (Ensonya
 | Level | Human, triangles (measured 2026-12-14, before clothes) | Meant for |
 |---|---|---|
 | `far` | 35 | a few pixels tall: no face, no hands, no snout |
-| `local` | 159 | the town view: hair, ears, 3-sided limbs bent at the elbow, mitten hands |
+| `local` | 181 | the town view: hair, ears, 3-sided limbs bent at the elbow, a collar and shoulder caps, mitten hands |
 | `street` | 844 | a quarter of the screen tall: a carved head with eyes, brows, nose and lips; 6-sided limbs with calves, knees, elbows and round shoulder caps; shoes; hands of palm, fingers and thumb |
 | `portrait` | 2,580 | a card: the head at 24 by 18 with brow, eye sockets, cheekbones and jaw; 8-sided limbs |
 
-The body's shape is in its rings (`BODY`): a waist narrower than hips and chest, the chest deeper and forward of the belly; arms coming in from the shoulder toward the hip and bent forward at the elbow, the forearm flatter at the wrist; legs with a full calf behind, a narrow knee and a round thigh. A game's clothes are lofts over those rings a little larger (`loft` with `arc` for a cloak's back or an apron's front), so a tunic fits the same body the build deforms. Rings run bottom to top, which is how `loft` winds its faces outward: a skirt listed top to bottom is inside out and culled.
+The body's shape is in its rings (`BODY`): a waist narrower than hips and chest, the chest deeper and forward of the belly; the upper arm sunk a little into the chest's side, so no gap shows at the shoulder, and the forearm out a little toward the hand, so the hand clears the hips; the shoulders 0.49 across their caps; legs with a full calf behind, a narrow knee and a round thigh. A game's clothes are lofts over those rings a little larger (`loft` with `arc` for a cloak's back or an apron's front), so a tunic fits the same body the build deforms; `BODY.local` names the rings the local level keeps, for a coarse sleeve to follow. Rings run bottom to top, which is how `loft` winds its faces outward: a skirt listed top to bottom is inside out and culled.
 
-**A cast** (`Cast`) holds every figure in one `BatchedMesh` (WebGL multi-draw), in ranges reserved per level (`CastOptions.slots`: a count and the most vertices a figure may have at that level) and reused as figures come and go. A figure's state for the frame is an `Actor`, written into a float texture of four texels a figure: where it stands and faces; scale, gait phase, stride and frame; arms, head turn and crest; act, beat, shown pieces and hip height. The vertex shader reads its row by `gl_DrawID` and poses each vertex about its joint (`aPivot`): legs swing with a lift, arms swing and raise, the head turns, a tail sways, wings breathe; the dragon frame trots on the diagonals with its neck and tail. `replace` moves a figure to another level; `remove` frees its range.
+**A cast** (`Cast`) holds every figure in one `BatchedMesh` (WebGL multi-draw), in ranges reserved per level (`CastOptions.slots`: a count and the most vertices a figure may have at that level) and reused as figures come and go. A figure's state for the frame is an `Actor`, written into a float texture of four texels a figure: where it stands and faces; scale, gait phase, stride and frame; arms, head turn and crest; act, beat, shown pieces and hip height. The vertex shader reads its row by `gl_DrawID` and poses each vertex about its joint (`aPivot`, an arm's at its own shoulder): legs swing with a lift, arms swing and raise, the head turns, a tail sways, wings breathe; the dragon frame trots on the diagonals with its neck and tail. `replace` moves a figure to another level; `remove` frees its range.
+
+**Acts** (`ACTS`, `Actor.act`) are what a figure does, moved in the vertex shader on the stage clock plus the figure's `beat` (an offset, so a crowd is out of step), so nothing is written frame to frame. An act sets the arms' raise and their turn in toward the middle, the head's turn and nod, the upper body's bend and lean about the hips, and for sitting the legs forward and the hips down:
+
+| Act | Motion |
+|---|---|
+| `none` | the arms and head from `armR`, `armL` and `turn` |
+| `idle` | breathing, the weight shifting, a slow look about |
+| `hammer` | the right arm raised slowly and brought down fast, about a blow a second, bending to it |
+| `carry` | both arms forward under a load |
+| `pray` | hands together before the chest, head bowed; now and then raised to the sky |
+| `read` | a book held before the chest in both hands, head down, a page turned every 6 s or so |
+| `hoe` | both arms raised slowly and brought down fast, bending at the chop |
+| `look` | the head turning side to side, a hand out now and then |
+| `sit` | on the ground, legs out before, hands in the lap |
+| `lean` | at ease, hands behind the back, leaning back a little, looking about |
+| `talk` | a nod and a hand out as they speak |
+
+The gear held in a hand is on the arm's bone, so a book, a hoe or a hammer moves with the act. A long garment on the torso (a robe) stays upright when sitting; its hem goes into the ground.
 
 **Decisions, so they aren't retried:**
 - **Baked per figure, not instanced per kind.** An instanced mesh per kind and level costs a draw call each (Ensonya had 29 for its people at one view) and cannot fit gear to a build. A bake is a few microseconds a figure and happens only when a figure appears or changes level.
-- **Levels by share of the screen,** chosen by the game. Ensonya uses street from 7% of the screen's height, local from 1.2%, with 1.2 times hysteresis and at most 12 rebakes a step.
+- **Levels by share of the screen,** chosen by the game. Ensonya uses street from 5% of the screen's height, local from 1.2%, with 1.2 times hysteresis and at most 12 rebakes a step.
+- **Acts in the shader, on the stage clock** (2026-12-14): a figure's act and its offset are written once when it starts, and the shader does the rest, so a crowd at work costs nothing on the CPU frame to frame and any refresh rate draws it the same. A figure has one bone an arm, so a book or prayer is held with straight arms turned in at the shoulder; an elbow bone would cost a pivot more a vertex.
+- **The shoulders were narrowed** (2026-12-14, Ensonya's lead's second look): arms 0.215 out with the top ring 6 cm over the torso's shoulder stood off the body like pads, with a gap at the shoulder. They are 0.19 out now, the upper arm inside the chest's side, the cap at the shoulder's own height; the local level keeps the collar and the cap (a human 159 to 181 triangles there).
 - **No ink outline** on a cast: at street level the toon shading and flat-shaded facets carry the form, and an outline would double the draw.
 - **Street limbs are 6-sided, local ones 3** (2026-12-14, on Ensonya's lead's look at the street band): at a quarter of the screen 5-sided limbs read as boxes and hung like slabs; at the local level, 12 to 70 pixels tall, 3 sides and an elbow ring are enough. The street body went from 666 to 844 triangles for it.
 - **`room` before `fits`:** a figure is baked only for a level with a free range, so a full level costs no bake; a game can then hand a range down from its smallest holder to a bigger figure (Ensonya's `relevel`).
 
 ## Known gaps
 
-- `ACTS` (idle, hammer, carry, pray, read, hoe, look, sit) are named and carried in the row but not yet moved in the shader; a game poses arms and the gait itself until then.
+- No elbow: an arm is one bone, so acts hold things with straight arms. Sitting leaves a robe's skirt upright about the hips.
 - `BatchedMesh` falls back to one draw per figure where `WEBGL_multi_draw` is missing (old Safari). Not yet measured on a real phone.
-- Memory: every attribute is 32-bit floats, 72 bytes a vertex with 3 indices; Ensonya's desktop cast reserves 367,200 vertices, 26.4 MB, since clothes came in. Colours, bones and shown bits fit in bytes, which would save about a fifth.
+- Memory: every attribute is 32-bit floats, 76 bytes a vertex with 3 indices (the pivot gained an x for the shoulder); Ensonya's desktop cast reserves 367,200 vertices, 27.9 MB. Colours, bones and shown bits fit in bytes, which would save about a fifth.
 - Ink width is in object units, so it thins with distance in look-around. Constant pixel width needs the projection in the vertex program (sketched in the research doc, 7.2).
 - The eye is a planar projection on a curved head, so close up its ring is a little angular; a curvature-corrected frame would round it.
 - Bun poses on the CPU (one rig). A crowd of rabbits needs the research doc's motion-key texture and per-instance animation.

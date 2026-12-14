@@ -342,6 +342,33 @@ Done is decided by these, not by judgment:
   before baking for it). These change exports added the same night and not used outside Ensonya; no
   other game uses `art`'s figures. The figure test's street bound rose from 800 to 950 triangles.
   199 tests; Churn's 481 and Wave Dash's 173 and all three typechecks pass after it.
+- **2026-12-14 (figures move by act):** the cast's vertex shader now moves `ACTS` (Ensonya's section
+  18, B5): idle, hammer, carry, pray, read, hoe, look, sit, and two new ones, lean and talk. Why on
+  the stage clock plus a per-figure offset (`Actor.beat`, now an offset rather than seconds into the
+  act): a game writes an act once and a crowd at work costs nothing frame to frame. Why `aPivot`
+  became three numbers: an arm turned in toward the middle (hands together to pray, a book in both)
+  must swing about its own shoulder, not the spine; it costs 4 bytes a vertex. The shoulders were
+  narrowed (arms 0.19 out, not 0.215) and the local level keeps the collar and shoulder cap, on
+  Ensonya's lead's look (a gap at the shoulder): a human is 35, 181, 844 and 2,580 triangles from far
+  to portrait. Changes to exports added the same night, used only by Ensonya. 199 tests (the build
+  test checks each arm's pivot at its shoulder); Churn's 481 and Wave Dash's 173 and all three
+  typechecks pass after it.
+- **2026-12-14 (`fx` gains spell effects):** `spells.ts` and `spells-glsl.ts` (`SpellEffects`,
+  `ELEMENTS`, `SHAPES`, `LOOKS` and their types): twelve elements in seven shapes, every live effect
+  in two draw calls (`docs/modules/fx.md`, "Spell effects"), for Ensonya RTS's spells (its
+  `docs/OUTLINE.md` section 18, stream D), which draws them on its map the same day. Why two pools
+  of pieces drawn by pattern rather than a mesh or a particle system an effect: the draw count stays
+  2 whatever is cast, and a cast is a write once and a partial upload. Why premultiplied alpha:
+  glows add and smoke covers in the one draw. Why a seed a cast: a replayed battle draws the same
+  spells. Why flashes are handed back rather than lit here: a game already has lights (Ensonya's
+  near lights), and Baker should not own them. Measured in Ensonya on the desktop tier: 230 live
+  effects (800 sheets, 9,000 motes) cost 2 draw calls and 0.1 to 0.3 ms of a frame; a fireball's
+  cast is 0.017 ms. New files and exports only; nothing existing changes. 208 tests (9 new: every
+  element in every shape casting, the same seed the same buffers, two draws and none idle, a
+  fireball's warm flash where it lands and gone after, flashes strongest first, the rings wrapping,
+  ended casts forgotten in a scene never idle, each element's own colours, the shaders carrying
+  every pattern). Churn's 481 and Wave Dash's 173
+  and all three typechecks pass after it. Seen in a real browser in Ensonya only.
 
 - **2026-11-18 (a second game: Wave Dash):** the user chose to build Wave Dash, a first-person movement racer, on Baker Engine, and to grow the engine for it in the same night rather than fork a second project. "Always ensure that underlying game systems are not altered in ways that would hurt Churn." Every addition is new and additive; Churn's typecheck, tests and sim stay green after each one.
   - **`math/dtrig.ts`:** deterministic trigonometry, because a sim a server re-runs cannot call `Math.sin`.

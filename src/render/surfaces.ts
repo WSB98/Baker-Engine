@@ -54,8 +54,9 @@ export const SURFACE_GLSL = /* glsl */ `
     return 1.0 - smoothstep(h - 0.5 * px, h + 0.5 * px, d);
   }
   float sfLum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
-  // Mortar or a joint: toward a grey of the face's own lightness, lighter by k.
-  vec3 sfMortar(vec3 base, float k) { return mix(base, vec3(sfLum(base) * k + 0.02), 0.8); }
+  // Mortar or a joint: toward a grey of the face's own lightness, lighter by k, and never darker than
+  // lime mortar in shade (0.09 linear), so joints still read on soot-black or basalt stone.
+  vec3 sfMortar(vec3 base, float k) { return mix(base, vec3(max(sfLum(base) * k + 0.02, 0.09)), 0.8); }
 
   // The face's own coordinates, metres: across the face level, and up it (along a roof's slope).
   vec2 surfaceUV(vec3 world, vec3 N, float unit) {

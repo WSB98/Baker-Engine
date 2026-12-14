@@ -351,39 +351,49 @@ const LEG: readonly Ring[] = [
   { y: 0.88, rx: 0.08, rz: 0.085 },
 ]
 /**
- * Arm rings, wrist to the top of the shoulder, hanging relaxed: coming in toward the hip from the
- * shoulder and bent forward at the elbow, the forearm fuller below the elbow and flatter at the
- * wrist, the shoulder a round cap (the last rings close over the deltoid) wider than the torso's line.
+ * Arm rings, wrist to the top of the shoulder, hanging relaxed: the upper arm sunk a little into the
+ * chest's side so no gap shows, the forearm out a little toward the hand so the hand clears the hips
+ * and a tunic's skirt, bent forward at the elbow, fuller below the elbow and flatter at the wrist; the
+ * shoulder a round cap over the torso's own shoulder, sloping in toward the neck.
  */
 const ARM: readonly Ring[] = [
-  { y: 0.9, rx: 0.024, rz: 0.03, x: -0.022, z: 0.04 },
-  { y: 1.03, rx: 0.034, rz: 0.042, x: -0.016, z: 0.016 },
-  { y: 1.15, rx: 0.033, rz: 0.038, x: -0.008, z: -0.008 },
+  { y: 0.9, rx: 0.024, rz: 0.03, x: 0.012, z: 0.04 },
+  { y: 1.03, rx: 0.034, rz: 0.042, x: 0.008, z: 0.016 },
+  { y: 1.15, rx: 0.033, rz: 0.038, x: 0.004, z: -0.008 },
   { y: 1.29, rx: 0.045, rz: 0.05, z: -0.004 },
-  { y: 1.39, rx: 0.058, rz: 0.062 },
-  { y: 1.445, rx: 0.034, rz: 0.04, x: -0.012 },
+  { y: 1.365, rx: 0.052, rz: 0.058 },
+  { y: 1.415, rx: 0.03, rz: 0.04, x: -0.022 },
 ]
-/** The arm hangs this far out from the middle, metres. */
-const ARM_X = 0.235
+/**
+ * The upper arm's middle from the body's, metres: its inside 0.145 out, inside the chest's 0.178, and
+ * the shoulders 0.49 across their caps (a man's are about 0.46; they were 0.55, and read as pads).
+ */
+const ARM_X = 0.19
+
+// The local level keeps the collar and the shoulder's cap: without them the torso slopes away from a
+// flat-topped arm and a notch shows between (the lead's look, 2026-12-14).
+const LOCAL_TORSO = [1, 3, 5, 6, 7] as const
+const LOCAL_ARM = [0, 2, 4, 5] as const
 
 /**
  * The reference body's rings (`Ring`, metres), for a game's clothing to fit over: a tunic is the
  * torso's rings a little larger, a sleeve the arm's. Arms are drawn at `ARM_X` either side, legs at
- * `JOINT.hipX`.
+ * `JOINT.hipX`. `local` names the rings the local level keeps, so a coarse garment can follow the
+ * same outline rather than stand off it.
  */
-export const BODY = { torso: TORSO, leg: LEG, arm: ARM, armX: ARM_X } as const
+export const BODY = { torso: TORSO, leg: LEG, arm: ARM, armX: ARM_X, local: { torso: LOCAL_TORSO, arm: LOCAL_ARM } } as const
 
 /**
  * Where each hand holds, metres (the right hand at -x): the middle of the fist, below the wrist at
  * 0.9, what a game's tools are placed by. A hand is about 0.18 long, fingertips at mid-thigh.
  */
-export const HAND = { x: ARM_X - 0.022, y: 0.82, z: 0.045 } as const
+export const HAND = { x: ARM_X + 0.012, y: 0.82, z: 0.045 } as const
 
 /** Which rings each level keeps: the indices into the full set, or all of them with rings between. */
 type Keep = Readonly<Record<Detail, readonly number[] | 'refine'>>
-const TORSO_KEEP: Keep = { far: [1, 3, 7], local: [1, 3, 5, 7], street: [0, 1, 2, 3, 4, 5, 6, 7], portrait: 'refine' }
+const TORSO_KEEP: Keep = { far: [1, 3, 7], local: LOCAL_TORSO, street: [0, 1, 2, 3, 4, 5, 6, 7], portrait: 'refine' }
 const LEG_KEEP: Keep = { far: [0, 5], local: [0, 5], street: [0, 1, 2, 3, 4, 5], portrait: 'refine' }
-const ARM_KEEP: Keep = { far: [], local: [0, 2, 4], street: [0, 1, 2, 3, 4, 5], portrait: 'refine' }
+const ARM_KEEP: Keep = { far: [], local: LOCAL_ARM, street: [0, 1, 2, 3, 4, 5], portrait: 'refine' }
 function rings(all: readonly Ring[], detail: Detail, keep: Keep): Ring[] {
   const k = keep[detail]
   return k === 'refine' ? refine(all, 1) : k.map((i) => all[i]!)
@@ -621,7 +631,8 @@ const PT = [0, 0, 0]
 
 /**
  * A person: templates (their body, their clothes and gear) baked with their build and colours into
- * one geometry with `position`, `normal`, `color`, `aBone`, `aPivot` and `aShow` (which `show` bit a
+ * one geometry with `position`, `normal`, `color`, `aBone`, `aPivot` (the joint, x for an arm's
+ * shoulder, then height and depth) and `aShow` (which `show` bit a
  * vertex needs; 0 always) and `aPrint` (a crest's square on the chest, or -9 where none prints).
  * A creature's frame keeps its own proportions: `build` is ignored for it.
  */
@@ -632,7 +643,7 @@ export function bake(templates: readonly Template[], build: Build, colours: Colo
   const normal = new Float32Array(vertices * 3)
   const color = new Float32Array(vertices * 3)
   const bone = new Float32Array(vertices)
-  const pivot = new Float32Array(vertices * 2)
+  const pivot = new Float32Array(vertices * 3)
   const show = new Float32Array(vertices)
   const print = new Float32Array(vertices * 2)
   const index = new Uint32Array(indices)
@@ -654,11 +665,13 @@ export function bake(templates: readonly Template[], build: Build, colours: Colo
       const r = t.role[i]!
       color.set(r >= 0 ? roles[r]! : t.own.subarray(i * 3, i * 3 + 3), o * 3)
       bone[o] = b
-      if (creature) pivot.set(t.pivot.subarray(i * 2, i * 2 + 2), o * 2)
+      if (creature) pivot.set([0, t.pivot[i * 2]!, t.pivot[i * 2 + 1]!], o * 3)
       else {
-        deform(build, b, 0, t.pivot[i * 2]!, t.pivot[i * 2 + 1]!, PT)
-        pivot[o * 2] = PT[1]!
-        pivot[o * 2 + 1] = PT[2]!
+        // An arm turns about its own shoulder, so an arm brought in toward the middle (hands together
+        // to pray, a book held in both) swings from there and not about the spine.
+        const side = b === BONE.armR ? -JOINT.shoulderX : b === BONE.armL ? JOINT.shoulderX : 0
+        deform(build, b, side, t.pivot[i * 2]!, t.pivot[i * 2 + 1]!, PT)
+        pivot.set(PT, o * 3)
       }
       show[o] = t.shown[i]!
       // The crest's square: 0.24 wide on the chest, its foot at the ribs; elsewhere far outside it.
@@ -675,7 +688,7 @@ export function bake(templates: readonly Template[], build: Build, colours: Colo
   g.setAttribute('normal', new BufferAttribute(normal, 3))
   g.setAttribute('color', new BufferAttribute(color, 3))
   g.setAttribute('aBone', new BufferAttribute(bone, 1))
-  g.setAttribute('aPivot', new BufferAttribute(pivot, 2))
+  g.setAttribute('aPivot', new BufferAttribute(pivot, 3))
   g.setAttribute('aShow', new BufferAttribute(show, 1))
   g.setAttribute('aPrint', new BufferAttribute(print, 2))
   g.setIndex(new BufferAttribute(index, 1))

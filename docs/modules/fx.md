@@ -1,8 +1,8 @@
-# fx: bursts, the lens layer, painted fields, distant lights
+# fx: bursts, the lens layer, painted fields, distant lights, spell effects
 
-`baker-engine/fx` · browser, Three.js · `src/fx/` · tests: `test/fx.test.ts` · dev page: `dev/stage.html?weather=rain` or `?weather=snow`
+`baker-engine/fx` · browser, Three.js · `src/fx/` · tests: `test/fx.test.ts`, `test/spells.test.ts` · dev page: `dev/stage.html?weather=rain` or `?weather=snow`; spells on Ensonya's `dev/spells.html`
 
-Building blocks for weather and effects that cost little: nothing runs per frame on the CPU beyond setting a few uniforms, and each piece is one draw call. First user: Ensonya RTS's weather (its `docs/OUTLINE.md` section 13), 2026-12-13; its lights at night (section 16), 2026-12-14.
+Building blocks for weather and effects that cost little: nothing runs per frame on the CPU beyond setting a few uniforms, and each piece is one draw call. First user: Ensonya RTS's weather (its `docs/OUTLINE.md` section 13), 2026-12-13; its lights at night (section 16) and its spells (section 18, stream D), 2026-12-14.
 
 ## Bursts
 
@@ -90,3 +90,26 @@ material.vertexShader = switchGlsl(SWITCHING) + ...         // the same function
 - **Crackle.** `lightCrackle` is two slow waves and a jitter twelve times a second, from -1 to 1 with a mean near 0, by the seed.
 - **Copies.** `lightSeedAt` makes a seed the copy's own from where it stands (to an eighth of a unit), so one model drawn many times does not switch in step.
 - **Why whole numbers.** Each die is a cube modulo 251, every sum below 2^24, where a GPU's 32-bit floats and JavaScript's doubles are both exact: the glass a shader lights and the light a game throws on the street agree. Checked in Ensonya on a desktop GPU: 16,384 lights at five moments, light for light.
+
+## Spell effects
+
+`fx/spells.ts` (with its shaders in `fx/spells-glsl.ts`): magic for a game with D&D-style spells. Twelve elements (fire, cold, lightning, thunder, acid, poison, necrotic, radiant, force, psychic, healing, ward) in seven shapes (bolt, burst, cone, line, beam, aura, wall), every live effect together in two draw calls.
+
+```ts
+const spells = new SpellEffects(stage, { metre: 0.055, lift: 0.06 })  // the game's scale
+stage.scene.add(spells.object)
+const end = spells.cast({ element: 'fire', shape: 'bolt', impact: 0.34, from, to, seed })  // a fireball
+for (const f of spells.flashes(now, 4)) { /* light the ground: f.x, f.y, f.z, f.r, f.g, f.b, f.reach */ }
+```
+
+- **Two pools.** Sheets are textured quads drawn by pattern (a core, a ring, a wedge, a beam, an arc, flames, a puff, rays, a ripple, a glyph, a shell, shards, a scorch, a column, ice, a lattice, a curtain), each facing the camera, lying on the ground, strung between two points (a ribbon), standing as a wall or lying as a strip. Motes are points (embers, sparks, motes, flakes, drops, ash, dust, bubbles, glints) that fly in closed form under gravity and drag, like bursts. Each pool is one `InstancedBufferGeometry` or `Points` and one draw call.
+- **One blend for light and smoke.** Premultiplied alpha (`ONE, ONE_MINUS_SRC_ALPHA`): a glow writes colour with alpha 0 and adds, smoke writes its own opacity and covers, in the same draw.
+- **Each element its own.** `LOOKS` gives each element its colours (core, middle, edge, smoke, all sRGB), the light it throws, a burst's body, a trail, a wall, its motes and their fall, its smoke, its shockwave and what it leaves on the ground. A fireball is a bolt with a burning trail, then a white-hot flash, a ground shockwave, embers that fall, smoke and a scorch.
+- **What a cast costs.** `cast` writes its pieces once into ring buffers and uploads only that run (`addUpdateRange`); the GPU moves everything after. A fireball's cast takes 0.017 ms. When the rings fill, the newest casts overwrite the oldest's pieces, and `counts` stops at each pool's size.
+- **Deterministic.** Every random choice comes from the spell's `seed`: the same seed draws the same effect, piece for piece (the test compares buffers).
+- **None when none is live.** Both meshes are hidden once the last piece ends, so an idle scene spends no draw calls on spells. `cast` wakes the host until the effect ends.
+- **Seen from far off.** A burst's flash never shrinks below `floor` CSS pixels (default 10) and motes never below 1.5 pixels, so a burst at a strategic distance is still a point of its colour.
+- **Flashes.** `flashes(now, most)` gives the strongest lights live effects throw now, for the game's own lights (Ensonya puts them in its near lights, ahead of lamps). Their strength is half the element's `flash`, so a wall lights orange, not white.
+- **Shapes.** `Spell.size`, `width`, `duration` and `impact` are world units and seconds; the comments on `Spell` say what `from` and `to` mean for each shape. Ribbons, ground pieces and walls draw both faces, since their two points decide which way they face.
+
+Measured in Ensonya on the desktop tier at 1000 by 700 (its `docs/ARCHITECTURE.md`): 230 live effects (800 sheets, 9,000 motes) cost 2 draw calls and 0.1 to 0.3 ms of a frame.

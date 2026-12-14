@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { bake, BONE, BUILD, DETAILS, figurePieces, heightsOf, ROLES, template, trianglesOf, type Colours, type FigurePlan } from '../src/art/figure'
+import { bake, BONE, BUILD, DETAILS, figurePieces, heightsOf, JOINT, ROLES, template, trianglesOf, type Colours, type FigurePlan } from '../src/art/figure'
 
 const GREY: Colours = Object.fromEntries(ROLES.map((r) => [r, [0.5, 0.5, 0.5]])) as unknown as Colours
 const HUMAN: FigurePlan = { ears: 'round' }
@@ -47,7 +47,13 @@ describe('figures', () => {
     const g = bake([t], { ...BUILD, head: 1.3 }, GREY)
     const bone = g.attributes.aBone!
     const pivot = g.attributes.aPivot!
-    for (let i = 0; i < bone.count; i++) if (bone.getX(i) === BONE.head) expect(pivot.getX(i)).toBeCloseTo(1.45)
+    for (let i = 0; i < bone.count; i++) if (bone.getX(i) === BONE.head) expect(pivot.getY(i)).toBeCloseTo(1.45)
+    // Each arm turns about its own shoulder, set out as wide as the build's shoulders.
+    const broad = bake([t], { ...BUILD, shoulders: 1.2 }, GREY)
+    for (let i = 0; i < broad.attributes.aBone!.count; i++) {
+      const b = broad.attributes.aBone!.getX(i)
+      if (b === BONE.armR || b === BONE.armL) expect(broad.attributes.aPivot!.getX(i)).toBeCloseTo((b === BONE.armR ? -1 : 1) * JOINT.shoulderX * 1.2)
+    }
   })
 
   test('a creature keeps its own frame: a dragon is built about a metre tall, its build ignored', () => {
