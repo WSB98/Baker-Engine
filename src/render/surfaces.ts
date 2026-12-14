@@ -22,7 +22,7 @@
  * fragment of a quad to run them).
  */
 
-export const SURFACES = ['brick', 'ashlar', 'rubble', 'plaster', 'timber', 'planks', 'shingles', 'slate', 'thatch', 'tile', 'moonstone'] as const
+export const SURFACES = ['brick', 'ashlar', 'rubble', 'plaster', 'timber', 'planks', 'shingles', 'slate', 'thatch', 'tile', 'moonstone', 'bark'] as const
 export type Surface = (typeof SURFACES)[number]
 
 /**
@@ -59,11 +59,18 @@ export const SURFACE_GLSL = /* glsl */ `
   vec3 sfMortar(vec3 base, float k) { return mix(base, vec3(max(sfLum(base) * k + 0.02, 0.09)), 0.8); }
 
   // The face's own coordinates, metres: across the face level, and up it (along a roof's slope).
+  // The way the face looks is taken to the nearest 64th of a turn: on a smooth-shaded curve (a round
+  // tower, a trunk) the normal turns across the face, and coordinates taken along it would swing
+  // metres a pixel (they are a dot product with a position thousands of metres out) and fade every
+  // pattern away; rounded, they hold still across each sliver. A flat face keeps one direction. The
+  // rounding is offset off the axes, so a wall square to them never flickers between two.
   vec2 surfaceUV(vec3 world, vec3 N, float unit) {
     vec3 p = world / unit;
     float level = length(N.xz);
     if (level < 0.2) return p.xz;
-    vec2 out2 = N.xz / level;
+    float sfStep = 6.2831853 / 64.0;
+    float turn = (floor(atan(N.z, N.x) / sfStep + 0.37) + 0.13) * sfStep;
+    vec2 out2 = vec2(cos(turn), sin(turn));
     return vec2(dot(p.xz, vec2(-out2.y, out2.x)), p.y / level);
   }
   // Metres a pixel spans on the face.
@@ -212,6 +219,31 @@ export const SURFACE_GLSL = /* glsl */ `
     return col;
   }
 
+  // A tree's bark. Dark bark: ridged plates about half a metre across between furrows that wander as
+  // they climb, each broken across now and then. Pale bark (a birch's): smooth, with dark dashes
+  // lying across it.
+  vec3 sfBark(vec3 base, vec2 uv, float px) {
+    if (sfLum(base) > 0.3) {
+      vec2 q = vec2(uv.x / 0.6, uv.y / 0.26);
+      vec2 cell = floor(q);
+      vec2 f = fract(q);
+      float on = step(0.55, sfHash(cell));
+      float dash = on * sfLine(abs(f.y - 0.5), 0.12, px / 0.26) * sfLine(abs(f.x - 0.5), 0.3 * sfHash(cell + 3.0) + 0.1, px / 0.6);
+      return mix(base * (1.0 + (sfNoise(uv * vec2(1.6, 0.5)) - 0.5) * 0.08), base * 0.22, dash);
+    }
+    float w = 0.45;
+    float x = uv.x / w + sfNoise(vec2(uv.x * 1.1, uv.y * 0.5)) * 1.4;
+    float plate = floor(x);
+    float f = fract(x);
+    float y = uv.y / 1.4 + sfHash(vec2(plate, 5.0));
+    float furrow = sfLine(min(f, 1.0 - f), 0.14, px / w);
+    float crack = sfLine(abs(fract(y) - 0.5) * 1.1, 0.025, px / 1.4);
+    float tone = 1.0 + (sfHash(vec2(plate, floor(y))) - 0.5) * 0.24 + (sfNoise(vec2(uv.x * 6.0, uv.y * 0.9)) - 0.5) * 0.14;
+    // A plate's crown catches the light; its sides round down into the furrows.
+    tone *= 0.9 + 0.2 * sin(3.14159 * f);
+    return mix(base * tone * 1.06, base * 0.42, max(furrow, crack));
+  }
+
   // The surface \`code\` names, drawn over \`base\`: whole up close, fading to \`base\` as its cells
   // near two pixels.
   // The size of each surface's cell, metres, by its order in SURFACES: a pattern fades out between a
@@ -219,7 +251,7 @@ export const SURFACE_GLSL = /* glsl */ `
   // Plaster's cell is its mottle's, not the brick behind it: the brick's courses fade on their own.
   float sfCell(float k) {
     return k < 1.5 ? 0.075 : k < 2.5 ? 0.3 : k < 3.5 ? 0.25 : k < 4.5 ? 0.3 : k < 5.5 ? 0.05 : k < 6.5 ? 0.15
-      : k < 7.5 ? 0.12 : k < 8.5 ? 0.1 : k < 9.5 ? 0.1 : k < 10.5 ? 0.2 : 0.4;
+      : k < 7.5 ? 0.12 : k < 8.5 ? 0.1 : k < 9.5 ? 0.1 : k < 10.5 ? 0.2 : k < 11.5 ? 0.4 : 0.45;
   }
 
   vec3 surfaced(vec3 base, float code, vec2 uv, float px, vec3 world, vec3 N) {
@@ -239,7 +271,8 @@ export const SURFACE_GLSL = /* glsl */ `
     else if (k < 8.5) col = sfShingles(base, uv, px, vec2(0.24, 0.11), 0.1, 0.24);
     else if (k < 9.5) col = sfThatch(base, uv);
     else if (k < 10.5) col = sfTile(base, uv);
-    else col = sfMoonstone(base, uv, px, world, N);
+    else if (k < 11.5) col = sfMoonstone(base, uv, px, world, N);
+    else col = sfBark(base, uv, px);
     return mix(col, base, smoothstep(cell * 0.25, cell * 0.5, px));
   }
 `
