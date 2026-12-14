@@ -20,8 +20,10 @@
  * Drives Chrome over the DevTools protocol with Node's built-in WebSocket, so no dependency.
  * Real time, not --virtual-time-budget: virtual time stalls on pages with live timers.
  * Env: CHROME (browser binary), PORT (dev server port, default 5180).
+ * --timeout ms (default 180000, 0 for none) ends a run that hangs: Chrome is closed and the run fails
+ * with "timed out". Chrome and its child processes are always closed, and its profile removed.
  */
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -33,6 +35,8 @@ const { values, positionals } = parseArgs({
     wait: { type: 'string', default: '3000' },
     size: { type: 'string', default: '1400x820' },
     scale: { type: 'string', default: '1' },
+    // The whole run's limit, ms (0 for none): a page that never answers ends the run instead of hanging it.
+    timeout: { type: 'string', default: '180000' },
     do: { type: 'string', multiple: true, default: [] },
   },
 })
@@ -60,11 +64,28 @@ const browser = spawn(chrome, [
   // Pages may make sound; a scripted run plays it through the real pipeline but never out loud.
   '--mute-audio', 'about:blank',
 ], { stdio: 'ignore' })
+const exited = new Promise<void>((resolve) => browser.once('exit', () => resolve()))
+/** Ends Chrome and every process it started: on Windows a plain kill ends only the first, and the rest hold the profile. */
+const killBrowser = () => {
+  if (browser.exitCode !== null || browser.signalCode !== null) return
+  if (process.platform === 'win32' && browser.pid !== undefined) spawnSync('taskkill', ['/pid', String(browser.pid), '/T', '/F'], { stdio: 'ignore' })
+  else browser.kill()
+}
+/** Why the run was stopped from outside its steps, once it was. */
+let stopped: string | null = null
+const timeoutMs = Number(values.timeout)
+const watchdog =
+  timeoutMs > 0
+    ? setTimeout(() => {
+        stopped = `timed out after ${timeoutMs / 1000} s`
+        killBrowser()
+      }, timeoutMs)
+    : undefined
 
 try {
   let target: { webSocketDebuggerUrl: string } | undefined
   const portFile = join(profile, 'DevToolsActivePort')
-  for (let i = 0; i < 50 && !target; i++) {
+  for (let i = 0; i < 50 && !target && !stopped; i++) {
     await sleep(100)
     if (!existsSync(portFile)) continue
     const port = readFileSync(portFile, 'utf8').split(/\r?\n/)[0]
@@ -73,22 +94,33 @@ try {
       .then((list) => list.find((t) => t.type === 'page'))
       .catch(() => undefined)
   }
-  if (!target) throw new Error('Chrome did not expose a page target')
+  if (!target) throw new Error(stopped ?? 'Chrome did not expose a page target')
 
   const ws = new WebSocket(target.webSocketDebuggerUrl)
   await new Promise((r, reject) => ((ws.onopen = r), (ws.onerror = reject)))
   let next = 1
-  const pending = new Map<number, (result: Record<string, unknown>) => void>()
+  const pending = new Map<number, { resolve: (result: Record<string, unknown>) => void; reject: (error: Error) => void; method: string }>()
   let onEvent: ((method: string, params: Record<string, unknown>) => void) | null = null
   ws.onmessage = (e) => {
-    const msg = JSON.parse(String(e.data)) as { id?: number; method?: string; params?: Record<string, unknown>; result?: Record<string, unknown> }
-    if (msg.id !== undefined) pending.get(msg.id)?.(msg.result ?? {})
-    else if (msg.method) onEvent?.(msg.method, msg.params ?? {})
+    const msg = JSON.parse(String(e.data)) as { id?: number; method?: string; params?: Record<string, unknown>; result?: Record<string, unknown>; error?: { message: string } }
+    if (msg.id !== undefined) {
+      const call = pending.get(msg.id)
+      pending.delete(msg.id)
+      // A refused command (a screenshot while the page navigates, say) is an error, not an empty result.
+      if (msg.error) call?.reject(new Error(`${call.method}: ${msg.error.message}`))
+      else call?.resolve(msg.result ?? {})
+    } else if (msg.method) onEvent?.(msg.method, msg.params ?? {})
+  }
+  // Chrome gone (the timeout, a crash): everything waiting on it fails now rather than never.
+  ws.onclose = () => {
+    for (const call of pending.values()) call.reject(new Error(stopped ?? `Chrome closed the connection during ${call.method}`))
+    pending.clear()
   }
   const send = (method: string, params: Record<string, unknown> = {}) =>
-    new Promise<Record<string, unknown>>((resolve) => {
+    new Promise<Record<string, unknown>>((resolve, reject) => {
+      if (ws.readyState !== WebSocket.OPEN) return reject(new Error(stopped ?? `Chrome closed the connection before ${method}`))
       const id = next++
-      pending.set(id, resolve)
+      pending.set(id, { resolve, reject, method })
       ws.send(JSON.stringify({ id, method, params }))
     })
   const mouse = (type: string, x: number, y: number) =>
@@ -207,8 +239,14 @@ try {
   await stopRecording()
   ws.close()
 } finally {
-  browser.kill()
-  await sleep(300)
-  // Chrome can hold its profile a moment after exiting (Windows reports EPERM), so retry before giving up.
-  rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  clearTimeout(watchdog)
+  killBrowser()
+  await Promise.race([exited, sleep(5000)])
+  // Chrome can hold its profile a moment after exiting (Windows reports EPERM or EBUSY), so retry; a
+  // profile still held is left behind with a warning, never an error that hides the run's own result.
+  try {
+    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  } catch (error) {
+    console.warn(`shot: left the browser profile ${profile}: ${(error as Error).message}`)
+  }
 }

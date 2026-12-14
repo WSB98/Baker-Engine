@@ -1,4 +1,5 @@
 import { BufferGeometry, Float32BufferAttribute, Group, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, Vector4, type IUniform, type Material } from 'three'
+import { mod, smoothstep, stream } from '../math'
 import type { Hook } from './toon'
 
 /**
@@ -115,7 +116,8 @@ const HOOK: Hook = {
       float plant = 1.0 - step(${STONE - 0.5}, iB.z);
       // Thinned from the far edge in: a piece shows while the share kept is above its rank, growing in
       // over the next 0.15 of it, so pieces come and go one by one, not tile by tile.
-      float kept = 1.0 - smoothstep(iD.w * 0.55, iD.w, distance(cameraPosition, root));
+      // An empty slot's reach is 0, and smoothstep with equal edges is undefined in GLSL.
+      float kept = 1.0 - smoothstep(iD.w * 0.55, max(iD.w, 1e-4), distance(cameraPosition, root));
       float grow = clamp((kept - iB.w) / 0.15, 0.0, 1.0);
       // Snow buries a plant by its depth; a flower's head is gone under any.
       float bury = plant * clamp(uCoverSnow / max(iB.y, 1e-6), 0.0, 1.0);
@@ -137,18 +139,6 @@ const HOOK: Hook = {
       vec3 tip = mix(iC.rgb * vec3(0.95, 1.08, 0.8), vec3(0.55, 0.46, 0.2), iC.w * 0.7);
       vColor = plant > 0.5 ? (aPart > 0.5 ? iD.rgb : mix(iC.rgb * vec3(0.62, 0.72, 0.55), tip, up)) : iC.rgb * (0.8 + 0.3 * up);
     }`,
-}
-
-/** A seeded stream of numbers from 0 to 1 (mulberry32). */
-function stream(seed: number): () => number {
-  let a = seed >>> 0 || 0x9e3779b9
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0
-    let t = a
-    t = Math.imul(t ^ (t >>> 15), t | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
 }
 
 /** Four whole numbers to one, well mixed. */
@@ -299,8 +289,14 @@ export class GroundCover {
     this.uniforms = { uCoverWind: options.wind ?? { value: new Vector4(1, 0, 0.3, 0) }, uCoverSnow: { value: 0 } }
     let plantCount = 0
     let stoneCount = 0
+    if (!Number.isInteger(this.budget) || this.budget < 1) throw new RangeError(`ground cover: budget must be a whole number from 1, not ${this.budget}`)
     this.rings = options.rings.map((ring, index) => {
       if (ring.across % 2 !== 1) throw new Error('a cover ring is an odd number of tiles across')
+      // Unchecked, these made empty or NaN-sized instance buffers that failed far from their cause.
+      for (const [name, n] of [['plants', ring.plants], ['stones', ring.stones]] as const) {
+        if (!Number.isInteger(n) || n < 0) throw new RangeError(`ground cover: a ring's ${name} must be a whole number from 0, not ${n}`)
+      }
+      if (!(ring.tile > 0)) throw new RangeError(`ground cover: a ring's tile must be above 0, not ${ring.tile}`)
       const slots = ring.across * ring.across
       const state: RingState = { ring, index, half: (ring.across - 1) / 2, plantBase: plantCount, stoneBase: stoneCount, owner: new Int32Array(slots * 2).fill(EMPTY) }
       plantCount += slots * ring.plants
@@ -436,8 +432,8 @@ export class GroundCover {
     const gz = z / cell
     const ix = Math.floor(gx)
     const iz = Math.floor(gz)
-    const tx = smooth(gx - ix)
-    const tz = smooth(gz - iz)
+    const tx = smoothstep(gx - ix)
+    const tz = smoothstep(gz - iz)
     const v = (a: number, b: number) => mix4(this.seed ^ 0x5bd1e995, ix + a, iz + b, 7) / 4294967296
     const n = (v(0, 0) * (1 - tx) + v(1, 0) * tx) * (1 - tz) + (v(0, 1) * (1 - tx) + v(1, 1) * tx) * tz
     const patchy = Math.min(1, Math.max(0, (n - 0.25) / 0.5))
@@ -445,8 +441,6 @@ export class GroundCover {
   }
 }
 
-const mod = (a: number, n: number) => ((a % n) + n) % n
-const smooth = (t: number) => t * t * (3 - 2 * t)
 const between = (rand: () => number, a: number, b: number) => a + (b - a) * rand()
 
 function instanced(base: BufferGeometry, count: number, material: Material, name: string): [Mesh, Attrs] {

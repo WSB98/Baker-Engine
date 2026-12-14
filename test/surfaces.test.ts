@@ -14,11 +14,11 @@ describe('surfaces', () => {
   })
 
   test('the shader picks a pattern for every surface, in the order of the list', () => {
-    // `surfaced` reads a code's surface as floor(code / 2), 1 for the first: its ladder must have a
-    // branch for each, and each cell size the same count.
-    const ladder = SURFACE_GLSL.slice(SURFACE_GLSL.indexOf('vec3 surfaced('))
+    // `surfacedWorn` (which `surfaced` calls) reads a code's surface as floor(code / 2), 1 for the
+    // first: its ladder must have a branch for each, and each cell size the same count.
+    const ladder = SURFACE_GLSL.slice(SURFACE_GLSL.indexOf('vec3 surfacedWorn('), SURFACE_GLSL.indexOf('vec3 surfaced('))
     expect(ladder.match(/col = sf\w+\(|col = base \*/g)?.length).toBe(SURFACES.length)
-    const cells = SURFACE_GLSL.slice(SURFACE_GLSL.indexOf('float sfCell('), SURFACE_GLSL.indexOf('vec3 surfaced('))
+    const cells = SURFACE_GLSL.slice(SURFACE_GLSL.indexOf('float sfCell('), SURFACE_GLSL.indexOf('vec3 surfacedWorn('))
     expect(cells.match(/\d\.\d+(?=\s*:|;)/g)?.length).toBe(SURFACES.length)
   })
 })

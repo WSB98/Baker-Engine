@@ -132,6 +132,7 @@ src/
     ease.ts              easing curves (outBack for a chosen overshoot), the Tween primitive (start + seconds on any clock), nearestAngle
     color.ts             OKLCH -> linear RGB and CSS; palette -> CSS custom properties
     dtrig.ts             dsin, dcos, datan, datan2, wrapAngle: bit-identical on every JS engine, for sims a server re-runs
+    hex.ts               hex grids: axial coordinates, rings, spirals, odd-r offset rows and grid indices
   pixel/                 PURE. Pixel art as data.
     format.ts            glyph rows <-> IndexedImage (Uint8Array palette indices); Spellbox's geometry form
   runtime/               BROWSER, no renderer.
@@ -141,6 +142,9 @@ src/
     store.ts             Store<S> and StoreController (Lit)
     persisted.ts         Persisted<T>: validated settings in localStorage; pick, defined
     profiler.ts          Profiler: scope timers, counters, percentiles, budgets, DevTools tracks, marks, a compact report
+    assets.ts            Assets: a game's files by id, each read once (the desktop seam)
+    storage.ts           TextStore, browserStore, memoryStore: text kept between visits (the desktop seam)
+    worker.ts            requester, respond: one request, one reply, over a worker (the desktop seam)
   render/                THREE.JS.
     stage.ts             Stage: renderer, ortho camera, render on demand paced to the refresh, frame reasons (why),
                          warm (shaders off the frame), views, orbit, zoom, shift, camera rigs (CameraRig), hooks, capture,
@@ -152,10 +156,20 @@ src/
     look.ts              LookRig: a perspective look-around camera a Stage can render through (setLook)
     seat.ts              SeatRig: a perspective seat at a board (orbit, tilt, lean, eased), framed inside a UI's insets
     surfaces.ts          SURFACE_GLSL: brick, stone, plaster, wood, roofing drawn from world position, fading by screen size
+    blend.ts             Level blending: dithered fades between detail levels per object (fadeByObject, setFade) and per
+                         instance (setInstanceFade, InstanceFades), LevelFade and BlendLOD by size on screen, LEVEL_MORPH_GLSL
+    strategy-rig.ts      StrategyRig: a perspective strategy camera, pitch and pace by distance, zoom to cursor, slide and
+                         coast, follow on a spring, kept above the land
+    strategy-controls.ts attachStrategyControls: wheel, grab or slide, turn, keys at the rig's pace
   nav/                   PURE. Where things go and how they move.
     graph.ts             PathGraph, adjacency, nearestNode, findPath (A*)
     route.ts             Route (a polyline by distance travelled), ellipseLoop
     motion.ts            hopPose (keyframe tables), flight (a thrown arc)
+    heap.ts              Heap: a binary min-heap for A* over large grids
+    walkgrid.ts          WalkGrid, walkGridOf: where people walk in a place, read from its triangles; walkways;
+                         walkGridData and walkGridFrom, a grid as arrays to and from a worker
+    walkway.ts           Walkway, sagAt: a deck and its sag, apart so building decks doesn't load the grid
+    roads.ts             roadNetwork, roadLinks, roadField: roads between sites over a heightfield, bridges, cart routes
   physics/               PURE. Things that move and hit.
     flight.ts            bakeFlight, sampleFlight: a throw simulated once, played back from samples
     brush.ts             Plane, Brush (convex, axial bevels), boxBrush, prismBrush, brushFaces for rendering
@@ -167,7 +181,7 @@ src/
     rabbit.ts            Bun, the Dutch rabbit; idlePose; coats
     crowd.ts             crowdArt: people, dogs, ducks for instanced crowds, animated in the vertex shader
     figure.ts            figures: a plan, a build and colours by role, at four levels of detail; template, bake
-    cast.ts              Cast: every figure in view in one BatchedMesh draw, posed in the vertex shader; Actor
+    cast.ts              Cast: every figure in view in one BatchedMesh draw, posed in the vertex shader, faded in, out and between levels; Actor
   world/                 BROWSER. Living backdrops and in-world ads.
     backdrop.ts          BackdropClock, Liveliness
     crowd.ts             Crowd, member
@@ -192,6 +206,7 @@ dev/                     dev pages that exercise layers in a real browser (index
 test/                    Vitest: architecture, kernel (with the tally fixture game), math, dtrig, pixel, runtime, render, post,
                          audio, input, physics, collision, nav, world, loops
 tools/shot.ts            headless Chrome driver: steps, evals, screenshots
+tools/png.ts             PNG read and write, and image comparison, for visual regression (baker-engine/tools/png)
 ```
 
 ## Contracts
@@ -250,6 +265,111 @@ Done is decided by these, not by judgment:
 4. **A consumer still passes its own gates** when an engine change affects it (M1 onward): Churn's typecheck, tests and `npm run sim`.
 
 ## Decisions log
+
+- **2026-12-14 (the cast fades, with the user's OK):** a change to `art/cast.ts` on `main`, for
+  Ensonya's people (OUTLINE section 19, step 2), who popped in and swapped levels at once: about 520
+  hard swaps on a zoom into Taer Torrek. `CastOptions.fade` (seconds, default 0: as before) fades a
+  figure in on `add`, out on `remove` (from a copy of its actor), and across a level change on
+  `replace`, the two levels on complementary pixels of `render/blend.ts`'s dither, copied into `art`
+  as `FIGURE_FADE_GLSL` because `art` may not import `render` (a test holds the two equal). A fifth
+  texel a figure carries the fade; still one draw. `sync(dt)` moves the fades on; `sync()` ends them,
+  so a caller without a clock behaves as before. `room` counts figures at a level against its count
+  and needs a free range: with a fade each level reserves an eighth more ranges for figures in
+  flight (Ensonya's desktop cast 413,504 vertices, 31.4 MB, from 367,200 and 27.9 MB), and past that
+  a figure waits rather than cut a fade short. A level change mid-fade changes at most half a
+  figure's pixels at once. `fadeOf` added. Only Ensonya uses `Cast`. Checked on Ensonya's zoom lab:
+  hard swaps of people from about 520 to 0 at Taer Torrek and 130 to 0 at the Mire.
+- **2026-12-14 (fixes to the night's additions, with the user's OK):** changes to code on `main`,
+  from step 1's review (Ensonya's OUTLINE section 19). `kernel` `nextInt` throws a `RangeError` for
+  an `n` that is not a whole number from 1 to 2^32 (0 looped forever); the stream for every good
+  `n` is unchanged, which Wave Dash's and Churn's replay tests hold. `render/surfaces.ts`: limewash
+  thins up close only; `surfacePixel` no longer fades a stripe at each 64th of a turn; each wall
+  plane shifts its pattern; `surfacedWorn` adds wear at a wall's foot and corners (an addition;
+  `surfaced` keeps its signature). `tools/shot.ts`: a `--timeout`, refused commands as errors, and a
+  cleanup that ends Chrome's child processes and never throws. `fx/spells.ts`: spent lights pruned
+  on every cast (from afar they piled up), `clear()` uploads its whole arrays, an empty pool and a
+  negative flash hold refused or clamped, a wall of size 0 no longer hangs; its shaders square
+  instead of `pow(x, 2.0)` on negatives, never reverse a smoothstep's edges, never divide by a life
+  of 0. `fx/switching.ts`: a period of 0 holds a thousandth of a second. `art/ground-cover.ts`: its
+  options checked, an empty slot's fade defined.
+- **2026-12-14 (tidying, with the user's OK; nothing a game sees changes):** one copy of each
+  helper. `math/stream.ts`: `stream` (mulberry32, word for word from `fx/spells.ts` and
+  `art/ground-cover.ts`, so casts and cover land where they did) and `mod`, used by
+  `fx/switching.ts` and the cover. `nav/facing.ts` and the cover take `math`'s `smoothstep`.
+  `render/noise-glsl.ts`: `NOISE_GLSL` (`bakerHash`, `bakerNoise`), guarded with `#ifndef` so a
+  shader may include it and `SURFACE_GLSL` both; the surfaces use it (their `sfHash` and `sfNoise`
+  were the same code), and Ensonya's heightmesh can drop its copy. `fx` no longer exports a second
+  `Point3`: it uses `render`'s. Left: `art/figure.ts`'s `smooth` and `clamp01` (step 2's file that
+  day), `art/rabbit.ts`'s ranged smooth, one luminance in TypeScript, and the surfaces' list, cell
+  sizes and branches as one table.
+- **2026-12-14 (the desktop seam):** three small `runtime` additions, so a game can later run in a
+  desktop shell (Electron or Tauri) without its own code knowing where its files, saves and work
+  live; and one `nav` addition so a walking grid can be built in a worker. Designed here first, for
+  Ensonya RTS (its `docs/OUTLINE.md` section 19, step 1). Additions only.
+  - **`runtime/assets.ts`, `Assets`:** files by id (`flag:torrek`), not by path: a registry of id to
+    URL, with `image(id)` (decoded once, kept) and `bytes(id)`. In the browser the URLs are Vite's
+    (`import.meta.glob` with `?url`); a desktop shell registers its own (`file:` or its protocol)
+    under the same ids. No loader framework: one map and two cached reads.
+  - **`runtime/storage.ts`, `TextStore`:** the three methods of `localStorage` a game uses (`getItem`,
+    `setItem`, `removeItem`), as a type a desktop shell can implement over its own files;
+    `browserStore()` (local storage, or null where the browser refuses it) and `memoryStore()`
+    (tests, a throwaway game). `Persisted` keeps taking a `Storage` until a game needs it changed.
+  - **`runtime/worker.ts`, `requester` and `respond`:** one request, one reply, over a `Worker`, a
+    worker's own scope or a `MessagePort`, with transferables and errors carried back. No pool: a
+    game makes the workers it needs.
+  - **`nav/walkgrid.ts`, `walkGridData` and `walkGridFrom`:** a grid as plain arrays (floor, open,
+    which walkway lays each cell) and back, so a worker builds it and the page rebuilds it around its
+    own ground and walkways, transferring the arrays, not copying them.
+  - **`nav/walkway.ts`:** `Walkway` and `sagAt` in a module of their own, so a game that builds its
+    decks at load (Ensonya's Mire bridges) doesn't load the walking grid with them: bundlers split by
+    module, and the grid was 3 kB of Ensonya's first download.
+  - Ensonya's first users: its flags load by id; its saves and settings go through `TextStore`; its
+    places' geometry, walking grids and census (Taer Torrek's about 0.6 s, measured in Node) are
+    built in a worker, nearest the camera first. A place's people wait for it; the page builds a
+    place itself only where there is no worker, or it failed.
+
+- **2026-12-14 (level blending and the strategy camera, for Ensonya RTS):** Ensonya's smooth detail
+  work (its `docs/OUTLINE.md` section 19, step 2). Additions only; no layer rule or contract changes,
+  and Churn and Wave Dash import none of it.
+  - **`render/blend.ts`**, designed here first: detail levels hand over by a complementary 4 by 4
+    dither on screen (two levels in flight, each drawing the pixels the other leaves), never by a
+    swap. Chosen over alpha blending (sorting, depth, a transparent pass for opaque scenery) and over
+    a second pass (a draw call per level). One fade value a thing, per object through a uniform set
+    before its draw, per instance through a `BatchedMesh`'s colour alpha. Levels picked by share of
+    the screen, not distance, so a game's lens or a phone's resolution moves nothing; hysteresis as
+    three's `LOD` has it. The fragment stage's `main` runs whole before the discard, so no derivative
+    meets a discarded neighbour. Shadows: none of Baker's games uses shadow maps (Ensonya's are baked
+    into its land), so no depth pass carries the dither; a game that adds one writes its depth
+    material with `fadeByObject` too.
+  - **`render/strategy-rig.ts`, `render/strategy-controls.ts`**, moved from Ensonya once its street
+    band's pacing settled: zoom bands stay in the game (a subclass that reads `distance`), pitch and
+    pace are stops a game passes, and where a drag slides is a callback.
+- **2026-12-14 (hexes, walking grids and road networks, from Ensonya RTS):** three of Ensonya's engine
+  candidates move in, designed here first (Ensonya's `docs/OUTLINE.md` section 19, step 1). Additions
+  only; no layer rule changes, and Churn and Wave Dash import none of it.
+  - **`math/hex.ts`**: axial hex coordinates, pointy-top, odd-r offset rows, integers only, so every
+    runtime agrees (Red Blob Games' conventions). From Ensonya's `src/sim/hex.ts`, the same
+    arithmetic, so its canon map and rules hash the same. In `math` because a game's pure rules may
+    import `math` and nothing heavier. Names carry `hex` (`hexDistance`, `hexRing`, `HexGrid`): a
+    layer's exports are one flat namespace, where `distance` and `ring` say too little.
+  - **`nav/walkgrid.ts`**: `WalkGrid`, a walking grid read from a place's own triangles (open where
+    nothing stands over the floor, or all of it is overhead; steps too steep shut), with areas, a
+    weighted A* on `Heap`, routes pulled straight by an exact cell walk, nearest open cells, and
+    walkways (decks the triangles can't give, with a parabola's sag). From Ensonya's
+    `life/streets.ts`. Kept pure: triangles come as plain arrays (`position`, an optional `index`),
+    not a Three geometry, and the ground as `{ heightAt, dry }`. Its scale is options, none
+    defaulted from one game: the cell, how high something must stand to block, the headroom walked
+    under, the steepest step, and the search's lean and budget.
+  - **`nav/roads.ts`**: `roadNetwork`, roads between sites over a heightfield (which sites join: the
+    shortest network, then links where it sends a traveller far round; where a road goes: A* costing
+    climbs, refusing cliffs, bridging narrow water; later roads reuse earlier ones), routes a cart
+    drives, bridges; and `roadField`, every point's distance to a road. From Ensonya's
+    `world/roads.ts`. The land comes as a `HeightField` (Baker's `Terrain` is one) and a `heightAt`,
+    so `nav` imports nothing new; a site is a point and the reach of its own ground. Every distance is
+    an option (`RoadSpec`), in the game's units. Fixed in the move: the search's cell was the spec's
+    step while the grid was sampled at whole land samples near it; both now use the sampled step.
+  - Each moves with its tests. Ensonya keeps its names through a thin module each (`sim/hex.ts`
+    renaming, `life/streets.ts` and `world/roads.ts` passing its scale and its places).
 
 - **2026-12-13 (a new layer, `terrain`):** heightfield land fitted to a map of classes (recipes,
   noise layers, stamps, hydraulic and thermal erosion, the coast rule), moved from Ensonya RTS's own

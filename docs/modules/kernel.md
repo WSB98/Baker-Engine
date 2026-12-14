@@ -43,7 +43,7 @@ What a game implements. All eight type parameters are the game's own types.
 
 sfc32: four uint32s of state, fast, statistically strong (passes PractRand), and small enough to live in the game state as a tuple.
 - `seedRng(seed)` discards early outputs so nearby seeds diverge at once.
-- `nextInt(rng, n)` is uniform in `[0, n)` without modulo bias, and returns the advanced RNG; the pure, value-style call.
+- `nextInt(rng, n)` is uniform in `[0, n)` without modulo bias, and returns the advanced RNG; the pure, value-style call. `n` is a whole number from 1 to 2^32; anything else throws a `RangeError` (0 looped forever until 2026-12-14). The stream for every good `n` is unchanged.
 - `roll(holder, n)`, `pickWeighted(holder, weights)` and `shuffle(holder, items)` advance a holder's `rng` field in place, for use on a draft (or a bot's private stream).
 - Gives one engine-wide generator; Spellbox had seven copies of two different ones.
 

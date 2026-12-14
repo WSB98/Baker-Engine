@@ -17,8 +17,12 @@ export function nextU32([a, b, c, d]: Rng): [number, Rng] {
   return [t >>> 0, next]
 }
 
-/** Uniform integer in [0, n), without modulo bias. */
+/**
+ * Uniform integer in [0, n), without modulo bias. `n` is a whole number from 1 to 2^32: 0 or a
+ * fraction made the limit NaN, and the loop below never ended (found 2026-12-14), so they throw.
+ */
 export function nextInt(rng: Rng, n: number): [number, Rng] {
+  if (!Number.isInteger(n) || n < 1 || n > 0x1_0000_0000) throw new RangeError(`nextInt: n must be a whole number from 1 to 2^32, not ${n}`)
   const limit = 0x1_0000_0000 - (0x1_0000_0000 % n)
   let state = rng
   for (;;) {

@@ -12,6 +12,11 @@ import { toon, type Hook, type ToonLook } from './toon'
  *
  * Ranges are reserved by level and reused: a figure coming into view takes a free range of its
  * level, and changing level (walking toward the camera) moves it to a range of the other.
+ *
+ * With `CastOptions.fade`, nothing changes at once: a figure added fades in, one removed fades out
+ * where it last stood, and one changing level is drawn at both for the fade, the new level's pixels
+ * where the old's are not (a 4 by 4 dither, the same as `render/blend.ts`'s, by a fifth texel a
+ * figure). Still one draw.
  */
 
 /** A figure's state for a frame: where it stands, which way it faces, how it moves. */
@@ -71,7 +76,24 @@ export type Frame = 'biped' | 'dragon'
 export const ACTS = ['none', 'idle', 'hammer', 'carry', 'pray', 'read', 'hoe', 'look', 'sit', 'lean', 'talk'] as const
 export type Act = (typeof ACTS)[number]
 
-const ROWS = 4
+const ROWS = 5
+
+/**
+ * `levelHidden(fade, frag)`: whether a pixel of a figure at `fade` is left out. A copy of
+ * `render/blend.ts` `LEVEL_FADE_GLSL`, as `art` may not import `render` (`test/cast.test.ts` holds
+ * them equal), under the same guard so a shader holding both defines it once. A figure at `t` keeps
+ * the pixels one at `-(1 - t)` leaves out, and no others.
+ */
+export const FIGURE_FADE_GLSL = /* glsl */ `
+  #ifndef LEVEL_FADE
+  #define LEVEL_FADE
+  float levelBayer2(vec2 a) { a = floor(a); return fract(dot(a, vec2(0.5, a.y * 0.75))); }
+  float levelDither(vec2 frag) { return levelBayer2(0.5 * frag) * 0.25 + levelBayer2(frag) + 0.03125; }
+  bool levelHidden(float fade, vec2 frag) {
+    float d = levelDither(frag);
+    return fade >= 0.0 ? d >= fade : d < 1.0 + fade;
+  }
+  #endif`
 
 const HEAD = /* glsl */ `
   #include <batching_pars_vertex>
@@ -82,13 +104,14 @@ const HEAD = /* glsl */ `
   uniform highp sampler2D uRows;
   varying vec2 vPrint;
   varying float vCrest;
+  flat varying float vFigureFade;
   mat3 rotX(float a) { float c = cos(a), s = sin(a); return mat3(1.0, 0.0, 0.0, 0.0, c, s, 0.0, -s, c); }
   mat3 rotY(float a) { float c = cos(a), s = sin(a); return mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c); }
   mat3 rotZ(float a) { float c = cos(a), s = sin(a); return mat3(c, s, 0.0, -s, c, 0.0, 0.0, 0.0, 1.0); }`
 
 /**
  * The pose. Rows: 0 place (x, y, z, heading), 1 gait (scale, phase, stride, frame), 2 arms (right,
- * left, head turn, crest), 3 act (act, beat, show, hip height). An act (`ACTS`) sets the arms' raise
+ * left, head turn, crest), 3 act (act, beat, show, hip height), 4 fade. An act (`ACTS`) sets the arms' raise
  * and their turn in toward the middle, the head's turn and nod, the upper body's bend and lean about
  * the hips, and for sitting the legs forward and the hips down, on the clock `uTime + beat`. Each vertex
  * turns about its joint (`aPivot`: an arm's about its shoulder), the upper body then about the hips, and the
@@ -103,6 +126,7 @@ const POSE = /* glsl */ `
   vec4 gait = texelFetch(uRows, ivec2(1, id), 0);
   vec4 arms = texelFetch(uRows, ivec2(2, id), 0);
   vec4 act = texelFetch(uRows, ivec2(3, id), 0);
+  vFigureFade = texelFetch(uRows, ivec2(4, id), 0).x;
   vec3 pivot = aPivot;
   float swing = sin(gait.y) * gait.z;
   float lift = 0.0;
@@ -200,10 +224,16 @@ const PRINT_HEAD = /* glsl */ `
   uniform sampler2D uAds;
   uniform vec2 uAdGrid;
   varying vec2 vPrint;
-  varying float vCrest;`
+  varying float vCrest;
+  flat varying float vFigureFade;
+  ${FIGURE_FADE_GLSL}`
 
-/** A crest on the chest: the figure's cell of the print atlas, its middle square (cells are 2:1). */
+/**
+ * A figure fading leaves out its share of the dither; then a crest on the chest: the figure's cell
+ * of the print atlas, its middle square (cells are 2:1).
+ */
 const PRINT = /* glsl */ `
+  if (levelHidden(vFigureFade, gl_FragCoord.xy)) discard;
   if (vCrest > -0.5 && vPrint.x > 0.0 && vPrint.x < 1.0 && vPrint.y > 0.0 && vPrint.y < 1.0) {
     vec2 cell = vec2(mod(vCrest, uAdGrid.x), floor(vCrest / uAdGrid.x));
     vec2 at = vec2((cell.x + 0.25 + vPrint.x * 0.5) / uAdGrid.x, 1.0 - (cell.y + 1.0 - vPrint.y) / uAdGrid.y);
@@ -220,6 +250,11 @@ export interface CastOptions {
   /** More to splice into the fragment stage (a game's lighting), and its uniforms. */
   readonly fragment?: Hook
   readonly uniforms?: Readonly<Record<string, IUniform>>
+  /**
+   * Seconds a figure takes to fade in, out, or from one level to another; 0 (the default) changes
+   * at once. With a fade, each level reserves an eighth more ranges for figures in flight.
+   */
+  readonly fade?: number
 }
 
 /**
@@ -230,13 +265,44 @@ export interface CastOptions {
  */
 const INDICES_PER_VERTEX = 3
 
-/** A figure in the cast: its actor, its frame, its level, and its instance and range in the batch. */
+/**
+ * Ranges a level reserves past its count, as a share of it, when figures fade: a figure changing
+ * level or removed holds its range of the level it leaves for the fade, so a full level trading a
+ * figure for another (one walking off, one toward the camera) needs one more for that time. Past
+ * the spare, a figure waits for a fade to end (`room`).
+ */
+const FADE_SPARE = 1 / 8
+
+/** A level of a figure being drawn: an instance of the batch, on a range of the level. */
+interface Drawn {
+  readonly detail: Detail
+  readonly instance: number
+  readonly range: number
+}
+
+/** A figure in the cast: its actor, its frame, the level it is drawn at, and the one it is leaving. */
 interface Entry {
   readonly actor: Actor
   readonly frame: Frame
-  detail: Detail
-  readonly instance: number
-  range: number
+  drawn: Drawn
+  /** How far it has faded in, 0 to 1; `leaving` is drawn where it is not. */
+  fade: number
+  leaving: Drawn | null
+  /**
+   * Which pixels the level it comes to takes: those under the dither (`fade` written as is), or,
+   * turned back mid-fade, those over it, so each level keeps the pixels it had.
+   */
+  over: boolean
+}
+
+/** A figure removed, fading out where it last stood: a copy of its actor, which the game may reuse. */
+interface Ghost {
+  readonly actor: Actor
+  readonly frame: Frame
+  readonly drawn: Drawn
+  /** How much of it is still drawn, down to 0, on the dither's pixels over (-1) or under (1). */
+  fade: number
+  readonly side: -1 | 1
 }
 
 export class Cast {
@@ -245,13 +311,18 @@ export class Cast {
   private readonly rows: DataTexture
   private readonly free = new Map<Detail, number[]>()
   private readonly made = new Map<Detail, number>()
+  /** Figures at each level now, not counting those leaving it. */
+  private readonly live = new Map<Detail, number>()
   private readonly entries = new Map<Actor, Entry>()
+  private readonly ghosts: Ghost[] = []
   private readonly slots: CastOptions['slots']
+  private readonly seconds: number
 
   constructor(look: ToonLook, options: CastOptions) {
     this.slots = options.slots
-    const capacity = DETAILS.reduce((sum, d) => sum + (options.slots[d]?.count ?? 0), 0)
-    const vertices = DETAILS.reduce((sum, d) => sum + (options.slots[d]?.count ?? 0) * (options.slots[d]?.vertices ?? 0), 0)
+    this.seconds = Math.max(0, options.fade ?? 0)
+    const capacity = DETAILS.reduce((sum, d) => sum + this.reserved(d), 0)
+    const vertices = DETAILS.reduce((sum, d) => sum + this.reserved(d) * (options.slots[d]?.vertices ?? 0), 0)
     this.rows = new DataTexture(new Float32Array(capacity * ROWS * 4), ROWS, capacity, RGBAFormat, FloatType)
     this.rows.needsUpdate = true
     this.material = toon({
@@ -270,81 +341,158 @@ export class Cast {
     for (const d of DETAILS) {
       this.free.set(d, [])
       this.made.set(d, 0)
+      this.live.set(d, 0)
     }
   }
 
-  /** How many figures are in the cast, of every level. */
+  /** How many figures are in the cast, of every level: not those fading out after `remove`. */
   get count(): number {
     return this.entries.size
   }
 
-  /** Whether a level has a range free for one more figure: asked before baking one for it. */
+  /**
+   * Whether a level has room for one more figure: asked before baking one for it. Fewer figures at
+   * it than its count, and a range free: with a fade, its last ranges may be held a moment by
+   * figures fading out of it, and a figure waits for one rather than cut a fade short.
+   */
   room(detail: Detail): boolean {
     const slot = this.slots[detail]
-    return !!slot && (this.free.get(detail)!.length > 0 || this.made.get(detail)! < slot.count)
+    return !!slot && this.live.get(detail)! < slot.count && (this.free.get(detail)!.length > 0 || this.made.get(detail)! < this.reserved(detail))
   }
 
-  /** Whether a figure of `detail` has room: a free range, and its geometry within the level's vertices. */
+  /** Whether a figure of `detail` has room, and its geometry is within the level's vertices. */
   fits(geometry: BufferGeometry, detail: Detail): boolean {
-    const slot = this.slots[detail]
-    if (!slot || !this.room(detail)) return false
-    return geometry.attributes.position!.count <= slot.vertices && (geometry.index?.count ?? 0) <= slot.vertices * INDICES_PER_VERTEX
+    return this.room(detail) && this.within(geometry, detail)
   }
 
   /** Adds a figure baked at `detail` (`figure.ts` `bake`); false, and nothing added, if it doesn't fit. */
   add(a: Actor, geometry: BufferGeometry, detail: Detail, frame: Frame = 'biped'): boolean {
     if (this.entries.has(a) || !this.fits(geometry, detail)) return false
-    const range = this.range(detail, geometry)
-    const instance = this.mesh.addInstance(range)
-    this.entries.set(a, { actor: a, frame, detail, instance, range })
+    const e: Entry = { actor: a, frame, drawn: this.draw(detail, geometry), fade: this.seconds > 0 ? 0 : 1, leaving: null, over: false }
+    this.entries.set(a, e)
+    this.counted(detail, 1)
+    this.show(e)
     return true
   }
 
-  /** A figure rebaked (another level, other gear): false, and the old kept, if the new doesn't fit. */
+  /**
+   * A figure rebaked (another level, other gear): false, and the old kept, if the new doesn't fit.
+   * Another level fades in over the old; sent back to the level it is leaving, the fade turns round
+   * where it stands.
+   */
   replace(a: Actor, geometry: BufferGeometry, detail: Detail): boolean {
     const e = this.entries.get(a)
     if (!e) return false
-    if (detail === e.detail) {
-      const slot = this.slots[detail]!
-      if (geometry.attributes.position!.count > slot.vertices || (geometry.index?.count ?? 0) > slot.vertices * INDICES_PER_VERTEX) return false
-      this.mesh.setGeometryAt(e.range, geometry)
+    if (detail === e.drawn.detail) {
+      if (!this.within(geometry, detail)) return false
+      this.mesh.setGeometryAt(e.drawn.range, geometry)
+      return true
+    }
+    const back = e.leaving
+    // Back to the level it is leaving takes no new range, only a place among that level's count.
+    if (back?.detail === detail) {
+      if (this.live.get(detail)! >= this.slots[detail]!.count || !this.within(geometry, detail)) return false
+      this.counted(e.drawn.detail, -1)
+      this.counted(detail, 1)
+      this.mesh.setGeometryAt(back.range, geometry)
+      e.leaving = e.drawn
+      e.drawn = back
+      e.fade = 1 - e.fade
+      e.over = !e.over
+      this.show(e)
       return true
     }
     if (!this.fits(geometry, detail)) return false
-    this.free.get(e.detail)!.push(e.range)
-    e.range = this.range(detail, geometry)
-    e.detail = detail
-    this.mesh.setGeometryIdAt(e.instance, e.range)
+    this.counted(e.drawn.detail, -1)
+    this.counted(detail, 1)
+    // Under half way in (fading in after `add`, or to a third level mid-fade on a fast zoom crossing
+    // two edges), the new level takes the pixels of the one it was coming to, and the fade goes on.
+    // Past half way, the level it was coming to fades out from whole and the first level's share
+    // goes to it. Either way at most half the pixels change at once. Cleared before drawing, so a
+    // range freed for the new level is never this figure's own.
+    if (e.fade < 0.5) {
+      this.undraw(e.drawn)
+      e.drawn = this.draw(detail, geometry)
+      this.show(e)
+      return true
+    }
+    if (back) this.undraw(back)
+    e.leaving = null
+    const from = e.drawn
+    e.drawn = this.draw(detail, geometry)
+    if (this.seconds > 0) {
+      e.leaving = from
+      e.fade = 0
+    } else this.undraw(from)
+    e.over = false
+    this.show(e)
     return true
   }
 
   detailOf(a: Actor): Detail | null {
-    return this.entries.get(a)?.detail ?? null
+    return this.entries.get(a)?.drawn.detail ?? null
   }
 
+  /** How much of a figure is drawn, 0 to 1: under 1 while it fades in (not while it changes level); 0 if not in the cast. */
+  fadeOf(a: Actor): number {
+    const e = this.entries.get(a)
+    return !e ? 0 : e.leaving ? 1 : e.fade
+  }
+
+  /** Takes a figure out. With a fade it fades out where it stands, at the level showing most of it. */
   remove(a: Actor): void {
     const e = this.entries.get(a)
     if (!e) return
-    this.mesh.deleteInstance(e.instance)
-    this.free.get(e.detail)!.push(e.range)
     this.entries.delete(a)
-  }
-
-  /** Writes every figure's row for this frame: a few dozen floats each, one upload. */
-  sync(): void {
-    const data = this.rows.image.data as Float32Array
-    for (const e of this.entries.values()) {
-      const a = e.actor
-      data.set([a.x, a.y, a.z, a.heading, a.scale, a.phase, a.stride, e.frame === 'dragon' ? 1 : 0, a.armR, a.armL, a.turn, a.crest, a.act, a.beat, a.show, a.hip], e.instance * ROWS * 4)
+    this.counted(e.drawn.detail, -1)
+    let kept = e.drawn
+    let shown = this.shownOf(e, false)
+    if (e.leaving) {
+      if (e.fade < 0.5) {
+        this.undraw(e.drawn)
+        kept = e.leaving
+        shown = this.shownOf(e, true)
+      } else this.undraw(e.leaving)
     }
-    this.rows.needsUpdate = true
-    this.mesh.visible = this.entries.size > 0
+    const fade = Math.abs(shown)
+    if (this.seconds === 0 || fade === 0) return this.undraw(kept)
+    // Whole, it fades out on the pixels a figure fading in leaves: one put in its place crosses over.
+    const g: Ghost = { actor: { ...a }, frame: e.frame, drawn: kept, fade, side: fade >= 1 || shown < 0 ? -1 : 1 }
+    this.ghosts.push(g)
+    this.write(g.actor, g.frame, kept.instance, g.side * g.fade)
   }
 
-  /** The triangles drawn now, every figure's own. */
+  /**
+   * Moves the fades on by `dt` seconds and writes every figure's row for this frame: a few dozen
+   * floats each, one upload. Without `dt` (or with Infinity, as a frozen clock gives) every fade ends.
+   */
+  sync(dt = Infinity): void {
+    const step = this.seconds > 0 && Number.isFinite(dt) ? Math.max(0, dt) / this.seconds : Infinity
+    for (const e of this.entries.values()) {
+      e.fade = Math.min(1, e.fade + step)
+      if (e.leaving && e.fade >= 1) {
+        this.undraw(e.leaving)
+        e.leaving = null
+        e.over = false
+      }
+      this.show(e)
+    }
+    // Backward, as a figure done is swapped for the last.
+    for (let i = this.ghosts.length - 1; i >= 0; i--) {
+      const g = this.ghosts[i]!
+      g.fade -= step
+      if (g.fade > 0) this.write(g.actor, g.frame, g.drawn.instance, g.side * g.fade)
+      else this.drop(i)
+    }
+    this.mesh.visible = this.entries.size + this.ghosts.length > 0
+  }
+
+  /** The triangles drawn now: every figure's own, both levels of one changing level, and those fading out. */
   get triangles(): number {
+    const of = (d: Drawn): number => (this.mesh.getGeometryRangeAt(d.range)?.count ?? 0) / 3
     let n = 0
-    for (const e of this.entries.values()) n += (this.mesh.getGeometryRangeAt(e.range)?.count ?? 0) / 3
+    for (const e of this.entries.values()) n += of(e.drawn) + (e.leaving ? of(e.leaving) : 0)
+    for (const g of this.ghosts) n += of(g.drawn)
     return n
   }
 
@@ -354,7 +502,62 @@ export class Cast {
     this.rows.dispose()
   }
 
-  /** A free range of the level, rewritten with the geometry, or a new one reserved. */
+  /** Ranges a level reserves: its count, and with a fade a spare for figures in flight. */
+  private reserved(detail: Detail): number {
+    const count = this.slots[detail]?.count ?? 0
+    return count + (this.seconds > 0 ? Math.ceil(count * FADE_SPARE) : 0)
+  }
+
+  private within(geometry: BufferGeometry, detail: Detail): boolean {
+    const slot = this.slots[detail]
+    return !!slot && geometry.attributes.position!.count <= slot.vertices && (geometry.index?.count ?? 0) <= slot.vertices * INDICES_PER_VERTEX
+  }
+
+  private counted(detail: Detail, by: number): void {
+    this.live.set(detail, this.live.get(detail)! + by)
+  }
+
+  /**
+   * The fade a level of a figure writes (`levelHidden`): its share of the pixels, positive for
+   * those under the dither and negative for those over it. The level it comes to and the one it
+   * leaves take the two sides, whichever way round `over` says.
+   */
+  private shownOf(e: Entry, leaving: boolean): number {
+    const s = leaving ? e.fade - 1 : e.fade
+    return e.over ? -s : s
+  }
+
+  /** Writes a figure's rows now, so an instance just made never draws the row its last user left. */
+  private show(e: Entry): void {
+    this.write(e.actor, e.frame, e.drawn.instance, this.shownOf(e, false))
+    if (e.leaving) this.write(e.actor, e.frame, e.leaving.instance, this.shownOf(e, true))
+  }
+
+  /** Row `instance` of the texture: the actor's pose, and its fade (`shownOf`). */
+  private write(a: Actor, frame: Frame, instance: number, fade: number): void {
+    const data = this.rows.image.data as Float32Array
+    data.set([a.x, a.y, a.z, a.heading, a.scale, a.phase, a.stride, frame === 'dragon' ? 1 : 0, a.armR, a.armL, a.turn, a.crest, a.act, a.beat, a.show, a.hip, fade, 0, 0, 0], instance * ROWS * 4)
+    this.rows.needsUpdate = true
+  }
+
+  private draw(detail: Detail, geometry: BufferGeometry): Drawn {
+    const range = this.range(detail, geometry)
+    return { detail, range, instance: this.mesh.addInstance(range) }
+  }
+
+  private undraw(d: Drawn): void {
+    this.mesh.deleteInstance(d.instance)
+    this.free.get(d.detail)!.push(d.range)
+  }
+
+  /** Ends a figure's fade out, swapping the last into its place. */
+  private drop(i: number): void {
+    this.undraw(this.ghosts[i]!.drawn)
+    this.ghosts[i] = this.ghosts[this.ghosts.length - 1]!
+    this.ghosts.pop()
+  }
+
+  /** A free range of the level, rewritten with the geometry, or a new one reserved (`room` holds one is there). */
   private range(detail: Detail, geometry: BufferGeometry): number {
     const reused = this.free.get(detail)!.pop()
     if (reused !== undefined) {

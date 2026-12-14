@@ -59,6 +59,8 @@ const HASH = /* glsl */ `
     x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16;
     return x;
   }
+  // x squared: pow(x, 2.0) is undefined for x below 0 in GLSL, and some drivers return NaN.
+  float spellSq(float x) { return x * x; }
   float spellHash(vec2 p, float s) {
     uvec2 q = uvec2(ivec2(floor(p)) + 32768);
     return float(spellHash(q.x * 1973u + spellHash(q.y * 9277u + uint(s)))) / 4294967295.0;
@@ -107,7 +109,8 @@ export const SHEET_VERTEX = /* glsl */ `
   varying vec4 vF;
   void main() {
     float age = uTime - aA.w;
-    float t = age / aB.w;
+    // A life of 0 divided by 0.
+    float t = age / max(aB.w, 1e-4);
     vT = t;
     vAge = age;
     vUv = position.xy;
@@ -210,13 +213,14 @@ export const sheetFragment = (elements: number) => /* glsl */ `
     } else if (pat == ${PATTERN.ring}) {
       float rho = sqrt(t);
       float w = 0.05 + 0.12 * (1.0 - t);
-      f = exp(-pow((r - rho) / w, 2.0)) * (1.0 - smoothstep(0.95, 1.0, r));
+      f = exp(-spellSq((r - rho) / w)) * (1.0 - smoothstep(0.95, 1.0, r));
     } else if (pat == ${PATTERN.wedge}) {
       // A cone on the ground, forward along v: the SRD's cone is as wide as it is long, 26.6 degrees either side.
       float ang = abs(atan(uv.x, max(uv.y, 1e-4)));
       float inside = step(0.0, uv.y) * (1.0 - smoothstep(0.37, 0.4636, ang)) * (1.0 - smoothstep(0.9, 1.0, r));
       float front = t * 1.6;
-      float swept = smoothstep(front, front - 0.35, r);
+      // Swept behind the front: smoothstep with its edges reversed is undefined in GLSL.
+      float swept = 1.0 - smoothstep(front - 0.35, front, r);
       float streak = 0.45 + 0.75 * spellFbm(vec2(r * 7.0 - age * 9.0, ang * 9.0), s);
       f = inside * swept * streak * (0.45 + 0.55 * (1.0 - r));
     } else if (pat == ${PATTERN.beam}) {
@@ -258,8 +262,8 @@ export const sheetFragment = (elements: number) => /* glsl */ `
       f = bands * (1.0 - smoothstep(0.6, 1.0, r)) * smoothstep(0.0, 0.15, r);
     } else if (pat == ${PATTERN.glyph}) {
       float turn = (atan(uv.x, uv.y) + age * vF.z) / 6.28318;
-      float outer = exp(-pow((r - 0.9) / 0.03, 2.0));
-      float inner = exp(-pow((r - 0.72) / 0.02, 2.0));
+      float outer = exp(-spellSq((r - 0.9) / 0.03));
+      float inner = exp(-spellSq((r - 0.72) / 0.02));
       float band = step(0.74, r) * step(r, 0.88);
       float mark = step(0.55, fract(turn * 16.0)) * band * (0.4 + 0.6 * spellHash(vec2(floor(turn * 16.0), 3.0), s));
       f = (outer + 0.8 * inner + 0.7 * mark) * (1.0 - smoothstep(0.95, 1.0, r));
@@ -267,14 +271,14 @@ export const sheetFragment = (elements: number) => /* glsl */ `
       vec2 q = abs(uv);
       float hex = max(q.x * 0.866 + q.y * 0.5, q.y);
       float rho = 0.35 + 0.6 * sqrt(t);
-      f = exp(-pow((hex - rho) / 0.035, 2.0)) + 0.25 * step(hex, rho) * (1.0 - t) + 0.6 * exp(-r * r * 12.0) * (1.0 - t);
+      f = exp(-spellSq((hex - rho) / 0.035)) + 0.25 * step(hex, rho) * (1.0 - t) + 0.6 * exp(-r * r * 12.0) * (1.0 - t);
     } else if (pat == ${PATTERN.shards}) {
       float k = abs(fract((atan(uv.y, uv.x) + s) * 6.0 / 6.28318) - 0.5) * 2.0;
       f = exp(-pow(k * r * 9.0, 2.0)) * (1.0 - smoothstep(0.3, 1.0, r)) + exp(-r * r * 6.0);
     } else if (pat == ${PATTERN.scorch}) {
       float m = (1.0 - smoothstep(0.3, 1.0, r)) * (0.55 + 0.6 * spellFbm(uv * 3.0, s));
       if ((flags & 16) != 0) smoke = m * 0.8;
-      else f = m * pow(1.0 - t, 1.5);
+      else f = m * pow(max(1.0 - t, 0.0), 1.5);
     } else if (pat == ${PATTERN.column}) {
       float h = uv.y * 0.5 + 0.5;
       f = exp(-uv.x * uv.x * 2.5) * (1.0 - smoothstep(0.2, 1.0, h)) * (0.7 + 0.5 * spellNoise(vec2(uv.x * 3.0, h * 5.0 - age * 3.0), s));
@@ -324,7 +328,7 @@ export const MOTE_VERTEX = /* glsl */ `
   varying vec4 vD;
   void main() {
     float age = uTime - pA.w;
-    float t = age / pB.w;
+    float t = age / max(pB.w, 1e-4);
     vT = t;
     vAge = age;
     vSeed = pC.w;
@@ -395,7 +399,8 @@ export const moteFragment = (elements: number) => /* glsl */ `
     } else if (style == ${STYLE.dust}) {
       a = (1.0 - smoothstep(0.2, 1.0, r2)) * 0.6;
     } else {
-      f = exp(-pow((sqrt(r2) - 0.65) / 0.15, 2.0));
+      float ring = (sqrt(r2) - 0.65) / 0.15;
+      f = exp(-ring * ring);
       tint = uCore[e];
     }
     float env = smoothstep(0.0, 0.05, t) * (1.0 - smoothstep(0.6, 1.0, t)) * vSub;

@@ -37,6 +37,21 @@ dsin(x)  dcos(x)  datan(x)  datan2(y, x)  wrapAngle(a)   // wrapAngle: into [-pi
 
 They use only `+ - * /`, `floor`, `round` and `abs`, which IEEE 754 and the language pin exactly: a Cody-Waite reduction by pi/2 and Taylor kernels on [-pi/4, pi/4]. They are within 1e-12 of `Math` over the ranges a game uses, which no player can see; the point is that they are identical everywhere. Wave Dash's sim is the first user, and its architecture test bans the `Math` versions in its pure layers.
 
+## stream.ts: a seeded stream and a remainder
+
+`stream(seed)` gives numbers from 0 to 1, mulberry32, for looks (a spell's pieces, ground cover's scatter), not rules: a game's rules roll on `kernel`'s RNG, held in its state. `mod(x, n)` is a remainder from 0 up to `n` whatever the sign of `x`. Both were repeated in `fx` and `art` until 2026-12-14; the stream is word for word theirs, so nothing they draw moved.
+
+## hex.ts: hex grids
+
+Axial coordinates (q, r), pointy-top, integers only, so every runtime agrees; Red Blob Games' conventions. A rectangular map is stored row by row in odd-r offset order (`index = row * width + col`).
+
+```ts
+hexOf(q, r)  hexAdd  hexEquals  hexNeighbors  hexDistance  hexRing  hexSpiral  HEX_DIRECTIONS
+hexFromOffset(col, row)  hexToOffset(h)  hexIndexOf(grid, h)  hexAt(grid, index)  hexNeighborIndices(grid, index)
+```
+
+Names carry `hex` because a layer's exports are one namespace, where `distance` and `ring` say too little; a game may re-export them under its own names (Ensonya's `sim/hex.ts` does). From Ensonya RTS's rules (2026-12-14), where its canon map and its rules hash the same as before the move.
+
 ## Tests
 
-`dtrig.test.ts`: pinned values (its own bits, not `Math`'s: `datan2(1, 2)` is one ulp off V8), agreement with `Math` across ranges and quadrants. `math.test.ts`: curves start at 0 and end at 1; `outBack(1.2)` equals Churn's curve; `progress` before, during and after; zero-length tweens; the short way round; OKLCH white and black; out-of-gamut clamping; token naming.
+`hex.test.ts`: six neighbours one step away, rings of 6k at distance k, spirals of 1 + 3k(k + 1), offset and index round trips, fewer neighbours at a grid's corner. `dtrig.test.ts`: pinned values (its own bits, not `Math`'s: `datan2(1, 2)` is one ulp off V8), agreement with `Math` across ranges and quadrants. `math.test.ts`: curves start at 0 and end at 1; `outBack(1.2)` equals Churn's curve; `progress` before, during and after; zero-length tweens; the short way round; OKLCH white and black; out-of-gamut clamping; token naming.

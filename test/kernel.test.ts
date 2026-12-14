@@ -27,6 +27,12 @@ describe('rng', () => {
     for (const c of counts) expect(Math.abs(c - 10_000)).toBeLessThan(400)
   })
 
+  test('nextInt refuses a range it cannot draw from, rather than looping forever', () => {
+    for (const n of [0, -1, 2.5, Number.NaN, 2 ** 32 + 1]) expect(() => nextInt(seedRng(1), n)).toThrow(RangeError)
+    // The top of the range still draws (Wave Dash's and Churn's replays pin the stream for the rest).
+    expect(nextInt(seedRng(7), 2 ** 32)[0]).toBeLessThan(2 ** 32)
+  })
+
   test('pickWeighted never picks a zero weight, and -1 when all are zero', () => {
     const holder: Rolls = { rng: seedRng(3) }
     for (let i = 0; i < 500; i++) expect([0, 2]).toContain(pickWeighted(holder, [1, 0, 3]))

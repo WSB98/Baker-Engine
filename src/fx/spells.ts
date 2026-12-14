@@ -15,7 +15,8 @@ import {
   type BufferAttribute,
   type IUniform,
 } from 'three'
-import type { LayerHost } from '../render'
+import { stream } from '../math'
+import type { LayerHost, Point3 } from '../render'
 import { MOTE_VERTEX, moteFragment, ORIENT, PATTERN, SHEET_FLAG, SHEET_VERTEX, sheetFragment, STYLE, type Orient, type Pattern, type Style } from './spells-glsl'
 
 /**
@@ -36,12 +37,6 @@ export const ELEMENTS = ['fire', 'cold', 'lightning', 'thunder', 'acid', 'poison
 export type Element = (typeof ELEMENTS)[number]
 export const SHAPES = ['bolt', 'burst', 'cone', 'line', 'beam', 'aura', 'wall'] as const
 export type Shape = (typeof SHAPES)[number]
-
-export interface Point3 {
-  readonly x: number
-  readonly y: number
-  readonly z: number
-}
 
 /**
  * One cast. Points are on the ground (a caster's feet, a target's, a burst's centre); the kit lifts
@@ -153,18 +148,6 @@ export interface SpellEffectsOptions {
 
 const ELEMENT_INDEX: Readonly<Record<Element, number>> = Object.fromEntries(ELEMENTS.map((e, i) => [e, i])) as Record<Element, number>
 
-/** A seeded stream of numbers from 0 to 1 (mulberry32): the same seed, the same cast. */
-function stream(seed: number): () => number {
-  let a = seed >>> 0 || 0x9e3779b9
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0
-    let t = a
-    t = Math.imul(t ^ (t >>> 15), t | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
-
 interface SheetSpec {
   readonly at: Point3
   readonly to?: Point3
@@ -259,6 +242,10 @@ export class SpellEffects {
     this.lift = options.lift ?? 1.2 * this.metre
     const sheetCount = options.sheets ?? 2048
     const moteCount = options.motes ?? 16384
+    // An empty pool made every slot index NaN (a remainder by 0).
+    for (const [name, n] of [['sheets', sheetCount], ['motes', moteCount]] as const) {
+      if (!Number.isInteger(n) || n < 1) throw new RangeError(`SpellEffects: ${name} must be a whole number from 1, not ${n}`)
+    }
     this.sheetRing = new Ring(sheetCount)
     this.moteRing = new Ring(moteCount)
     this.floorPx = { value: options.floor ?? 10 }
@@ -376,9 +363,15 @@ export class SpellEffects {
       this.lights.push(l)
       end = Math.max(end, l.start + l.rise + l.hold + l.fall)
     }
-    // A scene that is never idle (a long battle) would otherwise keep every cast it ever made.
+    // A scene that is never idle (a long battle) would otherwise keep every cast it ever made, and
+    // every light: those were pruned only in `flashes()`, which a game asks for up close only, so
+    // from afar they piled up (found 2026-12-14).
     const now = this.host.now()
     for (let i = this.casts.length - 1; i >= 0; i--) if (this.casts[i]!.end < now) this.casts.splice(i, 1)
+    for (let i = this.lights.length - 1; i >= 0; i--) {
+      const l = this.lights[i]!
+      if (now - l.start > l.rise + l.hold + l.fall) this.lights.splice(i, 1)
+    }
     this.casts.push({ end, sheets: sheets.length, motes: motes.length })
     this.liveUntil = Math.max(this.liveUntil, end)
     this.sheets.visible = this.motes.visible = true
@@ -412,8 +405,11 @@ export class SpellEffects {
   clear(): void {
     ;(this.sheetAttrs.aA.array as Float32Array).fill(-1e6)
     ;(this.moteAttrs.pA.array as Float32Array).fill(-1e6)
-    this.sheetAttrs.aA.needsUpdate = true
-    this.moteAttrs.pA.needsUpdate = true
+    // The whole array: ranges a cast left waiting would limit the upload to themselves.
+    for (const attr of [this.sheetAttrs.aA, this.moteAttrs.pA]) {
+      attr.clearUpdateRanges()
+      attr.needsUpdate = true
+    }
     this.lights.length = 0
     this.casts.length = 0
     this.liveUntil = -Infinity
@@ -432,6 +428,7 @@ export class SpellEffects {
     if (now <= this.liveUntil) return
     this.sheets.visible = this.motes.visible = false
     this.casts.length = 0
+    this.lights.length = 0
   }
 
   private writeSheet(i: number, s: SheetSpec, e: number, seed: number): void {
@@ -456,7 +453,8 @@ export class SpellEffects {
   /** Upload only the run a cast wrote, in one or two ranges where it wraps. */
   private touch(attrs: Readonly<Record<string, BufferAttribute>>, first: number, n: number, capacity: number): void {
     if (n <= 0) return
-    const runs: [number, number][] = first + n <= capacity ? [[first, n]] : [[first, capacity - first], [0, first + n - capacity]]
+    // A cast with more pieces than the pool wrote all of it.
+    const runs: [number, number][] = n >= capacity ? [[0, capacity]] : first + n <= capacity ? [[first, n]] : [[first, capacity - first], [0, first + n - capacity]]
     for (const attr of Object.values(attrs)) {
       for (const [start, count] of runs) attr.addUpdateRange(start * attr.itemSize, count * attr.itemSize)
       attr.needsUpdate = true
@@ -537,7 +535,8 @@ function spray(c: Recipe, at: Point3, n: number, speed: number, life: [number, n
 const FLASH_GAIN = 0.5
 
 function flash(c: Recipe, at: Point3, strength: number, reach: number, start: number, hold: number, fall: number): void {
-  c.lights.push({ at, light: c.look.light, strength: strength * c.look.flash * FLASH_GAIN, reach, start: c.at + start, rise: 0.04, hold, fall, flicker: c.look.flicker, seed: Math.floor(c.rand() * 1000) })
+  // A hold below 0 (a short duration less its fall) ran the fall into the rise.
+  c.lights.push({ at, light: c.look.light, strength: strength * c.look.flash * FLASH_GAIN, reach, start: c.at + start, rise: 0.04, hold: Math.max(0, hold), fall, flicker: c.look.flicker, seed: Math.floor(c.rand() * 1000) })
 }
 
 /** A burst at `centre` (on the ground), radius `R`, from `start` seconds into the cast. */
@@ -771,7 +770,8 @@ const RECIPES: Readonly<Record<Shape, (c: Recipe) => void>> = {
         }
         break
       case 'puff':
-        for (let k = 0; k < Math.max(3, Math.round(len / (H * 0.5))); k++) {
+        // At most 256 puffs: a wall of size 0 asked for infinitely many and hung the page.
+        for (let k = 0; k < Math.min(256, Math.max(3, Math.round(len / Math.max(H * 0.5, 1e-6)))); k++) {
           const at = add(lerp(a, b, rand()), 0, H * between(rand, 0.3, 0.6), 0)
           c.sheets.push({ at, start: c.at + rand() * 0.3, life: D, size: H * 0.55, grow: 1.3, pattern: 'puff', orient: 'billboard', flags: SHEET_FLAG.noisy, bright: 1, alpha: 0.75, attack: 0.1, tail: 0.2 })
         }

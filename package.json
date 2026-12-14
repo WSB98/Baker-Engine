@@ -19,7 +19,8 @@
     "./world": "./src/world/index.ts",
     "./scenes": "./src/scenes/index.ts",
     "./fx": "./src/fx/index.ts",
-    "./terrain": "./src/terrain/index.ts"
+    "./terrain": "./src/terrain/index.ts",
+    "./tools/png": "./tools/png.ts"
   },
   "sideEffects": false,
   "scripts": {

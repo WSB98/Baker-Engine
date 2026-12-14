@@ -13,10 +13,13 @@
  * (one house, a hundred copies) carries one seed per light; `lightSeedAt` makes each copy's its own
  * by where the copy stands.
  */
+import { mod } from '../math'
 
 const P = 251
 /** How many seeds a light can have. */
 export const SEEDS = P * P
+/** The shortest period a light holds a state, seconds, whatever its switching asks. */
+const MIN_PERIOD = 0.001
 /** Salts below this are a light's own (its period, its phase, its crackle); its time slots take the rest. */
 const OWN = 16
 const SLOTS = P - OWN
@@ -31,7 +34,6 @@ export interface Switching {
 /** About half a minute a state, a second of sputter. */
 export const SWITCHING: Switching = { period: [20, 60], sputter: 1.2 }
 
-const mod = (x: number, n: number): number => x - n * Math.floor(x / n)
 const cube = (x: number): number => mod(mod(x * x, P) * x, P)
 
 /** A die's face, 0 to 250, for a seed and a salt. */
@@ -77,7 +79,8 @@ export function lightOn(seed: number, share: number, t: number, switching: Switc
   if (share >= 1) return 1
   if (share <= 0) return 0
   const [shortest, longest] = switching.period
-  const period = shortest + lightDice(seed, 3) * (longest - shortest)
+  // A period of 0 divided by 0 below; a thousandth of a second is as fast as anything is drawn.
+  const period = Math.max(MIN_PERIOD, shortest + lightDice(seed, 3) * (longest - shortest))
   const u = t / period + lightDice(seed, 5)
   const slot = Math.floor(u)
   const into = (u - slot) * period
@@ -130,7 +133,7 @@ export function switchGlsl(switching: Switching = SWITCHING): string {
   float lightOn(float seed, float share, float t) {
     if (share >= 1.0) return 1.0;
     if (share <= 0.0) return 0.0;
-    float period = ${f(shortest)} + lightDice(seed, 3.0) * ${f(longest - shortest)};
+    float period = max(${f(MIN_PERIOD)}, ${f(shortest)} + lightDice(seed, 3.0) * ${f(longest - shortest)});
     float u = t / period + lightDice(seed, 5.0);
     float slot = floor(u);
     float into = (u - slot) * period;

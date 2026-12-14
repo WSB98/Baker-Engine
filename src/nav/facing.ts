@@ -1,4 +1,4 @@
-import { nearestAngle } from '../math'
+import { nearestAngle, smoothstep } from '../math'
 import type { Point2 } from './graph'
 
 /**
@@ -37,7 +37,6 @@ interface Turning {
   rate: number
 }
 
-const smooth = (k: number) => k * k * (3 - 2 * k)
 const smoothRate = (k: number) => 6 * k * (1 - k)
 /** Hermite's start-velocity basis: zero at both ends, slope 1 at the start, flat at the end. */
 const carry = (k: number) => k * (1 - k) * (1 - k)
@@ -105,7 +104,7 @@ export class Facings {
       if (l.turn <= 0) out.angle = l.to
       else {
         const k = Math.min(1, (now - l.at) / l.turn)
-        out.angle = l.from + (l.to - l.from) * smooth(k) + l.spin * l.turn * carry(k)
+        out.angle = l.from + (l.to - l.from) * smoothstep(k) + l.spin * l.turn * carry(k)
         if (k < 1) out.rate = ((l.to - l.from) * smoothRate(k)) / l.turn + l.spin * carryRate(k)
       }
       return out
@@ -119,7 +118,7 @@ export class Facings {
       return out
     }
     const k = (now - l.until) / back
-    out.angle = l.to + (home - l.to) * smooth(k)
+    out.angle = l.to + (home - l.to) * smoothstep(k)
     out.rate = ((home - l.to) * smoothRate(k)) / back
     return out
   }

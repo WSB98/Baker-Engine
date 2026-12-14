@@ -47,6 +47,12 @@ node tools/shot.ts dev/stage.html --do wait:1500 --do click:700,410 --do "eval:b
 
 Steps: `wait:ms`, `click:x,y`, `down`/`move`/`up:x,y`, `drag:x1,y1,x2,y2`, the same with `@` and a page expression for coordinates (`click@:<js>`), `eval:<js>` (prints JSON), `sample:<ms>,<count>,<js>`, `shot:path`. Env: `CHROME` (browser binary; defaults to the Windows Chrome path), `PORT` (default 5180). Events built inside an `eval` need `bubbles: true` to reach window listeners.
 
+`--timeout ms` (default 180000, 0 for none) limits the whole run: when it passes, Chrome is closed and the run fails with "timed out after N s" instead of hanging. A command Chrome refuses (a screenshot while the page navigates) fails naming the command, rather than handing back an empty result; Chrome closing fails whatever was waiting on it. On the way out Chrome and every process it started are ended (`taskkill /T` on Windows, where a plain kill left children holding the profile), and a profile still held after the retries is left with a warning, never an error that hides the run's own result (2026-12-14).
+
+## tools/png.ts: images for visual regression
+
+`readPng(bytes)`, `writePng(image)` and `compareImages(before, after, threshold = 24)`, in Node with no dependency (its own `zlib`). Reads 8-bit grey, grey and alpha, RGB and RGBA, not interlaced (what Chrome's screenshots and most tools write) into RGBA, and refuses anything else naming why; writes RGBA. A pixel differs when any channel is more than `threshold` apart; the result counts them, their share, the worst channel difference, and a diff image (the new image greyed and dimmed, each differing pixel red). Exported as `baker-engine/tools/png` for a game's Node scripts. Ensonya RTS's `tools/tour-check.ts` is the first user: it shoots each stop of its tour through `shot.ts` and compares it with an accepted shot. Tests: `test/png.test.ts` (round trips, every row filter, refusals, one changed pixel).
+
 ## The preview browser (agents in the Claude desktop app)
 
 The app's preview tools read `.claude/launch.json` from the session's project folder. From a Churn session, the M0 verification added a temporary `baker-dev` entry there (`npm --prefix C:/Users/wsb98/.vscode/Baker-Engine run dev`, port 5180) and removed it afterwards. `Baker-Engine/.claude/launch.json` holds the same entry for sessions opened in this folder.

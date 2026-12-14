@@ -96,8 +96,16 @@ prof.report()                          // the snapshot cut to a few lines: fps, 
 
 Off by default, and every call returns on one boolean check, so instrumented hot paths cost nothing measurable in a release build. Windows are the last 240 frames (about four seconds). `over` lists scopes whose p95 exceeds their budget. Take snapshots a few times a second for an overlay, never per frame (each one sorts). With tracing on, scopes appear as a custom track in the DevTools Performance panel.
 
+## The desktop seam: assets, storage and workers
+
+Three small pieces so a game can later run in a desktop shell (Electron or Tauri) without its own code knowing where its files, saves and work live (ARCHITECTURE.md, decisions log, 2026-12-14). Ensonya RTS is the first user of all three.
+
+- **`Assets`** (`assets.ts`): files by id (`flag:torrek`), not by path. `register(id, url)` says where one is (the bundler's URL in the browser; a shell's own under the same id), `ids(prefix)` lists them, `image(id)` decodes one once and keeps it, `bytes(id)` fetches one once. An id never registered is a rejection naming it, not a 404.
+- **`TextStore`** (`storage.ts`): the three methods of `localStorage` a game uses (`getItem`, `setItem`, `removeItem`) as a type a shell can implement over its own files. `browserStore()` is local storage, or null where the browser refuses it (reading it at all can throw); `memoryStore()` lasts as long as the page, for tests and throwaway games. `Persisted` still takes a `Storage`.
+- **`requester` and `respond`** (`worker.ts`): one request, one reply, over a `Worker`, a worker's own scope or a `MessagePort`. Each request carries an id, so replies may come back in any order; a throw or rejection in the worker comes back as the request's rejection with its message; `transfer` lists arrays to move rather than copy. No pool and no protocol beyond that: a game makes the workers it needs. A worker that fails to load fires `error` on the `Worker`, which the requester doesn't see: listen for it (Ensonya falls back to building on the page).
+
 ## Tests
 
-`FixedStep`: whole ticks and alpha, the vsync snap, the catch-up cap. `FrameClock`: source, freeze, resume, a held frame time that never runs backwards. Pacing: whole divisors (28.8 for "30" on 144 Hz, 72 for "60"), the refresh meter through jitter, long tasks and a pause. `Store`: patch, notify, unsubscribe. `Profiler`: no cost while off, counters, budget overruns, marks and the report.
+`FixedStep`: whole ticks and alpha, the vsync snap, the catch-up cap. `FrameClock`: source, freeze, resume, a held frame time that never runs backwards. Pacing: whole divisors (28.8 for "30" on 144 Hz, 72 for "60"), the refresh meter through jitter, long tasks and a pause. `Store`: patch, notify, unsubscribe. `Profiler`: no cost while off, counters, budget overruns, marks and the report. The seam (`test/seam.test.ts`): a memory store, ids to URLs and the latest registration winning, bytes read once (a `data:` URL), unknown ids refused, replies matched to requests when they cross, errors carried back, transferred arrays moved.
 
 Not covered yet: `Persisted` runs in `dev/stage.html` (the mixer stores its levels with it) but has no unit test, since Node has no `localStorage`. `FixedLoop`'s browser shell is Spellbox's shipped code with its accumulator moved into the tested `FixedStep`; nothing in Baker runs the shell until the M2 slice does.

@@ -2,5 +2,5 @@ export { burstAt, Bursts, type Burst, type BurstKind, type BurstsOptions } from 
 export { FIELD_GLSL, PaintedField, relaxStep, windowAt, type FieldOptions, type Splat } from './field'
 export { LENS_DEPTHS, LensLayer, lensShift, type LensKind } from './lens'
 export { DistantLights, KINDS, levelShare, lightLevels, mergeLights, type DistantLightsOptions, type Leveled, type LightPoint } from './lights'
-export { ELEMENTS, LOOKS, SHAPES, SpellEffects, type Element, type ElementLook, type Flash, type Point3, type Shape, type Spell, type SpellEffectsOptions } from './spells'
+export { ELEMENTS, LOOKS, SHAPES, SpellEffects, type Element, type ElementLook, type Flash, type Shape, type Spell, type SpellEffectsOptions } from './spells'
 export { lightCrackle, lightDice, lightOn, lightSeed, lightSeedAt, SEEDS, switchGlsl, SWITCHING, type Switching } from './switching'

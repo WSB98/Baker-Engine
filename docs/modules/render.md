@@ -1,6 +1,6 @@
-# render: Stage, InstancedLayer, picking, post, surfaces
+# render: Stage, InstancedLayer, picking, post, surfaces, level blending, strategy camera
 
-`baker-engine/render` · browser, Three.js · `src/render/` · tests: `test/render.test.ts`, `test/post.test.ts`, `test/surfaces.test.ts` · dev pages: `dev/stage.html`, `dev/post.html`
+`baker-engine/render` · browser, Three.js · `src/render/` · tests: `test/render.test.ts`, `test/post.test.ts`, `test/surfaces.test.ts`, `test/blend.test.ts`, `test/strategy-rig.test.ts` · dev pages: `dev/stage.html`, `dev/post.html`
 
 The engine draws with Three.js `WebGLRenderer` and an orthographic camera. 3D and 2D are the same renderer: a three-quarter view (`ISO`) for 3D scenes, a fixed straight-down camera (`TOP`) for 2D, and, in M2, a pixel preset on top of `TOP` (integer-scaled virtual resolution, indexed sprites). There is deliberately no renderer abstraction over Canvas 2D: see ARCHITECTURE.md, "Locked decisions".
 
@@ -165,7 +165,19 @@ geometry.setAttribute('aSurface', new Float32BufferAttribute(codes, 1))
 //   vec2 uv = surfaceUV(vWorld, normalize(vNormal), uUnit);   // uUnit: world units a metre
 //   float px = surfacePixel(uv);
 //   base = surfaced(base, vSurface, uv, px, vWorld, normalize(vNormal));
+// Or with how exposed the point is, 0 to 1 (a wall's foot and corners), where the game knows it:
+//   base = surfacedWorn(base, vSurface, uv, px, vWorld, normalize(vNormal), vWorn);
 ```
+
+- **Wear where walls wear** (2026-12-14). `surfacedWorn` takes `worn`, 0 to 1: 1 at a wall's foot
+  (splash, rising damp) and its corners (knocks). The lime finishes' patches gather there, over a
+  faint damp stain; `surfaced` is `surfacedWorn` at 0, the even wear of before. Baker can't know
+  where a wall's foot is; the game works it out from its own geometry and carries it in a varying.
+- **Fixed the same day:** `limewash`'s thinning showed at every distance (now up close only, like
+  the rest); a thin vertical stripe at each 64th of a turn round a tower, where the pixel measured
+  across the face jumped with the rounded direction (`surfacePixel` now takes the measure up the
+  face there); parallel walls showing one pattern joint for joint (each wall's plane, to the half
+  metre, now shifts its pattern along the face).
 
 - **On the face, by its normal.** A wall's coordinates run level round it and straight up; a roof's
   run along its eaves and up its slope (height over the slope's sine); a top takes the ground's axes.
@@ -195,6 +207,93 @@ geometry.setAttribute('aSurface', new Float32BufferAttribute(codes, 1))
   filling a 1024 by 768 view, on the desktop it was built on.
 - **Tests:** `test/surfaces.test.ts` (codes distinct, a pattern and a cell for every surface). The
   look is checked by eye on Ensonya's terrain page.
+
+## Noise: one hash and one value noise for shaders
+
+`NOISE_GLSL` (`render/noise-glsl.ts`, 2026-12-14) defines `bakerHash(vec2)`, 0 to 1 without sin
+(Dave Hoskins' hash12, stable at the large cell indices a city's walls reach), and
+`bakerNoise(vec2)`, value noise smooth between whole-number cells. It is wrapped in
+`#ifndef BAKER_NOISE`, so a shader may include it and `SURFACE_GLSL` (which includes it) both. The
+surfaces had it as `sfHash` and `sfNoise`; Ensonya's heightmesh has the same code as `roadHash` and
+`roadNoise`, and can include this instead.
+
+## Level blending
+
+`render/blend.ts` (2026-12-14, from Ensonya's smooth detail work, its `docs/OUTLINE.md` section 19
+step 2). Detail levels that hand over without a visible swap, at no extra draw call and no extra
+pass.
+
+- **The fade.** Two levels in flight draw at once, each discarding the pixels the other keeps: a 4
+  by 4 ordered dither on screen (`LEVEL_FADE_GLSL`: `levelDither`, `levelHidden`). The incoming level
+  shows where the dither is under its share `t`; the outgoing, given `-(1 - t)`, where it is not, so
+  every pixel is drawn by exactly one of the two. Opaque all the way through: no sorting, depth stays
+  true, shadows and outlines need nothing of their own. A fade is one number: 1 (or -1) shown, 0
+  hidden.
+- **Per object.** `fadeByObject(material)` adds a `uLevelFade` uniform, set before each draw from the
+  object's fade (`setFade`, `fadeOf`; three re-uploads the uniforms only when it changed), and runs
+  the fragment stage's own `main` whole before the discard, so derivatives inside it never meet a
+  discarded neighbour. `setFade(object, 0)` also hides the object: a level faded out costs no draw.
+- **Per instance.** `fadeByObject(material, { instances: true })` also discards by each instance's
+  own fade, which `setInstanceFade(mesh, i, fade)` keeps in a `BatchedMesh`'s colour alpha (three's
+  own colour code leaves the alpha alone); the vertex stage calls `levelPassInstance()`
+  (`LEVEL_INSTANCE_GLSL`). `InstanceFades` eases many instances in and out on their own over a set
+  time, for detail that comes and goes one piece at a time (Ensonya's street level).
+  `fadesByInstance(material)` says whether a material was written so.
+- **By size on screen.** `LevelFade` picks a level from a share of the screen's height
+  (`screenShare(size, distance, camera)`), with hysteresis as three's `LOD` measures it (a level
+  steps finer at `edge / (1 - hysteresis)`), and eases the hand-over over `seconds` (smoothstep). At
+  most two levels draw at once; a level wanted mid-fade waits for it to end, and turning back
+  mid-fade runs the same fade backwards. A frozen clock (`dt` Infinity) snaps, and the first step
+  places a level without a fade.
+- **`BlendLOD`.** An `Object3D` of levels for an area of scenery (a chunk), measured from the area's
+  nearest point, so everything in it changes level the same whichever way the camera faces. Not
+  three's `LOD`: `update(camera, dt)` is called once a frame by the game, and returns whether a
+  hand-over is still in flight, so the game keeps the stage awake until it ends.
+- **Morph.** Where a game's levels correspond vertex for vertex, `LEVEL_MORPH_GLSL` gives
+  `levelShareAt(world)` (a world unit's share of the screen at a point) and `levelMorph(share,
+  span)`, how far a vertex has gone toward its next level; the finer level is then already the
+  coarser's shape when the fade starts (Ensonya's `kit/model.ts` `withMorph`).
+- **Cost.** A shader discard on the materials written for it, and for two levels in flight both
+  drawn for `seconds` (0.4 by default). Measured on Ensonya's terrain page: the same draw calls and
+  triangles at each band once settled.
+- **Tests:** `test/blend.test.ts` (16 distinct thresholds, complementary coverage at any `t`,
+  hysteresis, a timed hand-over, reversal, a third level waiting, the frozen clock, bearing
+  independence, instance fades, the material written). Verified on the GPU in Ensonya: a chunk held
+  at a 50/50 hand-over drew 145 of 287 changed pixels from one level and 142 from the other, none
+  from neither.
+
+## Strategy camera
+
+`render/strategy-rig.ts` and `render/strategy-controls.ts` (2026-12-14, from Ensonya's
+`camera/strategy-rig.ts` and `camera/controls.ts`).
+
+- **`StrategyRig`**, a `CameraRig` for `Stage.setLook`: a narrow-lens perspective camera looking
+  down at a target. Pitch follows distance (`pitch` stops, log-interpolated), so one wheel is the
+  only control a player needs. `look(at, distance, snap)`, `zoomBy`, `zoomAt` (keeps the ground under
+  the cursor, pulled at most twice the distance toward it, so a flat view never throws the target to
+  the horizon), `shift` (a grab), `pan`, `orbit`, `bounds` and `distance` limits.
+- **Pace.** How fast it pans, zooms and settles is a `Pace` by distance (`pace` stops): a full
+  width's `drag`, held keys' `keys`, a wheel notch's share of the full one, and `stiffness`. Past
+  the last stop a drag grows with the view. A game slows it near the ground (Ensonya: a street's
+  length a drag, 6% a notch).
+- **Slide and glide.** `slide(right, away)` moves the target by shares of the view's width; let go,
+  `coast` carries it on, slowing over 0.35 s. At a flat pitch a grab near the horizon throws the
+  view; a slide does not.
+- **Follow.** `follow(at)` each frame leads a walker on a critically damped spring fed by their own
+  speed, so a steady walk is kept in the middle with no lag at any frame rate; `follow(null)` stops,
+  the camera staying where it got to. `lag` says how far it trails.
+- **The land.** `ground` (a height function) makes it aim at the ground under the target, stay above
+  the ground under itself, and rise until its line to the target clears any rise between them.
+- **Controls.** `attachStrategyControls(stage, rig, { slides })`: wheel to the cursor at the pace's
+  notch (`WHEEL_ZOOM`), left drag grabs the ground (`groundUnder`, marched over `ground`) or, where
+  `slides()` says, slides and coasts; right or middle drag turns; WASD and arrows pan, Q and E turn,
+  plus and minus zoom. Returns its remover.
+- Zoom bands are the game's: it reads `distance` (Ensonya keeps its bands, with hysteresis, in a
+  subclass).
+- **Tests:** `test/strategy-rig.test.ts` (pitch and pace interpolation, zoom to a point, bounds,
+  settling by stiffness, the land, slide and coast, following at 30, 60 and 144 Hz). The controls
+  are checked on Ensonya's terrain page: a quarter-width street-band drag moved the target 0.255,
+  a quarter of the pace's 1.02.
 
 ## The dev page
 
