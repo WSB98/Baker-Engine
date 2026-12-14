@@ -369,6 +369,37 @@ Done is decided by these, not by judgment:
   ended casts forgotten in a scene never idle, each element's own colours, the shaders carrying
   every pattern). Churn's 481 and Wave Dash's 173
   and all three typechecks pass after it. Seen in a real browser in Ensonya only.
+- **2026-12-14 (`art` gains ground cover; spells read from afar):** `ground-cover.ts` (`GroundCover`,
+  `tuftGeometry`, `stoneGeometry` and the site, spot and ring types): grass, flowers, pebbles and
+  stones round the camera in two draws, for Ensonya RTS's street band, which uses it the same day
+  (`docs/modules/art.md`, "Ground cover").
+  - Why in `art` beside `toon`: a game lights the cover with its own toon material through a vertex
+    `Hook`, so the module needs only `three`.
+  - Why tiles in windows by position modulo their size: a tile is written once as it arrives, from
+    the seed and the tile alone, and the frame costs nothing on the CPU while the camera holds still.
+  - Why thinning by rank in the shader: pieces go one by one with distance, with no line at a tile.
+  - Spells (changes to tonight's own additions): a sheet's least size on screen is now its own, a
+    multiple of the kit's `floor` (`least`, in the free fourth number of `aE`); a burst gains a white
+    pop, a body thrown out to past its radius, a brighter shockwave ring that keeps its size from
+    afar, and dust and motes skimming out with it.
+  - Measured in Ensonya: the desktop cover's 183,528 triangles cost 0.3 ms of a frame; its sweep of
+    88 street views stays within 90 calls and 500k triangles (phone: 60 and 150k).
+  - New files and exports, and changes to an export added tonight that no other game uses. 216 tests
+    (8 new: two draws and the slot count, the pieces' shapes, filling round the camera and nothing
+    where the site says no, the same seed the same cover, a tile the same when it comes back, one row
+    written a tile's step, the budget and what waits, the hook's uniforms). Churn's 481 and Wave
+    Dash's 173 and all three typechecks pass after it.
+- **2026-12-14 (figures: the shoulder's top, the street face):** on Ensonya's lead's quality pass
+  (section 18, after B6), changes to tonight's own `figure.ts`, used only by Ensonya.
+  - The arm gains a seventh ring and its cap now tops out on the torso's shoulder slope, 1.392 high
+    and curving in toward the neck; it stood 5 cm above that slope, and a sleeve over it read as a
+    pad, or as a puffed sleeve on the card's portrait. The chest's two top rings are a little
+    narrower to meet it. The local level keeps the same 4 arm rings, the top one now the cap's tip.
+  - The street level's eyes are a little larger than life (0.017 by 0.012) and its brows heavier
+    (0.0075), so at 7 to 9 pixels a head they still read as a face.
+  - A human is 35, 181, 868 and 2,644 triangles from far to portrait (844 and 2,580 before). 216
+    tests (the portrait bound is 2,700 now); Churn's 481 and Wave Dash's 173 and all three
+    typechecks pass after it.
 
 - **2026-11-18 (a second game: Wave Dash):** the user chose to build Wave Dash, a first-person movement racer, on Baker Engine, and to grow the engine for it in the same night rather than fork a second project. "Always ensure that underlying game systems are not altered in ways that would hurt Churn." Every addition is new and additive; Churn's typecheck, tests and sim stay green after each one.
   - **`math/dtrig.ts`:** deterministic trigonometry, because a sim a server re-runs cannot call `Math.sin`.

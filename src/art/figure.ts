@@ -255,10 +255,12 @@ function face(plan: FigurePlan, detail: Detail): FigurePiece[] {
       pieces.push({ geometry: blob(6, 4, [0.019, 0.011, 0.008], [s * 0.035, y, FACE - 0.006]), bone: BONE.head, colour: 'white' })
       pieces.push({ geometry: blob(5, 3, [0.0085, 0.0085, 0.004], [s * 0.034, y, FACE + 0.0005]), bone: BONE.head, colour: 'eye' })
     } else {
-      pieces.push({ geometry: blob(4, 2, [0.014, 0.01, 0.006], [s * 0.035, y, FACE - 0.003]), bone: BONE.head, colour: 'eye' })
+      // A little larger than life, so at a pixel or two it still reads as an eye.
+      pieces.push({ geometry: blob(4, 2, [0.017, 0.012, 0.006], [s * 0.036, y, FACE - 0.003]), bone: BONE.head, colour: 'eye' })
     }
-    // A brow over each eye, tilted down to the nose.
-    pieces.push({ geometry: new CylinderGeometry(0.006, 0.006, 0.034, fine ? 5 : 3, 1, true).rotateZ(Math.PI / 2 + s * 0.12).translate(s * 0.036, y + 0.022, FACE + 0.002), bone: BONE.head, colour: 'hair', flat: true })
+    // A brow over each eye, tilted down to the nose; heavier at the street level, for the same reason.
+    const brow = fine ? 0.006 : 0.0075
+    pieces.push({ geometry: new CylinderGeometry(brow, brow, 0.034, fine ? 5 : 3, 1, true).rotateZ(Math.PI / 2 + s * 0.12).translate(s * 0.036, y + 0.022, FACE + 0.002), bone: BONE.head, colour: 'hair', flat: true })
   }
   if (own === 'human' && (detail === 'street' || detail === 'portrait')) {
     pieces.push({ geometry: nose(), bone: BONE.head, colour: 'skin', flat: true })
@@ -337,8 +339,8 @@ const TORSO: readonly Ring[] = [
   { y: 0.98, rx: 0.142, rz: 0.1 },
   { y: 1.12, rx: 0.16, rz: 0.113, z: 0.004 },
   { y: 1.26, rx: 0.178, rz: 0.126, z: 0.012 },
-  { y: 1.36, rx: 0.185, rz: 0.112, z: 0.004 },
-  { y: 1.42, rx: 0.135, rz: 0.088 },
+  { y: 1.36, rx: 0.172, rz: 0.11, z: 0.004 },
+  { y: 1.42, rx: 0.12, rz: 0.085 },
   { y: 1.46, rx: 0.06, rz: 0.055 },
 ]
 /** Leg rings, ankle to hip: the calf full and a little behind, the knee narrow, the thigh round. */
@@ -354,15 +356,18 @@ const LEG: readonly Ring[] = [
  * Arm rings, wrist to the top of the shoulder, hanging relaxed: the upper arm sunk a little into the
  * chest's side so no gap shows, the forearm out a little toward the hand so the hand clears the hips
  * and a tunic's skirt, bent forward at the elbow, fuller below the elbow and flatter at the wrist; the
- * shoulder a round cap over the torso's own shoulder, sloping in toward the neck.
+ * shoulder a round cap, widest a little below its top and curving in toward the neck, its top on the
+ * torso's own shoulder slope: a cap that stood 5 cm above that slope, or ended square, read as a pad
+ * or a puffed sleeve (the lead's second look, and the card's portrait).
  */
 const ARM: readonly Ring[] = [
   { y: 0.9, rx: 0.024, rz: 0.03, x: 0.012, z: 0.04 },
   { y: 1.03, rx: 0.034, rz: 0.042, x: 0.008, z: 0.016 },
   { y: 1.15, rx: 0.033, rz: 0.038, x: 0.004, z: -0.008 },
   { y: 1.29, rx: 0.045, rz: 0.05, z: -0.004 },
-  { y: 1.365, rx: 0.052, rz: 0.058 },
-  { y: 1.415, rx: 0.03, rz: 0.04, x: -0.022 },
+  { y: 1.335, rx: 0.048, rz: 0.054 },
+  { y: 1.37, rx: 0.038, rz: 0.046, x: -0.014 },
+  { y: 1.392, rx: 0.018, rz: 0.028, x: -0.03 },
 ]
 /**
  * The upper arm's middle from the body's, metres: its inside 0.145 out, inside the chest's 0.178, and
@@ -373,7 +378,7 @@ const ARM_X = 0.19
 // The local level keeps the collar and the shoulder's cap: without them the torso slopes away from a
 // flat-topped arm and a notch shows between (the lead's look, 2026-12-14).
 const LOCAL_TORSO = [1, 3, 5, 6, 7] as const
-const LOCAL_ARM = [0, 2, 4, 5] as const
+const LOCAL_ARM = [0, 2, 4, 6] as const
 
 /**
  * The reference body's rings (`Ring`, metres), for a game's clothing to fit over: a tunic is the
@@ -393,7 +398,7 @@ export const HAND = { x: ARM_X + 0.012, y: 0.82, z: 0.045 } as const
 type Keep = Readonly<Record<Detail, readonly number[] | 'refine'>>
 const TORSO_KEEP: Keep = { far: [1, 3, 7], local: LOCAL_TORSO, street: [0, 1, 2, 3, 4, 5, 6, 7], portrait: 'refine' }
 const LEG_KEEP: Keep = { far: [0, 5], local: [0, 5], street: [0, 1, 2, 3, 4, 5], portrait: 'refine' }
-const ARM_KEEP: Keep = { far: [], local: LOCAL_ARM, street: [0, 1, 2, 3, 4, 5], portrait: 'refine' }
+const ARM_KEEP: Keep = { far: [], local: LOCAL_ARM, street: [0, 1, 2, 3, 4, 5, 6], portrait: 'refine' }
 function rings(all: readonly Ring[], detail: Detail, keep: Keep): Ring[] {
   const k = keep[detail]
   return k === 'refine' ? refine(all, 1) : k.map((i) => all[i]!)
