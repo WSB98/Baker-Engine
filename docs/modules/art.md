@@ -1,6 +1,6 @@
 # art: characters and creatures built in code
 
-**Three.js** (imports `nav`, `math`). Added 2026-10-19. Seen on `dev/rabbit.html` and `dev/park.html`; figures and the cast on Ensonya RTS's `dev/people.html`. The research behind it is `docs/research/creature-craft.md`.
+**Three.js** (imports `nav`, `math`). Added 2026-10-19. Seen on `dev/rabbit.html` and `dev/park.html`; figures and the cast on Ensonya RTS's `dev/people.html`; ground cover on Ensonya's `dev/terrain.html?band=street`. The research behind it is `docs/research/creature-craft.md`.
 
 | File | What |
 |---|---|
@@ -11,6 +11,7 @@
 | `crowd.ts` | `crowdArt(species)`: Mii-simple people, dogs and ducks for instanced crowds, limbs swung in the vertex shader from `aPose`, colors picked from a palette by `aLook`, a shirt print from the ad atlas by `aAd` |
 | `figure.ts` | Figures: a person or a creature from one description (a `FigurePlan`, a `Build` of proportions as numbers, `Colours` by role) at four levels of detail (`far`, `local`, `street`, `portrait`); `figurePieces`, `template`, `bake`, `heightsOf`, `loft` (closed, or an arc for a cloak or an apron), `blob`; `BONE`, `JOINT`, `ROLES`; `BODY` (the reference body's rings, for clothing to fit over) and `HAND` (where a hand holds) |
 | `cast.ts` | `Cast`: every figure in view, of every kind, at every level, with what it wears and carries, in one `BatchedMesh` draw; `room(detail)` before baking for a level; `Actor` (a figure's state for a frame, four texels a figure), `actor()`, `ACTS` |
+| `ground-cover.ts` | `GroundCover`: grass tufts, flowers, pebbles and stones round the camera in 2 draws, from a game's `CoverSite`, drawn with the game's own toon material through a vertex `Hook`; `tuftGeometry`, `stoneGeometry` (see "Ground cover") |
 
 ## Contracts
 
@@ -88,7 +89,29 @@ The gear held in a hand is on the arm's bone, so a book, a hoe or a hammer moves
 - **Street limbs are 6-sided, local ones 3** (2026-12-14, on Ensonya's lead's look at the street band): at a quarter of the screen 5-sided limbs read as boxes and hung like slabs; at the local level, 12 to 70 pixels tall, 3 sides and an elbow ring are enough. The street body went from 666 to 844 triangles for it.
 - **`room` before `fits`:** a figure is baked only for a level with a free range, so a full level costs no bake; a game can then hand a range down from its smallest holder to a bigger figure (Ensonya's `relevel`).
 
+## Ground cover
+
+`GroundCover` (`ground-cover.ts`, 2026-12-14, for Ensonya RTS's street band): grass tufts, wildflowers, pebbles and stones scattered round the camera, every piece in two draws (plants, stones), a fixed count whatever the view.
+
+```ts
+const cover = new GroundCover(site, (hook, uniforms) => toon({ look, vertex: hook, uniforms: { ...myUniforms, ...uniforms } }).surface, {
+  rings: [{ tile: 0.125, across: 17, ahead: 0.75, reach: 1.5, plants: 32, stones: 2 }, { tile: 0.4, across: 13, ahead: 2, reach: 4, plants: 24, stones: 6, scale: 1.6 }],
+  seed, metre: 0.055, wind: myWind,
+})
+scene.add(cover.object)
+cover.update(cameraPosition, cameraForward)   // each frame; cheap when nothing moved
+cover.uniforms.uCoverSnow.value = snowDepth   // world units
+```
+
+- **Rings of tiles.** Each ring is a square window of tiles centred `ahead` of the camera along its view on the ground. A tile's slot is its position modulo the window, so the tile leaving one edge frees the slot the arriving one needs. A tile's pieces come from the seed and the tile alone: it is written once as it arrives (at most `budget` tiles an update, nearest first) and is the same when it comes back.
+- **The site.** `CoverSite.at(x, z, spot)` says whether anything may grow at a point (not water, a floor, a wall) and fills in the chances of grass, flowers, pebbles and stones, the ground's height and colour, and how dry the grass is. Every spot takes the same random draws whatever the site answers, so a tile never depends on its neighbours.
+- **Clumps.** The chance of grass is multiplied by a value noise about 4 metres across (`clumping`, default 0.6), so lawns have patches.
+- **In the shader.** The hook places and sizes each piece from four per-instance vectors, turns it, and thins the pieces from `reach` in: each has a rank and shrinks away as the share kept, falling with distance, passes it. Plants sway with `uCoverWind` (x and z where it blows, strength 0 to 1) and shrink under `uCoverSnow`; a flower's head goes under any snow. A tuft is lit with a mostly upright normal, like the ground it grows from; stones by their faces. The material must carry `uTime` (a toon material does) and draw both sides.
+- **Cost.** A tuft is its blades plus 4 head triangles (6 blades: 10), a stone 15. Ensonya's desktop cover is 13,304 tufts and 1,592 stones, 183,528 triangles, 0.3 ms of a frame; its phone cover 13,036 triangles (its `docs/ARCHITECTURE.md`, Budgets).
+
 ## Known gaps
+
+- Ground cover takes one colour per piece from the site; a game whose ground is painted by other means (a place's stamped earth) must fold that into the colour it reports, or the tufts can differ from the ground under them.
 
 - No elbow: an arm is one bone, so acts hold things with straight arms. Sitting leaves a robe's skirt upright about the hips.
 - `BatchedMesh` falls back to one draw per figure where `WEBGL_multi_draw` is missing (old Safari). Not yet measured on a real phone.

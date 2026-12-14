@@ -179,6 +179,8 @@ interface SheetSpec {
   readonly bright?: number
   readonly alpha?: number
   readonly rise?: number
+  /** With the `floor` flag: the least size on screen, in multiples of the kit's `floor` (default 1). */
+  readonly least?: number
   readonly attack?: number
   readonly tail?: number
   readonly spin?: number
@@ -439,7 +441,7 @@ export class SpellEffects {
     a.aB.setXYZW(i, to.x, to.y, to.z, s.life)
     a.aC.setXYZW(i, s.size, s.height ?? 0, s.grow ?? 1, seed)
     a.aD.setXYZW(i, PATTERN[s.pattern], e, ORIENT[s.orient], s.flags ?? 0)
-    a.aE.setXYZW(i, s.bright ?? 1, s.alpha ?? 0, s.rise ?? 0, 0)
+    a.aE.setXYZW(i, s.bright ?? 1, s.alpha ?? 0, s.rise ?? 0, s.least ?? 1)
     a.aF.setXYZW(i, s.attack ?? 0.08, s.tail ?? 0.4, s.spin ?? 0, 0)
   }
 
@@ -555,11 +557,16 @@ function burst(c: Recipe, centre: Point3, R: number, start: number): void {
     flash(c, up, 0.8, R * 2.5, start, 0.4, 0.8)
     return
   }
+  // The pop: a white core wider than the burst for a sixth of a second, what makes it read as an
+  // explosion. It, the body and the first shockwave keep a size on screen from any distance: a 20-foot
+  // fireball is 13 pixels across from Ensonya's local band.
+  c.sheets.push({ at: up, start: t0, life: 0.16, size: R * 0.9, grow: 1.5, pattern: 'core', orient: 'billboard', flags: SHEET_FLAG.floor, least: 4, bright: 3.5, attack: 0.01, tail: 0.85 })
   // The flash: white-hot, gone in half a second, never under the pixel floor.
   c.sheets.push({ at: up, start: t0, life: 0.5, size: R * 0.45, grow: 2.3, pattern: 'core', orient: 'billboard', flags: SHEET_FLAG.floor | (look.noisy ? SHEET_FLAG.noisy : 0), bright: 2.2, attack: 0.04, tail: 0.75 })
   switch (look.body) {
     case 'core':
-      c.sheets.push({ at: up, start: t0, life: 0.95, size: R * 0.85, grow: 1.3, pattern: 'core', orient: 'billboard', flags: look.noisy ? SHEET_FLAG.noisy : 0, bright: 1.1, attack: 0.1, tail: 0.6 })
+      // Thrown out fast and slowing, to a little past the burst's radius.
+      c.sheets.push({ at: up, start: t0, life: 1.1, size: R * 0.55, grow: 2, pattern: 'core', orient: 'billboard', flags: SHEET_FLAG.floor | (look.noisy ? SHEET_FLAG.noisy : 0), least: 2.5, bright: 1.3, attack: 0.05, tail: 0.6 })
       break
     case 'shards':
       c.sheets.push({ at: up, start: t0, life: 0.7, size: R * 1.1, grow: 1.2, pattern: 'shards', orient: 'billboard', bright: 1.4, attack: 0.05, tail: 0.5 })
@@ -591,7 +598,17 @@ function burst(c: Recipe, centre: Point3, R: number, start: number): void {
       break
   }
   for (let k = 0; k < look.shock; k++) {
-    c.sheets.push({ at: add(centre, 0, 0.02 * metre, 0), to: add(centre, 0, 0, 1), start: t0 + 0.07 * k, life: 0.45 + 0.1 * k, size: R * (1.3 + 0.25 * k), pattern: 'ring', orient: 'ground', bright: 1, attack: 0.02, tail: 0.5 })
+    c.sheets.push({ at: add(centre, 0, 0.02 * metre, 0), to: add(centre, 0, 0, 1), start: t0 + 0.07 * k, life: 0.6 + 0.1 * k, size: R * (1.8 + 0.25 * k), pattern: 'ring', orient: 'ground', flags: k === 0 ? SHEET_FLAG.floor : 0, least: 4, bright: k === 0 ? 2.2 : 1.2, attack: 0.02, tail: 0.45 })
+  }
+  if (look.shock > 0) {
+    // The shockwave's edge on the ground: dust and the element's own motes skimming out with the ring.
+    const low = add(centre, 0, 0.05 * metre, 0)
+    for (let k = 0; k < 40; k++) {
+      const a = ((k + rand()) / 40) * Math.PI * 2
+      const v = R * between(rand, 3.4, 4.4)
+      const dust = k % 3 !== 0
+      c.motes.push({ at: low, vel: { x: Math.sin(a) * v, y: R * between(rand, 0.1, 0.6), z: Math.cos(a) * v }, start: t0 + rand() * 0.04, life: between(rand, 0.6, 1.1), size: (dust ? 0.45 : 0.25) * metre, gravity: G * 0.3 * metre, drag: 3, style: dust ? 'dust' : look.mote, floor: centre.y })
+    }
   }
   if (look.stain) {
     const stain = look.stain !== 'glow'

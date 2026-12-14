@@ -135,7 +135,7 @@ export const SHEET_VERTEX = /* glsl */ `
       view = viewMatrix * vec4(c, 1.0);
       float depth = max(-view.z, 1e-3);
       // A flash keeps a few pixels from any distance: from the regional band it is a point of light.
-      if ((flags & 2) != 0) size = max(size, uFloor * depth / uScreen);
+      if ((flags & 2) != 0) size = max(size, uFloor * aE.w * depth / uScreen);
       view.xy += position.xy * size;
       // Drawn nearer the camera by its own radius, so the ground it bursts on does not cut it in half.
       view.xyz *= 1.0 - min(0.5, size / depth);
@@ -145,6 +145,7 @@ export const SHEET_VERTEX = /* glsl */ `
       float len = length(fwd);
       fwd = len > 1e-5 ? fwd / len : vec3(0.0, 0.0, 1.0);
       vec3 side = vec3(fwd.z, 0.0, -fwd.x);
+      if ((flags & 2) != 0) size = max(size, uFloor * aE.w * max(-(viewMatrix * vec4(a, 1.0)).z, 1e-3) / uScreen);
       vec3 p;
       if (orient == 1) {
         p = a + (side * position.x + fwd * position.y) * size;
