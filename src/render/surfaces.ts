@@ -22,7 +22,13 @@
  * fragment of a quad to run them).
  */
 
-export const SURFACES = ['brick', 'ashlar', 'rubble', 'plaster', 'timber', 'planks', 'shingles', 'slate', 'thatch', 'tile', 'moonstone', 'bark'] as const
+/**
+ * What each surface is. Three are lime over a wall, differing in what shows where it has fallen away:
+ * `plaster` the brick behind, `stucco` pale dressed stone, `limewash` nothing (it wears thin, never
+ * through). A game picks by what its builders build in. Two are paving, for flat tops: `setts`, small
+ * dressed stones in rows (a city's streets), and `flags`, large slabs (its squares and courts).
+ */
+export const SURFACES = ['brick', 'ashlar', 'rubble', 'plaster', 'timber', 'planks', 'shingles', 'slate', 'thatch', 'tile', 'moonstone', 'bark', 'stucco', 'limewash', 'setts', 'flags'] as const
 export type Surface = (typeof SURFACES)[number]
 
 /**
@@ -189,23 +195,30 @@ export const SURFACE_GLSL = /* glsl */ `
     return base * tone * 1.04;
   }
 
-  // Lime plaster: a mottle and weather streaks that read from across a street, the trowel's marks up
-  // close, and patches fallen away to the brick behind, a broken rim round each. The brick is the
-  // plaster's own colour warmed and darkened, so it sits in the wall's light; its courses fade out on
-  // their own scale, the patch's shape much later.
-  vec3 sfPlaster(vec3 base, vec2 uv, float px) {
+  // Lime over a wall: a mottle and weather streaks that read from across a street, the trowel's marks
+  // up close, and patches fallen away to what is \`beneath\` (0 brick, 1 dressed stone, 2 nothing: a
+  // limewash wears thin, never through), a broken rim round each. What shows is the lime's own colour
+  // darkened (brick warmed too), so it sits in the wall's light; its courses fade out on their own
+  // scale, the patch's shape much later.
+  vec3 sfPlaster(vec3 base, vec2 uv, float px, float beneath) {
     float mottle = (sfNoise(uv * 0.7) - 0.5) * 0.14 + (sfNoise(uv * 2.3) - 0.5) * 0.08;
     float trowel = (sfNoise(uv * 9.0) - 0.5) * 0.07 * (1.0 - smoothstep(0.02, 0.04, px));
     // Weather runs down a wall: streaks, longer than wide.
     float streak = (sfNoise(vec2(uv.x * 3.0, uv.y * 0.25)) - 0.5) * 0.1;
     vec3 col = base * (1.0 + mottle + trowel + streak);
     float wear = sfNoise(uv * 0.85 + 13.0) * 0.75 + sfNoise(uv * 3.1) * 0.25;
+    if (beneath > 1.5) return col * (1.0 - 0.06 * smoothstep(0.65, 0.8, wear));
     float bare = smoothstep(0.75, 0.765, wear);
     float rim = smoothstep(0.735, 0.75, wear) * (1.0 - bare);
-    vec3 brick = base * vec3(0.66, 0.44, 0.34);
-    vec3 courses = sfCourses(brick, uv, px, vec2(0.225, 0.075), 0.011, 0.5, 0.0, 0.22, 1.25, 0.0);
-    brick = mix(courses, brick, smoothstep(0.019, 0.0375, px));
-    return mix(col * (1.0 - 0.12 * rim), brick, bare);
+    vec3 under;
+    if (beneath < 0.5) {
+      vec3 brick = base * vec3(0.66, 0.44, 0.34);
+      under = mix(sfCourses(brick, uv, px, vec2(0.225, 0.075), 0.011, 0.5, 0.0, 0.22, 1.25, 0.0), brick, smoothstep(0.019, 0.0375, px));
+    } else {
+      vec3 stone = base * vec3(0.8, 0.79, 0.76);
+      under = mix(sfCourses(stone, uv, px, vec2(0.75, 0.38), 0.018, 0.0, 1.0, 0.2, 1.15, 0.1), stone, smoothstep(0.075, 0.15, px));
+    }
+    return mix(col * (1.0 - 0.12 * rim), under, bare);
   }
 
   vec3 sfMoonstone(vec3 base, vec2 uv, float px, vec3 world, vec3 N) {
@@ -251,7 +264,8 @@ export const SURFACE_GLSL = /* glsl */ `
   // Plaster's cell is its mottle's, not the brick behind it: the brick's courses fade on their own.
   float sfCell(float k) {
     return k < 1.5 ? 0.075 : k < 2.5 ? 0.3 : k < 3.5 ? 0.25 : k < 4.5 ? 0.3 : k < 5.5 ? 0.05 : k < 6.5 ? 0.15
-      : k < 7.5 ? 0.12 : k < 8.5 ? 0.1 : k < 9.5 ? 0.1 : k < 10.5 ? 0.2 : k < 11.5 ? 0.4 : 0.45;
+      : k < 7.5 ? 0.12 : k < 8.5 ? 0.1 : k < 9.5 ? 0.1 : k < 10.5 ? 0.2 : k < 11.5 ? 0.4 : k < 12.5 ? 0.45
+      : k < 13.5 ? 0.3 : k < 14.5 ? 0.3 : k < 15.5 ? 0.12 : 0.6;
   }
 
   vec3 surfaced(vec3 base, float code, vec2 uv, float px, vec3 world, vec3 N) {
@@ -264,7 +278,7 @@ export const SURFACE_GLSL = /* glsl */ `
     if (k < 1.5) col = sfCourses(base, uv, px, vec2(0.225, 0.075), 0.011, 0.5, 0.0, 0.22, 1.3, 0.0);
     else if (k < 2.5) col = sfCourses(base, uv, px, vec2(0.75, 0.38), 0.018, 0.0, 1.0, 0.2, 1.15, 0.1);
     else if (k < 3.5) col = sfRubble(base, uv, px, 0.3);
-    else if (k < 4.5) col = sfPlaster(base, uv, px);
+    else if (k < 4.5) col = sfPlaster(base, uv, px, 0.0);
     else if (k < 5.5) col = base * (1.0 + sfGrain(across ? uv.yx : uv));
     else if (k < 6.5) col = sfPlanks(base, uv, px, across);
     else if (k < 7.5) col = sfShingles(base, uv, px, vec2(0.16, 0.14), 0.24, 0.3);
@@ -272,7 +286,13 @@ export const SURFACE_GLSL = /* glsl */ `
     else if (k < 9.5) col = sfThatch(base, uv);
     else if (k < 10.5) col = sfTile(base, uv);
     else if (k < 11.5) col = sfMoonstone(base, uv, px, world, N);
-    else col = sfBark(base, uv, px);
+    else if (k < 12.5) col = sfBark(base, uv, px);
+    else if (k < 13.5) col = sfPlaster(base, uv, px, 1.0);
+    else if (k < 14.5) col = sfPlaster(base, uv, px, 2.0);
+    // Setts: 20 by 12 cm in a running bond, wide sandy joints, each stone's edges worn round and dark.
+    else if (k < 15.5) col = sfCourses(base, uv, px, vec2(0.2, 0.12), 0.022, 0.5, 0.3, 0.34, 0.75, 0.3);
+    // Flags: slabs about 85 by 60 cm, each course set off at random, fine joints, faces near even.
+    else col = sfCourses(base, uv, px, vec2(0.85, 0.6), 0.012, 0.0, 1.0, 0.16, 0.9, 0.08);
     return mix(col, base, smoothstep(cell * 0.25, cell * 0.5, px));
   }
 `

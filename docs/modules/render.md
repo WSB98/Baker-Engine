@@ -142,11 +142,17 @@ post.dispose()                             // off the stage, GPU resources freed
 
 ## Surfaces: what a face is made of
 
-`render/surfaces.ts` (2026-12-14, for Ensonya's street level). Eleven surfaces drawn by the fragment
+`render/surfaces.ts` (2026-12-14, for Ensonya's street level). Sixteen surfaces drawn by the fragment
 shader over a face's own colour, from world position, with no image files: `brick`, `ashlar`,
 `rubble`, `plaster` (mottled, weather streaks, patches fallen away to brick), `timber` and `planks`
-(grain, seams, lapped boards), `shingles`, `slate`, `thatch`, `tile` (pantiles) and `moonstone`
-(dressed blocks, milky veins, a pearly sheen at grazing angles).
+(grain, seams, lapped boards), `shingles`, `slate`, `thatch`, `tile` (pantiles), `moonstone`
+(dressed blocks, milky veins, a pearly sheen at grazing angles), `bark` (ridged plates about 45 cm
+across between furrows that wander as they climb; on a pale face, a birch's smooth bark with dark
+dashes across it), `stucco` (plaster's wear
+fallen away to pale dressed stone) and `limewash` (plaster's mottle and streaks, worn thin but never
+through). The three lime finishes let a game choose what its builders' walls are under the lime.
+Two pave flat tops: `setts` (20 by 12 cm stones in rows, worn round) and `flags` (slabs about 85 by
+60 cm, set off at random).
 
 ```ts
 import { SURFACE_GLSL, surfaceCode } from 'baker-engine/render'
@@ -163,6 +169,13 @@ geometry.setAttribute('aSurface', new Float32BufferAttribute(codes, 1))
 - **On the face, by its normal.** A wall's coordinates run level round it and straight up; a roof's
   run along its eaves and up its slope (height over the slope's sine); a top takes the ground's axes.
   So courses stay level on any building turned any way, and no geometry needs UVs.
+- **The face's direction to the nearest 64th of a turn** (2026-12-14, for trunks). The coordinates
+  across a face are a dot product with a world position thousands of metres out, so on a
+  smooth-shaded curve (a trunk, a round tower), where the normal turns across the face, they swung
+  metres a pixel and every pattern faded away. Rounded, they hold still across each sliver of the
+  curve, with a seam between slivers. A flat face keeps one direction; the rounding is offset off the
+  axes, so a wall square to them never flickers between two. Taking the plane from `dFdx` of the
+  position instead was tried and dropped: at those distances it is noisy enough to speckle a wall.
 - **Fading by screen size.** Each surface has a cell (a brick course 7.5 cm, an ashlar course 38 cm);
   it fades to the plain colour between a quarter and a half of a cell a pixel, measured with `fwidth`,
   and returns early past that, so far faces cost one branch. Patterns keep their average near 1, so

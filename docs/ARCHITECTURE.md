@@ -400,6 +400,18 @@ Done is decided by these, not by judgment:
   - A human is 35, 181, 868 and 2,644 triangles from far to portrait (844 and 2,580 before). 216
     tests (the portrait bound is 2,700 now); Churn's 481 and Wave Dash's 173 and all three
     typechecks pass after it.
+- **2026-12-14 (surfaces: `bark`, and patterns on curves):** for Ensonya RTS's trees at the street
+  band (its section 18, D4; `docs/modules/render.md`, Surfaces).
+  - `bark` joins `SURFACES` after `moonstone`, so every earlier code stays the same: ridged plates
+    between wandering furrows, or on a pale face a birch's dashes. An addition.
+  - `surfaceUV` (an existing export) takes the face's direction to the nearest 64th of a turn. On a
+    smooth-shaded curve the coordinates across a face swung metres a pixel and every pattern faded
+    away, so no trunk or round tower showed its surface; flat faces look the same as before. Taking
+    the plane from screen derivatives instead was tried and dropped: noisy enough at these
+    distances to speckle a plastered wall.
+  - Asked about tonight as a change to an existing export; the user's answer for the night is that
+    one may change when every repository's gates pass. 216 tests; Churn's 481 and Wave Dash's 173
+    (run by Ensonya's lead) and all three typechecks pass after it.
 
 - **2026-11-18 (a second game: Wave Dash):** the user chose to build Wave Dash, a first-person movement racer, on Baker Engine, and to grow the engine for it in the same night rather than fork a second project. "Always ensure that underlying game systems are not altered in ways that would hurt Churn." Every addition is new and additive; Churn's typecheck, tests and sim stay green after each one.
   - **`math/dtrig.ts`:** deterministic trigonometry, because a sim a server re-runs cannot call `Math.sin`.
