@@ -1,4 +1,5 @@
 import { BufferAttribute, BufferGeometry, ConeGeometry, CylinderGeometry, SphereGeometry } from 'three'
+import { PLAIN_FACE, portraitHead, type Face } from './face'
 
 /**
  * Figures: people and creatures designed in code, one description drawn at four levels of detail
@@ -16,8 +17,8 @@ import { BufferAttribute, BufferGeometry, ConeGeometry, CylinderGeometry, Sphere
 export const DETAILS = ['far', 'local', 'street', 'portrait'] as const
 /**
  * How finely a figure is built: `far` a few dozen triangles (a figure a few pixels tall), `local`
- * about 100 to 160, `street` about 600 (a person a quarter of the screen), `portrait` about 2,000
- * (a face with brow, nose, cheekbones, jaw, eyes and lips; hands and feet).
+ * about 100 to 160, `street` about 600 (a person a quarter of the screen), `portrait` about 2,850
+ * (a face of its own, `face.ts`; hands and feet).
  */
 export type Detail = (typeof DETAILS)[number]
 
@@ -63,9 +64,15 @@ export interface FigurePlan {
   readonly face?: 'human' | 'muzzle' | 'beak'
   readonly ears?: 'round' | 'pointed' | 'long'
   readonly horns?: 'small' | 'great' | 'swept'
-  readonly hair?: 'cap' | 'long' | 'none'
-  readonly beard?: 'full' | 'short'
+  /** `braid`: a braid down the back at the portrait, a cap elsewhere. */
+  readonly hair?: 'cap' | 'long' | 'braid' | 'none'
+  /** `braided`: a full beard ending in two braids at the portrait. */
+  readonly beard?: 'full' | 'short' | 'braided'
   readonly tusks?: boolean
+  /** The face's cast at the portrait (`face.ts`): `broad` a heavy jaw, brow and nose; `fine` a narrow jaw, high cheekbones, a fine nose. */
+  readonly features?: 'broad' | 'fine'
+  /** Scale plates on the snout, brow and cheeks at the portrait: a reptile's face. */
+  readonly scales?: boolean
   readonly tail?: boolean
   readonly wings?: 'fae' | 'feathered'
 }
@@ -88,14 +95,15 @@ export interface FigurePiece {
 
 /**
  * Segments by level: round the torso, round a limb, a head's sphere (round and down), a hair cap's.
- * Tuned to the budgets: about 40 triangles far, 160 local, 850 street, 2,300 portrait for a person
+ * Tuned to the budgets: about 40 triangles far, 160 local, 850 street, 2,850 portrait for a person
  * before clothes; the head takes the most at the finer levels, since a face is what is looked at, and
  * street limbs are 6-sided, since at a quarter of the screen fewer sides read as boxes.
  */
 const SIDES: Readonly<Record<Detail, number>> = { far: 3, local: 5, street: 8, portrait: 10 }
 const LIMB_SIDES: Readonly<Record<Detail, number>> = { far: 3, local: 3, street: 6, portrait: 8 }
-const HEAD_SEGMENTS: Readonly<Record<Detail, readonly [number, number]>> = { far: [4, 2], local: [5, 4], street: [10, 8], portrait: [24, 18] }
-const HAIR_SEGMENTS: Readonly<Record<Detail, readonly [number, number]>> = { far: [3, 1], local: [5, 2], street: [10, 4], portrait: [16, 7] }
+/** The head and hair cap below the portrait, which draws its own (`face.ts`). */
+const HEAD_SEGMENTS: Readonly<Record<Exclude<Detail, 'portrait'>, readonly [number, number]>> = { far: [4, 2], local: [5, 4], street: [10, 8] }
+const HAIR_SEGMENTS: Readonly<Record<Exclude<Detail, 'portrait'>, readonly [number, number]>> = { far: [3, 1], local: [5, 2], street: [10, 4] }
 const WING_SEGMENTS: Readonly<Record<Detail, readonly [number, number]>> = { far: [3, 2], local: [4, 2], street: [6, 4], portrait: [8, 5] }
 const DRAGON_SEGMENTS: Readonly<Record<Detail, readonly [number, number]>> ={ far: [5, 3], local: [7, 5], street: [12, 8], portrait: [20, 12] }
 
@@ -184,22 +192,22 @@ export function blob(w: number, h: number, [rx, ry, rz]: readonly [number, numbe
   return new SphereGeometry(1, w, h).scale(rx, ry, rz).translate(x, y, z)
 }
 
-const bell = (v: number, at: number, width: number) => Math.exp(-(((v - at) / width) ** 2))
-const smooth = (a: number, b: number, v: number) => {
+export const bell = (v: number, at: number, width: number) => Math.exp(-(((v - at) / width) ** 2))
+export const smooth = (a: number, b: number, v: number) => {
   const t = Math.min(1, Math.max(0, (v - a) / (b - a)))
   return t * t * (3 - 2 * t)
 }
 
 /**
  * The head: an ellipsoid carved into a face. The front flattened, the jaw narrowed to the chin, a brow
- * ridge, eye sockets and cheekbones as bumps and dents along each vertex's direction, so at the finer
- * levels (shaded flat) they read as the planes of a carved face.
+ * ridge, eye sockets and cheekbones as bumps and dents along each vertex's direction, so at the street
+ * level (shaded flat) they read as the planes of a carved face. The portrait carves its own (`face.ts`).
  */
-function head(detail: Detail): BufferGeometry {
+function head(detail: Exclude<Detail, 'portrait'>): BufferGeometry {
   const [w, h] = HEAD_SEGMENTS[detail]
   const g = new SphereGeometry(1, w, h)
   const p = g.attributes.position!
-  const carve = detail === 'street' || detail === 'portrait'
+  const carve = detail === 'street'
   for (let i = 0; i < p.count; i++) {
     let x = p.getX(i)
     let y = p.getY(i)
@@ -242,31 +250,20 @@ function nose(scale = 1): BufferGeometry {
   return g
 }
 
-/** Features of a human face beyond its shape: eyes, brows, nose and lips by level. */
+/** Features of a face beyond its shape at the street level: eyes, brows, nose and lips (the portrait draws its own, `face.ts`). */
 function face(plan: FigurePlan, detail: Detail): FigurePiece[] {
   // A figure a few dozen pixels tall has no face worth its triangles.
-  if (detail === 'far' || detail === 'local') return []
+  if (detail !== 'street') return []
   const y = JOINT.head + 0.008
   const pieces: FigurePiece[] = []
-  const own = plan.face ?? 'human'
-  const fine = detail === 'portrait'
   for (const s of [-1, 1]) {
-    if (fine) {
-      pieces.push({ geometry: blob(6, 4, [0.019, 0.011, 0.008], [s * 0.035, y, FACE - 0.006]), bone: BONE.head, colour: 'white' })
-      pieces.push({ geometry: blob(5, 3, [0.0085, 0.0085, 0.004], [s * 0.034, y, FACE + 0.0005]), bone: BONE.head, colour: 'eye' })
-    } else {
-      // A little larger than life, so at a pixel or two it still reads as an eye.
-      pieces.push({ geometry: blob(4, 2, [0.017, 0.012, 0.006], [s * 0.036, y, FACE - 0.003]), bone: BONE.head, colour: 'eye' })
-    }
-    // A brow over each eye, tilted down to the nose; heavier at the street level, for the same reason.
-    const brow = fine ? 0.006 : 0.0075
-    pieces.push({ geometry: new CylinderGeometry(brow, brow, 0.034, fine ? 5 : 3, 1, true).rotateZ(Math.PI / 2 + s * 0.12).translate(s * 0.036, y + 0.022, FACE + 0.002), bone: BONE.head, colour: 'hair', flat: true })
+    // A little larger than life, so at a pixel or two it still reads as an eye; the brow heavier for the same reason.
+    pieces.push({ geometry: blob(4, 2, [0.017, 0.012, 0.006], [s * 0.036, y, FACE - 0.003]), bone: BONE.head, colour: 'eye' })
+    pieces.push({ geometry: new CylinderGeometry(0.0075, 0.0075, 0.034, 3, 1, true).rotateZ(Math.PI / 2 + s * 0.12).translate(s * 0.036, y + 0.022, FACE + 0.002), bone: BONE.head, colour: 'hair', flat: true })
   }
-  if (own === 'human' && (detail === 'street' || detail === 'portrait')) {
+  if ((plan.face ?? 'human') === 'human') {
     pieces.push({ geometry: nose(), bone: BONE.head, colour: 'skin', flat: true })
-    const fine = detail === 'portrait'
-    pieces.push({ geometry: blob(fine ? 8 : 5, fine ? 4 : 2, [0.025, 0.0065, 0.009], [0, JOINT.head - 0.062, FACE - 0.012]), bone: BONE.head, colour: 'lip', flat: true })
-    if (fine) pieces.push({ geometry: blob(8, 4, [0.021, 0.0075, 0.009], [0, JOINT.head - 0.075, FACE - 0.016]), bone: BONE.head, colour: 'lip', flat: true })
+    pieces.push({ geometry: blob(5, 2, [0.025, 0.0065, 0.009], [0, JOINT.head - 0.062, FACE - 0.012]), bone: BONE.head, colour: 'lip', flat: true })
   }
   return pieces
 }
@@ -276,9 +273,11 @@ function headFeatures(plan: FigurePlan, detail: Detail): FigurePiece[] {
   const pieces: FigurePiece[] = []
   const hy = JOINT.head
   const fine = detail === 'street' || detail === 'portrait'
+  // The portrait draws its own hair, horns, tusks and beard (`portraitHead`).
+  const own = detail === 'portrait'
   const seg = SIDES[detail]
   const hair = plan.hair ?? 'cap'
-  if (hair !== 'none' && detail !== 'far') {
+  if (hair !== 'none' && detail !== 'far' && detail !== 'portrait') {
     const [w, h] = HAIR_SEGMENTS[detail]
     // A cap tipped back: its rim at the hairline in front, at the nape behind.
     pieces.push({ geometry: new SphereGeometry(1, w, h, 0, Math.PI * 2, 0, Math.PI * 0.5).scale(0.103, 0.132, 0.118).rotateX(-0.5).translate(0, hy + 0.008, -0.008), bone: BONE.head, colour: 'hair', flat: fine })
@@ -297,7 +296,7 @@ function headFeatures(plan: FigurePlan, detail: Detail): FigurePiece[] {
       pieces.push({ geometry: ear, bone: BONE.head, colour: 'skin', flat: fine })
     }
   }
-  if (plan.horns) {
+  if (plan.horns && !own) {
     const [r, l, back, splay] = plan.horns === 'great' ? [0.04, 0.22, 0.45, 0.35] : plan.horns === 'swept' ? [0.026, 0.19, 1.2, 0.12] : [0.026, 0.12, 0.45, 0.35]
     for (const s of [-1, 1]) {
       const g = new ConeGeometry(r, l, fine ? 5 : 3, 1).rotateX(-back).rotateZ(-s * splay)
@@ -314,10 +313,10 @@ function headFeatures(plan: FigurePlan, detail: Detail): FigurePiece[] {
     pieces.push({ geometry: loft(rings, fine ? 6 : 4, { top: true }).rotateX(Math.PI / 2).translate(0, hy - 0.045, FACE - 0.03), bone: BONE.head, colour: 'skin', flat: fine })
   }
   if (plan.face === 'beak' && detail !== 'far') pieces.push({ geometry: new ConeGeometry(0.035, 0.11, fine ? 5 : 4, 1).rotateX(Math.PI / 2 + 0.25).translate(0, hy - 0.025, FACE + 0.04), bone: BONE.head, colour: 'horn', flat: fine })
-  if (plan.tusks && detail !== 'far') {
+  if (plan.tusks && detail !== 'far' && !own) {
     for (const s of [-1, 1]) pieces.push({ geometry: new ConeGeometry(0.011, 0.045, 3, 1).rotateZ(s * 0.25).translate(s * 0.04, hy - 0.06, FACE - 0.005), bone: BONE.head, colour: 'white', flat: true })
   }
-  if (plan.beard && detail !== 'far') {
+  if (plan.beard && detail !== 'far' && !own) {
     const l = plan.beard === 'full' ? 0.2 : 0.1
     const rings: Ring[] = [
       { y: hy - 0.05 - l, rx: 0.025, rz: 0.02, z: FACE - 0.01 },
@@ -405,14 +404,14 @@ function rings(all: readonly Ring[], detail: Detail, keep: Keep): Ring[] {
 }
 
 /** A person's body by level: torso, neck, legs and feet, arms and hands, the head and its features. */
-function biped(plan: FigurePlan, detail: Detail): FigurePiece[] {
+function biped(plan: FigurePlan, detail: Detail, look: Face): FigurePiece[] {
   const sides = SIDES[detail]
   const limb = LIMB_SIDES[detail]
   const fine = detail === 'street' || detail === 'portrait'
   const pieces: FigurePiece[] = [
     { geometry: loft(rings(TORSO, detail, TORSO_KEEP).filter((r) => r.y > 0.8), sides, { top: true }), bone: BONE.torso, colour: 'shirt', print: true },
-    { geometry: head(detail), bone: BONE.head, colour: 'skin', flat: fine },
-    ...face(plan, detail),
+    // The portrait's head is a face of its own (`face.ts`); the other levels share one per plan.
+    ...(detail === 'portrait' ? portraitHead(plan, look) : [{ geometry: head(detail), bone: BONE.head, colour: 'skin', flat: fine } as const, ...face(plan, detail)]),
     ...headFeatures(plan, detail),
   ]
   // The seat of the breeches, between the legs; a figure a few pixels tall goes without.
@@ -498,9 +497,12 @@ function dragon(detail: Detail): FigurePiece[] {
   return pieces
 }
 
-/** The pieces of a figure's own body at a level: a person's, or a creature's. */
-export function figurePieces(plan: FigurePlan, detail: Detail): FigurePiece[] {
-  return plan.frame === 'dragon' ? dragon(detail) : biped(plan, detail)
+/**
+ * The pieces of a figure's own body at a level: a person's, or a creature's. `look` is the person's
+ * own face (`faceFrom`), which only the portrait level draws.
+ */
+export function figurePieces(plan: FigurePlan, detail: Detail, look: Face = PLAIN_FACE): FigurePiece[] {
+  return plan.frame === 'dragon' ? dragon(detail) : biped(plan, detail, look)
 }
 
 /** Each bone's joint in the reference body (height, depth): what it turns about unless a piece says. */

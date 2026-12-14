@@ -1,5 +1,6 @@
 export { ACTS, actor, Cast, rgbOf, type Act, type Actor, type CastOptions, type Frame } from './cast'
 export { crowdArt, type CrowdArt, type Species } from './crowd'
+export { faceFrom, PLAIN_FACE, type Face } from './face'
 export { GroundCover, stoneGeometry, tuftGeometry, type CoverRgb, type CoverRing, type CoverSite, type CoverSpot, type GroundCoverOptions } from './ground-cover'
 export {
   bake,

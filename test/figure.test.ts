@@ -19,9 +19,10 @@ describe('figures', () => {
     // Street holds round 6-sided limbs, shoulder caps and hands with fingers: about 850 before clothes.
     expect(t.street).toBeGreaterThan(450)
     expect(t.street).toBeLessThan(950)
-    // Portrait refines every ring: a seventh arm ring, rounding the shoulder, took it to about 2,640.
+    // Portrait refines every ring: a seventh arm ring, rounding the shoulder, took it to about 2,640;
+    // its own face (`face.ts`: lids, nose, lips, hair as locks) to about 2,850, under 4,000 dressed.
     expect(t.portrait).toBeGreaterThan(1500)
-    expect(t.portrait).toBeLessThan(2700)
+    expect(t.portrait).toBeLessThan(3000)
   })
 
   test('every level of every plan stands 1.7 tall on the ground, more or less', () => {
