@@ -1,0 +1,66 @@
+# terrain: heightfield land from a map of classes
+
+`baker-engine/terrain` · pure · `src/terrain/` · tests: `test/terrain.test.ts`
+
+Seeded heightfield land fitted to a map of terrain classes, built like an editor's landscape tools: the
+game says which class covers each point and gives a recipe per class; `generateTerrain` builds one
+continuous height grid in which every class keeps its own character and the classes blend without
+seams. Then stamps shape particular places, erosion settles the slopes, and the coast is held where
+the map draws it. Pure and deterministic: no clock, no ambient randomness, its own noise; the same
+spec gives the same heights in a browser, a worker or Node.
+
+Built for Ensonya RTS (its 80 by 60 hex map of a painted continent) and moved here unchanged on
+2026-12-13, when the owner asked for the land's systems to grow in the engine: Ensonya's canon land
+was hashed before and after the move and is the same sample for sample. Ensonya remains its one user.
+
+## The spec
+
+```ts
+const land = generateTerrain({
+  width: 140, depth: 92, spacing: 0.3, seed: 7,
+  recipes: [WATER, PLAINS, HILLS, MOUNTAINS],          // one per class
+  classAt: (x, z) => classOfHexAt(x, z),               // the game's map
+  edgeWarp: { amplitude: 0.55, wavelength: 5 },        // coasts off the grid
+  blend: 1.6,                                          // how far a class blends into the next
+  sea: { level: -0.15, classes: [0], beach: 0.06, shallow: 0.2 },
+  stamps: [{ kind: 'flatten', x: 3, z: -2, radius: 2.4, falloff: 1.5, to: { mode: 'mean' } }],
+  erosion: { passes: 10, talus: 1.6, rate: 0.25 },
+  rain: RAIN,                                          // hydraulic erosion, optional
+})
+heightAt(land, x, z)                                   // bilinear height at a world point
+slopeAt(land, x, z)                                    // rise over run
+```
+
+- **Recipe:** a `base` height, noise `layers` (`fbm`, `ridged`, `billow`, each with an amplitude,
+  wavelength, octaves and optional domain warp), an optional `rise` (height gained per unit into the
+  class's own area, so a range climbs to a massif in its middle), `terrace` (benches and cliffs, as
+  layered rock weathers), `talus` (the steepest slope its ground holds before slumping) and `rain`
+  (its share of the rain).
+- **Stamps,** in world units, applied after the noise: `flatten` (to an absolute height, the local
+  mean, or a `shelf` partway up a slope), `crater`, `plateau`, and `carve` (a channel along a path,
+  its bed below sea level: the one stamp that makes water inland).
+- **Digging stamps** (added 2026-12-13): `pit` (a hole whose floor lies `depth` below the land's
+  mean, its outline ragged by `rough`, no rim), `scar` (a gouge along a path, below the land's own
+  surface rather than below the sea) and `rim` (spoil heaped along a path; `closed` rings a pit). A
+  pit or scar may set `hard`, the slope its walls hold through thermal erosion, so they stand as
+  cliffs; and either may sink below the sea and stay dry.
+- **Order:** classes (bent by `edgeWarp`), blended weights, relief and rise, terraces, rain (on the
+  raw relief, so stamps keep their exact shapes), stamps, thermal erosion (talus blended per class,
+  raised to a stamp's `hard` on its walls), then the coast rule.
+- **The coast rule:** water classes are held below the sea and land above it, carved channels stay
+  water; samples a pit or scar dug below the sea are flooded only if the open sea reaches them
+  through other such samples (a flood fill from every water sample), and otherwise stay dry
+  hollows at the depth they were dug to.
+- **Output:** `Terrain` holds the height grid, its origin and spacing, each class's blend weight per
+  sample (colouring and scatter read these) and the sea level; `hollows`, the dry samples below the
+  sea (null when none: whatever draws water must leave these dry); and `wear`, what rain and
+  slumping `cut` and `laid` per sample, world units (null without rain or erosion): shading reads it
+  to show old ground, gullies and fans. A land without digging stamps is built exactly as before
+  they existed (Ensonya's canon land, hashed, is unchanged).
+
+## Helpers
+
+`noise.ts`: `hash`, `hash01`, `gradient`, `fbm`, `ridged`, `billow`, all seeded and pure. `field.ts`:
+`blur`, `distanceInside` (distance to the nearest sample outside a mask), `bilinear`, `smoothstep`.
+These are the terrain's own, kept apart from `math` so the land's numbers never change when `math`
+does.

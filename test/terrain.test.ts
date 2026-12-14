@@ -1,0 +1,313 @@
+import { describe, expect, test } from 'vitest'
+import { distanceInside, fbm, generateTerrain, gradient, heightAt, ridged, terraced, type Rain, type Recipe, type TerrainSpec } from '../src/terrain'
+// Moved from Ensonya RTS with the layer (2026-12-13); its first game's canon land is pinned there.
+
+const SEA = 0
+const FLAT: Recipe = { base: 0.5, layers: [] }
+const HILLY: Recipe = { base: 0.5, layers: [{ kind: 'fbm', amplitude: 1, wavelength: 6, octaves: 4 }] }
+const PEAKS: Recipe = { base: 1, layers: [{ kind: 'ridged', amplitude: 3, wavelength: 5, octaves: 4 }], rise: { perUnit: 0.5, max: 4 } }
+const WATER: Recipe = { base: -1, layers: [] }
+
+/** A 40 by 30 world: sea on the west quarter, plains in the middle, a range of mountains in the east. */
+const spec = (over: Partial<TerrainSpec> = {}): TerrainSpec => ({
+  width: 40,
+  depth: 30,
+  spacing: 0.5,
+  seed: 11,
+  recipes: [WATER, HILLY, PEAKS],
+  classAt: (x) => (x < -10 ? 0 : x < 8 ? 1 : 2),
+  blend: 2,
+  sea: { level: SEA, classes: [0], beach: 0.05, shallow: 0.1 },
+  ...over,
+})
+
+describe('noise', () => {
+  test('is repeatable and stays in range', () => {
+    for (let k = 0; k < 500; k++) {
+      const x = k * 0.37 - 40
+      const y = k * 0.61 - 70
+      expect(gradient(x, y, 3)).toBe(gradient(x, y, 3))
+      expect(Math.abs(fbm(x, y, 3, { octaves: 5 }))).toBeLessThanOrEqual(1)
+      const r = ridged(x, y, 3, { octaves: 5 })
+      expect(r).toBeGreaterThanOrEqual(0)
+      expect(r).toBeLessThanOrEqual(1)
+    }
+  })
+
+  test('different salts give different streams', () => {
+    let same = 0
+    // Off the lattice: gradient noise is 0 at every lattice point, whatever the salt.
+    for (let k = 0; k < 100; k++) if (gradient(k * 0.7 + 0.13, k * 0.3 + 0.41, 1) === gradient(k * 0.7 + 0.13, k * 0.3 + 0.41, 2)) same++
+    expect(same).toBeLessThan(5)
+  })
+})
+
+describe('distance field', () => {
+  test('measures distance to the nearest sample outside the mask', () => {
+    const nx = 9
+    const mask = new Uint8Array(nx * nx).fill(1)
+    mask[4 * nx + 0] = 0
+    const d = distanceInside(mask, nx, nx)
+    expect(d[4 * nx + 0]).toBe(0)
+    expect(d[4 * nx + 3]).toBeCloseTo(3)
+    expect(d[0]).toBeCloseTo(4)
+  })
+})
+
+describe('terrain', () => {
+  test('the same spec builds the same land; another seed builds other land', () => {
+    const a = generateTerrain(spec())
+    const b = generateTerrain(spec())
+    const c = generateTerrain(spec({ seed: 12 }))
+    expect(a.heights).toEqual(b.heights)
+    expect(a.heights).not.toEqual(c.heights)
+  })
+
+  test('keeps the coast: water below the sea, land above it', () => {
+    const t = generateTerrain(spec())
+    expect(heightAt(t, -18, 0)).toBeLessThan(SEA)
+    for (let x = -8; x <= 19; x += 1) expect(heightAt(t, x, 0)).toBeGreaterThan(SEA)
+  })
+
+  test('each class keeps its character: the range stands far above the plains, rising toward its middle', () => {
+    const t = generateTerrain(spec())
+    let plains = 0
+    let edge = 0
+    let middle = 0
+    for (let z = -12; z <= 12; z += 1) {
+      plains += heightAt(t, -2, z)
+      edge += heightAt(t, 9, z)
+      middle += heightAt(t, 16, z)
+    }
+    expect(middle).toBeGreaterThan(edge)
+    expect(edge).toBeGreaterThan(plains)
+  })
+
+  test('blends across class borders without a step', () => {
+    const t = generateTerrain(spec({ recipes: [WATER, FLAT, { base: 3, layers: [] }] }))
+    // Neighbouring samples across the plains-to-highland border differ by far less than the 2.5 gap.
+    for (let x = 4; x < 12; x += 0.5) expect(Math.abs(heightAt(t, x + 0.5, 0) - heightAt(t, x, 0))).toBeLessThan(0.6)
+  })
+
+  test('stamps: flatten holds a level pad, a crater sinks its floor under its rim, a shelf sits partway up', () => {
+    const t = generateTerrain(
+      spec({
+        stamps: [
+          { kind: 'flatten', x: 0, z: 0, radius: 2, falloff: 1, to: { mode: 'absolute', height: 2 } },
+          { kind: 'crater', x: -5, z: 8, radius: 2.5, wall: 2, rim: 1.2, depth: 0 },
+          { kind: 'flatten', x: 14, z: -6, radius: 1.2, falloff: 1, to: { mode: 'shelf', fraction: 0.5, reach: 5 } },
+        ],
+      }),
+    )
+    expect(heightAt(t, 0, 0)).toBeCloseTo(2, 1)
+    expect(heightAt(t, 1, 1)).toBeCloseTo(2, 1)
+    expect(heightAt(t, -5 + 3.2, 8)).toBeGreaterThan(heightAt(t, -5, 8) + 0.8)
+    const shelf = heightAt(t, 14, -6)
+    const plain = generateTerrain(spec())
+    let lo = Infinity
+    let hi = -Infinity
+    for (let x = 9; x <= 19; x += 0.5) for (let z = -11; z <= -1; z += 0.5) {
+      if ((x - 14) ** 2 + (z + 6) ** 2 > 25) continue
+      lo = Math.min(lo, heightAt(plain, x, z))
+      hi = Math.max(hi, heightAt(plain, x, z))
+    }
+    expect(shelf).toBeGreaterThan(lo + (hi - lo) * 0.3)
+    expect(shelf).toBeLessThan(lo + (hi - lo) * 0.7)
+  })
+
+  describe('digging stamps', () => {
+    const flat = (over: Partial<TerrainSpec> = {}) => spec({ recipes: [WATER, FLAT, FLAT], ...over })
+    const sampleOf = (t: ReturnType<typeof generateTerrain>, x: number, z: number) => Math.round((z - t.z0) / t.spacing) * t.nx + Math.round((x - t.x0) / t.spacing)
+
+    test('a pit sinks below the sea inland and stays dry; beside the shore the sea fills it', () => {
+      const t = generateTerrain(
+        flat({
+          stamps: [
+            { kind: 'pit', x: 2, z: 0, radius: 2, wall: 1, depth: 1.2 },
+            { kind: 'pit', x: -8, z: 8, radius: 2.5, wall: 1, depth: 1.2 },
+          ],
+        }),
+      )
+      // Inland: its floor 1.2 below the plain's 0.5, under the sea, and dry.
+      expect(heightAt(t, 2, 0)).toBeCloseTo(-0.7, 1)
+      expect(t.hollows?.[sampleOf(t, 2, 0)]).toBe(1)
+      // Beyond its wall, the plain untouched.
+      expect(heightAt(t, 2 + 3.5, 0)).toBeCloseTo(0.5, 2)
+      // At the shore the sea reaches its floor: water, not a hollow.
+      expect(heightAt(t, -8.5, 8)).toBeLessThan(SEA)
+      expect(t.hollows?.[sampleOf(t, -8.5, 8)] ?? 0).toBe(0)
+    })
+
+    test('a ragged pit is not round, and hardened walls stand through erosion', () => {
+      const erosion = { passes: 30, talus: 0.4, rate: 0.5 }
+      const pit = { kind: 'pit', x: 2, z: 0, radius: 2, wall: 0.6, depth: 1.5 } as const
+      const steepest = (t: ReturnType<typeof generateTerrain>) => {
+        let most = 0
+        for (let x = 2; x < 6; x += t.spacing) most = Math.max(most, Math.abs(heightAt(t, x + t.spacing, 0) - heightAt(t, x, 0)) / t.spacing)
+        return most
+      }
+      const soft = generateTerrain(flat({ erosion, stamps: [pit] }))
+      const hard = generateTerrain(flat({ erosion, stamps: [{ ...pit, hard: 4 }] }))
+      expect(steepest(soft)).toBeLessThan(erosion.talus * 1.6)
+      expect(steepest(hard)).toBeGreaterThan(steepest(soft) * 2)
+      // Ragged: the wall stands at different distances in different directions.
+      const ragged = generateTerrain(flat({ stamps: [{ ...pit, rough: 0.3 }] }))
+      const edgeAlong = (dx: number, dz: number) => {
+        for (let r = 0; r < 4; r += 0.05) if (heightAt(ragged, 2 + dx * r, dz * r) > -0.6) return r
+        return 4
+      }
+      const edges = [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7]].map(([dx, dz]) => edgeAlong(dx!, dz!))
+      expect(Math.max(...edges) - Math.min(...edges)).toBeGreaterThan(0.3)
+    })
+
+    test('a scar gouges below the land along its path; a rim heaps along a ring; both leave the rest alone', () => {
+      const ring: [number, number][] = Array.from({ length: 24 }, (_, k) => [Math.cos((k / 24) * Math.PI * 2) * 3, 8 + Math.sin((k / 24) * Math.PI * 2) * 3])
+      const t = generateTerrain(
+        flat({
+          stamps: [
+            { kind: 'scar', path: [[0, -8], [6, -8]], width: 0.6, bank: 0.4, depth: 0.4 },
+            { kind: 'rim', path: ring, closed: true, width: 0.4, bank: 0.6, height: 0.3 },
+          ],
+        }),
+      )
+      expect(heightAt(t, 3, -8)).toBeCloseTo(0.1, 2)
+      expect(heightAt(t, 3, -10)).toBeCloseTo(0.5, 2)
+      expect(heightAt(t, 3, 8)).toBeCloseTo(0.8, 2)
+      expect(heightAt(t, 0, 8)).toBeCloseTo(0.5, 2)
+      // A scar that stays above the sea marks no hollows; nothing dug below it.
+      expect(t.hollows ?? null).toBeNull()
+    })
+
+    test('erosion records what it cut and laid; a land with neither rain nor erosion records nothing', () => {
+      const t = generateTerrain(spec({ erosion: { passes: 8, talus: 0.6, rate: 0.3 } }))
+      const sum = (a: Float32Array) => a.reduce((s, v) => s + v, 0)
+      const cut = sum(t.wear!.cut)
+      const laid = sum(t.wear!.laid)
+      expect(cut).toBeGreaterThan(0)
+      // Slumping moves soil, it makes none: what is cut is laid, but for the coast's clamp.
+      expect(Math.abs(cut - laid) / cut).toBeLessThan(0.02)
+      // Cut on the range's slopes, laid at their feet: the peaks lose more than the plain.
+      const at = (x: number, z: number) => sampleOf(t, x, z)
+      let peaks = 0
+      let plain = 0
+      for (let z = -10; z <= 10; z += 0.5) {
+        peaks += t.wear!.cut[at(14, z)]!
+        plain += t.wear!.cut[at(0, z)]!
+      }
+      expect(peaks).toBeGreaterThan(plain)
+      expect(generateTerrain(spec()).wear ?? null).toBeNull()
+    })
+  })
+
+  test('a carved channel holds water inland, a ring closes on itself, and land beyond the banks is untouched', () => {
+    const plain = generateTerrain(spec({ recipes: [WATER, FLAT, FLAT] }))
+    const ring: [number, number][] = Array.from({ length: 24 }, (_, k) => [Math.cos((k / 24) * Math.PI * 2) * 4, Math.sin((k / 24) * Math.PI * 2) * 4])
+    const t = generateTerrain(
+      spec({
+        recipes: [WATER, FLAT, FLAT],
+        stamps: [
+          { kind: 'carve', path: ring, closed: true, width: 1, bank: 0.5, depth: 0.3 },
+          { kind: 'carve', path: [[-4, 0], [-14, 0]], width: 1, bank: 0.5, depth: 0.3 },
+        ],
+      }),
+    )
+    // On the ring, all the way round, and along the channel to the sea: under the water.
+    for (let k = 0; k < 24; k++) expect(heightAt(t, ring[k]![0], ring[k]![1])).toBeLessThan(SEA)
+    expect(heightAt(t, -7, 0)).toBeLessThan(SEA)
+    // Inside the ring and well clear of the banks: the land as it was.
+    expect(heightAt(t, 0, 0)).toBeCloseTo(heightAt(plain, 0, 0), 5)
+    expect(heightAt(t, 4, 8)).toBeCloseTo(heightAt(plain, 4, 8), 5)
+  })
+
+  test('a stream narrower than the sample spacing, cut through high ground, is water all along its line', () => {
+    const PLATEAU: Recipe = { base: 4, layers: [] }
+    const path: [number, number][] = [[-6, -3.1], [6, 2.9]]
+    const t = generateTerrain(spec({ recipes: [WATER, PLATEAU, PLATEAU], stamps: [{ kind: 'carve', path, width: 0.2, bank: 0.3, depth: 0.4 }] }))
+    for (let u = 0.1; u <= 0.9; u += 0.01) {
+      expect(heightAt(t, -6 + 12 * u, -3.1 + 6 * u)).toBeLessThan(SEA)
+    }
+  })
+
+  test('erosion softens the steepest slopes', () => {
+    const steepest = (heights: Float32Array, nx: number) => {
+      let s = 0
+      for (let k = 1; k < heights.length; k++) if (k % nx) s = Math.max(s, Math.abs(heights[k]! - heights[k - 1]!))
+      return s
+    }
+    const raw = generateTerrain(spec())
+    const eroded = generateTerrain(spec({ erosion: { passes: 20, talus: 1, rate: 0.5 } }))
+    expect(steepest(eroded.heights, eroded.nx)).toBeLessThan(steepest(raw.heights, raw.nx))
+  })
+
+  describe('terraces', () => {
+    test('a band is a nearly flat bench, then a cliff up to the next', () => {
+      const step = 1
+      const bench = terraced(0.7, step, 0.2) - terraced(0.1, step, 0.2)
+      const cliff = terraced(0.95, step, 0.2) - terraced(0.85, step, 0.2)
+      expect(bench).toBeLessThan(0.12)
+      expect(cliff).toBeGreaterThan(0.4)
+      // Whole bands land on themselves: the profile meets the next band without a jump.
+      expect(terraced(2, step, 0.2)).toBeCloseTo(2, 9)
+      expect(terraced(1.9999, step, 0.2)).toBeCloseTo(2, 3)
+    })
+
+    test("hard rock keeps the cliffs that the land's own talus would slump", () => {
+      // Steps between neighbouring samples steeper than 1.6 (rise over run): cliffs.
+      const cliffs = (heights: Float32Array, nx: number) => {
+        let n = 0
+        for (let k = 1; k < heights.length; k++) if (k % nx && Math.abs(heights[k]! - heights[k - 1]!) > 0.8) n++
+        return n
+      }
+      const mesa: Recipe = { ...PEAKS, terrace: { step: 1, cliff: 0.2, wander: 0.3 } }
+      const erosion = { passes: 20, talus: 1, rate: 0.5 }
+      const soft = generateTerrain(spec({ recipes: [WATER, HILLY, mesa], erosion }))
+      const hard = generateTerrain(spec({ recipes: [WATER, HILLY, { ...mesa, talus: 6 }], erosion }))
+      expect(cliffs(hard.heights, hard.nx)).toBeGreaterThan(cliffs(soft.heights, soft.nx) * 2 + 10)
+    })
+  })
+
+  describe('rain', () => {
+    const rain: Rain = { droplets: 0.6, life: 40, inertia: 0.1, capacity: 3, erode: 0.3, deposit: 0.3, evaporate: 0.03, friction: 0.3, radius: 2, most: 0.05 }
+    /** Mean height change between two lands over the strip of x from `from` to `to`. */
+    const change = (a: Float32Array, b: Float32Array, nx: number, from: number, to: number) => {
+      let sum = 0
+      let n = 0
+      for (let k = 0; k < a.length; k++) {
+        const x = (k % nx) * 0.5 - 20
+        if (x < from || x >= to) continue
+        sum += Math.abs(a[k]! - b[k]!)
+        n++
+      }
+      return sum / n
+    }
+
+    test('the same seed rains the same way', () => {
+      expect(generateTerrain(spec({ rain })).heights).toEqual(generateTerrain(spec({ rain })).heights)
+    })
+
+    test('carves the mountains, leaves flat plains away from them as they were, and the sea where it was', () => {
+      const raw = generateTerrain(spec({ recipes: [WATER, FLAT, PEAKS] }))
+      const wet = generateTerrain(spec({ recipes: [WATER, FLAT, PEAKS], rain }))
+      // The plain at least 6 units from the range's foot (x 6) and from the coast's slope (x -8): the
+      // range's fans stop short of it, all but a hundredth of a unit (a hex is 1.7 across).
+      const plain = change(raw.heights, wet.heights, raw.nx, -2, 0)
+      expect(plain).toBeLessThan(0.02)
+      expect(change(raw.heights, wet.heights, raw.nx, 10, 20)).toBeGreaterThan(plain * 5)
+      // A droplet that reaches the water is gone with its soil: the sea beyond the coast's slope is as it was.
+      for (let k = 0; k < wet.heights.length; k++) if ((k % wet.nx) * 0.5 - 20 < -14) expect(wet.heights[k]).toBe(raw.heights[k])
+    })
+
+    test('a dry class takes its share of the rain, and is carved the less for it', () => {
+      const raw = generateTerrain(spec())
+      const wet = generateTerrain(spec({ rain }))
+      const dry = generateTerrain(spec({ rain, recipes: [WATER, HILLY, { ...PEAKS, rain: 0.2 }] }))
+      expect(change(raw.heights, dry.heights, raw.nx, 10, 20)).toBeLessThan(change(raw.heights, wet.heights, raw.nx, 10, 20) * 0.6)
+    })
+
+    test('runs before the stamps: a pad stays level, rain or no rain', () => {
+      const pad = { kind: 'flatten' as const, x: 14, z: 0, radius: 2, falloff: 1, to: { mode: 'absolute' as const, height: 3 } }
+      const wet = generateTerrain(spec({ rain, stamps: [pad] }))
+      for (const [x, z] of [[14, 0], [15, 1], [13, -1]] as const) expect(heightAt(wet, x, z)).toBeCloseTo(3, 3)
+    })
+  })
+})

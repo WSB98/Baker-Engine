@@ -3,6 +3,7 @@ import { Mixer, PLATE, scale, type Rand, type Recipe } from '../src/audio'
 import { roll, seedRng, type Rolls } from '../src/kernel'
 import { oklchToLinear, type Oklch } from '../src/math'
 import { InstancedLayer, ISO, pickGround, rayAt, Stage, TOP } from '../src/render'
+import { Bursts, LensLayer } from '../src/fx'
 
 /**
  * The render layer's dev page: a Stage with three InstancedLayers, one per mode and use.
@@ -10,6 +11,7 @@ import { InstancedLayer, ISO, pickGround, rayAt, Stage, TOP } from '../src/rende
  *   orbs    sync mode, opaque: bobbing on the shared clock while ambient motion is on
  *   bursts  ring mode, transparent: a ring that spreads where you click, animated on the GPU
  * Presets: ?view=top  ?zoom=1.5  ?freeze=<seconds>  ?still (ambient off)  ?capture (headless screenshots)
+ *          ?weather=rain|snow (the fx layer: the lens, and splashes in rain)
  */
 const params = new URLSearchParams(location.search)
 const SIZE = 8
@@ -198,4 +200,31 @@ setInterval(() => {
   stats.textContent = `${fps < 0.5 ? 'idle' : `${fps.toFixed(0)} fps`} | ${calls} draw calls | ${triangles} triangles | ${stage.renderMs.toFixed(2)} ms`
 }, 500)
 
-if (import.meta.env.DEV) Object.assign(window, { baker: { stage, tiles, orbs, bursts, mixer } })
+/**
+ * The fx layer (`?weather=rain` or `?weather=snow`): rain or snow through the lens, and in rain, rings
+ * where drops land on the floor from a `Bursts` pool. Ambient motion keeps it falling.
+ */
+const weather = params.get('weather')
+let fx: { lens: LensLayer; splashes: Bursts } | null = null
+if (weather === 'rain' || weather === 'snow') {
+  const lens = new LensLayer(stage.uniforms.uTime)
+  const splashes = new Bursts(stage, { capacity: 200, gravity: 9.8 })
+  stage.scene.add(lens.mesh, splashes.mesh)
+  fx = { lens, splashes }
+  let owed = 0
+  let last = stage.now()
+  stage.onFrame(() => {
+    const now = stage.now()
+    lens.update(stage.camera, weather, 0.9, weather === 'rain' ? [0.55, 0.6, 0.72] : [1, 1, 1], { x: 1.5, y: 0, z: 0 })
+    owed += (now - last) * (weather === 'rain' ? 60 : 0)
+    last = now
+    for (; owed >= 1; owed--) {
+      const x = (Math.random() - 0.5) * SIZE
+      const z = (Math.random() - 0.5) * SIZE
+      splashes.emit({ x, y: 0.11, z, vx: 0, vy: 0, vz: 0, floor: 0.11, size: 0.12, grow: 3, color: [0.35, 0.42, 0.6], alpha: 0.7, kind: 'ring', windiness: 0 }, 0.45, now)
+    }
+  }, 'weather')
+  setAmbient(true)
+}
+
+if (import.meta.env.DEV) Object.assign(window, { baker: { stage, tiles, orbs, bursts, mixer, fx } })

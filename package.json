@@ -17,7 +17,9 @@
     "./physics": "./src/physics/index.ts",
     "./art": "./src/art/index.ts",
     "./world": "./src/world/index.ts",
-    "./scenes": "./src/scenes/index.ts"
+    "./scenes": "./src/scenes/index.ts",
+    "./fx": "./src/fx/index.ts",
+    "./terrain": "./src/terrain/index.ts"
   },
   "sideEffects": false,
   "scripts": {

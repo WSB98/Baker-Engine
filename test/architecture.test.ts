@@ -8,7 +8,7 @@ import { describe, expect, test } from 'vitest'
  * row in these tables, decided in ARCHITECTURE.md first.
  */
 const SRC = resolve(import.meta.dirname, '../src')
-const LAYERS = ['kernel', 'math', 'pixel', 'runtime', 'render', 'audio', 'input', 'nav', 'physics', 'art', 'world', 'scenes'] as const
+const LAYERS = ['kernel', 'math', 'pixel', 'runtime', 'render', 'audio', 'input', 'nav', 'physics', 'art', 'world', 'scenes', 'fx', 'terrain'] as const
 type Layer = (typeof LAYERS)[number]
 
 /** Which layers each layer may import, itself included. */
@@ -25,6 +25,9 @@ const ALLOWED: Record<Layer, readonly Layer[]> = {
   art: ['art', 'nav', 'math'],
   world: ['world', 'art', 'nav', 'physics', 'render', 'runtime', 'math', 'kernel'],
   scenes: ['scenes', 'world', 'art', 'nav', 'physics', 'render', 'runtime', 'math', 'kernel'],
+  fx: ['fx', 'render', 'runtime', 'math'],
+  // Heightfield land: pure, its own noise and fields, so a game's land is the same in any host.
+  terrain: ['terrain'],
 }
 
 /** Which packages each layer may import. Pure layers import none. */
@@ -41,9 +44,11 @@ const PACKAGES: Record<Layer, readonly string[]> = {
   art: ['three'],
   world: ['three'],
   scenes: ['three'],
+  fx: ['three'],
+  terrain: [],
 }
 
-const PURE: readonly Layer[] = ['kernel', 'math', 'pixel', 'nav', 'physics']
+const PURE: readonly Layer[] = ['kernel', 'math', 'pixel', 'nav', 'physics', 'terrain']
 
 /** `import x from`, `export ... from`, dynamic `import()`, and side-effect `import 'x'`. */
 const IMPORT = /^\s*(import|export)\s+(type\s+)?[^'"]*?from\s+['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)|^\s*import\s+['"]([^'"]+)['"]/gm

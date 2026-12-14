@@ -6,5 +6,5 @@
     "lib": ["ES2023"],
     "types": []
   },
-  "include": ["src/kernel", "src/math", "src/pixel", "src/nav", "src/physics"]
+  "include": ["src/kernel", "src/math", "src/pixel", "src/nav", "src/physics", "src/terrain"]
 }

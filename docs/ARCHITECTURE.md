@@ -108,6 +108,8 @@ Arrows point from a layer to the layers that may use it. Each layer may import e
 | `art` | no (Three.js) | nav, math | `three` | [modules/art.md](./modules/art.md) |
 | `world` | no (browser) | art, nav, physics, render, runtime, math, kernel | `three` | [modules/world.md](./modules/world.md) |
 | `scenes` | no (browser) | world, art, nav, physics, render, runtime, math, kernel | `three` | [modules/scenes.md](./modules/scenes.md) |
+| `fx` | no (browser) | render, runtime, math | `three` | [modules/fx.md](./modules/fx.md) |
+| `terrain` | yes | (none) | (none) | [modules/terrain.md](./modules/terrain.md) |
 
 **Pure** means: no DOM, no timers, no `Math.random`, no `Date`, no `performance`. A pure layer runs unchanged in a Worker, a Durable Object, Node and Vitest.
 
@@ -246,6 +248,33 @@ Done is decided by these, not by judgment:
 
 ## Decisions log
 
+- **2026-12-13 (a new layer, `terrain`):** heightfield land fitted to a map of classes (recipes,
+  noise layers, stamps, hydraulic and thermal erosion, the coast rule), moved from Ensonya RTS's own
+  `src/terrain` layer, which was written engine-ready (pure, importing nothing of the game), on its
+  owner's direction that the land's systems grow in the engine alongside the game (Ensonya's
+  `docs/OUTLINE.md` section 15). Moved as is: Ensonya's canon land is hashed in its tests and is the
+  same sample for sample. A pure layer importing nothing, not even `math`: it keeps its own noise and
+  fields so a change to `math` can never move a game's land. One user so far (the growing-the-engine
+  guide asks for two); taken on the owner's word because what follows (new stamps, aged terrain) is
+  engine work for any game with land. 181 tests (17 moved with it).
+- **2026-12-13 (`terrain` grows: digging stamps, hollows, wear):** additions only, each optional, so
+  a spec without them builds the same land as before (Ensonya's hash held). New stamps `pit`, `scar`
+  and `rim`; a `hard` slope a pit's or scar's walls keep through thermal erosion; dug samples below
+  the sea are flooded only where a flood from the water reaches them, and are otherwise returned as
+  `Terrain.hollows`, dry ground at the depth they were dug to; and `Terrain.wear`, what rain and
+  slumping cut and laid per sample, for shading old ground. The new stamps seed their noise from where
+  they stand, so two never share it and no stamp needs an id. 185 tests.
+- **2026-12-13 (a new layer, `fx`):** `Bursts` (a pool of short-lived sprites moved in closed form,
+  on a ring-mode `InstancedLayer`), `LensLayer` (rain and snow close to the lens, one full-screen
+  draw, three depths with parallax) and `PaintedField` (a GPU field in a window that follows the
+  camera, stamped by splats and relaxed toward 0), built for Ensonya RTS's weather at its user's
+  direction: snow trodden into trails, rain that reads as rain from an RTS camera. Additions only (a
+  new layer, its export `./fx`, its row in the layer table and the architecture test); nothing
+  existing changes. It sits above `render` and imports only `render`, `runtime` and `math`. Ensonya
+  imports all three the same day, so the layer has a real user. Seen in a real browser on
+  `dev/stage.html?weather=rain` and `?weather=snow`, and in Ensonya's atlas. 164 tests (5 new).
+  Brittle: `PaintedField` renders to half floats only where `EXT_color_buffer_float` or `_half_float`
+  is offered; elsewhere it falls back to bytes, untested on a real phone.
 - **2026-12-13 (`nav` gains `Heap`):** a binary min-heap of grid cells by key, from Ensonya RTS's
   walkable-grid, road and sea-lane searches, which run A* over grids of tens of thousands of cells
   where `findPath`'s linear open list is meant for under about 200 nodes. An addition only (a new

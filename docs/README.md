@@ -19,6 +19,8 @@ About an hour, start to finish:
    - [art.md](./modules/art.md): the toon look, rigs, Bun the rabbit, crowd folk.
    - [world.md](./modules/world.md): crowds, spawning, the backdrop clock, ad screens and viewability.
    - [scenes.md](./modules/scenes.md): Central Park.
+   - [fx.md](./modules/fx.md): bursts, rain and snow through the lens, painted fields.
+   - [terrain.md](./modules/terrain.md): heightfield land from a map of classes, stamps, erosion.
    - [tools.md](./modules/tools.md): commands, the architecture test, dev pages, headless screenshots.
 4. **[PROVENANCE.md](./PROVENANCE.md)** (5 min): where every file came from and what changed.
 5. **[GLOSSARY.md](./GLOSSARY.md)**: look terms up as you go.
