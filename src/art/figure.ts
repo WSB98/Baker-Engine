@@ -33,8 +33,17 @@ export type Role = (typeof ROLES)[number]
 export type Rgb = readonly [number, number, number]
 export type Colours = Readonly<Record<Role, Rgb>>
 
-/** Joints of the reference body, metres: where its limbs turn and how it is proportioned. */
-export const JOINT = { hip: 0.86, hipX: 0.095, shoulder: 1.38, shoulderX: 0.2, neck: 1.45, head: 1.585 } as const
+/**
+ * Joints of the reference body, metres: where its limbs turn and how it is proportioned. `knee` and
+ * `elbow` are the heights a leg and an arm bend at (`FigurePiece.bend`), at the narrow ring of each.
+ */
+export const JOINT = { hip: 0.86, hipX: 0.095, shoulder: 1.38, shoulderX: 0.2, neck: 1.45, head: 1.585, knee: 0.48, elbow: 1.15 } as const
+/**
+ * Half the height a limb bends over about its knee or elbow, metres: a vertex this far below the
+ * joint turns with the shin or forearm, one this far above stays with the thigh or upper arm, and
+ * one between turns part way, so the joint keeps its volume.
+ */
+const BEND_BAND = 0.05
 /** The front of the face, metres before the head's middle: where features sit. */
 export const FACE = 0.094
 
@@ -85,6 +94,15 @@ export interface FigurePiece {
   readonly colour: Role | Rgb
   /** The joint it turns about (height, depth); by default its bone's. */
   readonly pivot?: readonly [number, number]
+  /**
+   * The height its limb bends at, a knee or an elbow (reference space; at the depth of `pivot`): what
+   * is below it turns with the shin or forearm. By default a person's (`JOINT.knee` on the leg bones,
+   * `JOINT.elbow` on the arms) and none on the other bones. A creature's legs must give their own:
+   * without one, a foreleg takes a person's elbow height and may fold about a point above itself.
+   */
+  readonly bend?: number
+  /** Held in the hand: all of it turns with the forearm, however far it reaches above the elbow (a haft, a shield). */
+  readonly held?: boolean
   /** Faceted: each face shaded flat, as a carved face is. Default smooth. */
   readonly flat?: boolean
   /** Shown only while the figure's `show` mask has this bit (a load picked up, a drawn blade). 0 is always. */
@@ -396,7 +414,8 @@ export const HAND = { x: ARM_X + 0.012, y: 0.82, z: 0.045 } as const
 /** Which rings each level keeps: the indices into the full set, or all of them with rings between. */
 type Keep = Readonly<Record<Detail, readonly number[] | 'refine'>>
 const TORSO_KEEP: Keep = { far: [1, 3, 7], local: LOCAL_TORSO, street: [0, 1, 2, 3, 4, 5, 6, 7], portrait: 'refine' }
-const LEG_KEEP: Keep = { far: [0, 5], local: [0, 5], street: [0, 1, 2, 3, 4, 5], portrait: 'refine' }
+// The local level keeps the knee's ring, so a leg bends there in the walk rather than along its length.
+const LEG_KEEP: Keep = { far: [0, 5], local: [0, 2, 5], street: [0, 1, 2, 3, 4, 5], portrait: 'refine' }
 const ARM_KEEP: Keep = { far: [], local: LOCAL_ARM, street: [0, 1, 2, 3, 4, 5, 6], portrait: 'refine' }
 function rings(all: readonly Ring[], detail: Detail, keep: Keep): Ring[] {
   const k = keep[detail]
@@ -489,8 +508,8 @@ function dragon(detail: Detail): FigurePiece[] {
     pieces.push(
       { geometry: new ConeGeometry(0.03, 0.24, fine ? 5 : side, 1, detail === 'far').rotateX(-2.0).translate(s * 0.06, 0.88, 0.78), bone: BONE.head, colour: 'horn', pivot: neck },
       { geometry: new ConeGeometry(0.42, 0.66, 3, 1).scale(0.06, 1, 1).rotateX(-0.5).rotateZ(-s * 0.95).translate(s * 0.4, 0.82, -0.12), bone: s < 0 ? BONE.wingR : BONE.wingL, colour: 'shirt', pivot: [0.66, -0.05] },
-      { geometry: loft([{ y: 0, rx: 0.07, rz: 0.08 }, { y: 0.38, rx: 0.09, rz: 0.1 }], side, { bottom: true }).translate(s * 0.17, 0, 0.3), bone: s < 0 ? BONE.armR : BONE.armL, colour: 'skin', pivot: [0.38, 0.3] },
-      { geometry: loft([{ y: 0, rx: 0.075, rz: 0.09 }, { y: 0.4, rx: 0.11, rz: 0.12 }], side, { bottom: true }).translate(s * 0.17, 0, -0.3), bone: s < 0 ? BONE.legR : BONE.legL, colour: 'skin', pivot: [0.4, -0.3] },
+      { geometry: loft([{ y: 0, rx: 0.07, rz: 0.08 }, { y: 0.38, rx: 0.09, rz: 0.1 }], side, { bottom: true }).translate(s * 0.17, 0, 0.3), bone: s < 0 ? BONE.armR : BONE.armL, colour: 'skin', pivot: [0.38, 0.3], bend: 0.19 },
+      { geometry: loft([{ y: 0, rx: 0.075, rz: 0.09 }, { y: 0.4, rx: 0.11, rz: 0.12 }], side, { bottom: true }).translate(s * 0.17, 0, -0.3), bone: s < 0 ? BONE.legR : BONE.legL, colour: 'skin', pivot: [0.4, -0.3], bend: 0.2 },
     )
     if (fine) pieces.push({ geometry: blob(5, 3, [0.018, 0.012, 0.014], [s * 0.07, 0.84, 1.0]), bone: BONE.head, colour: 'eye', pivot: neck })
   }
@@ -518,12 +537,22 @@ const PIVOT: Readonly<Record<Bone, readonly [number, number]>> = {
   [BONE.wingL]: [1.32, -0.14],
 }
 
+/** A person's knee on the legs and elbow on the arms (`FigurePiece.bend`); the other bones bend nowhere. */
+const BEND: Readonly<Partial<Record<Bone, number>>> = {
+  [BONE.legR]: JOINT.knee,
+  [BONE.legL]: JOINT.knee,
+  [BONE.armR]: JOINT.elbow,
+  [BONE.armL]: JOINT.elbow,
+}
+
 /** Pieces merged into flat arrays, ready to bake: built once per kind and level, baked per person. */
 export interface Template {
   readonly position: Float32Array
   readonly normal: Float32Array
   readonly bone: Uint8Array
   readonly pivot: Float32Array
+  /** The height its limb bends at, and how much of the bend a vertex takes (0 none, 1 all), two a vertex. */
+  readonly bend: Float32Array
   /** A role's index in `ROLES`, or -1 for the vertex's own colour in `own`. */
   readonly role: Int8Array
   readonly own: Float32Array
@@ -553,6 +582,7 @@ export function template(pieces: readonly FigurePiece[]): Template {
     normal: new Float32Array(vertices * 3),
     bone: new Uint8Array(vertices),
     pivot: new Float32Array(vertices * 2),
+    bend: new Float32Array(vertices * 2),
     role: new Int8Array(vertices),
     own: new Float32Array(vertices * 3),
     shown: new Uint8Array(vertices),
@@ -565,6 +595,7 @@ export function template(pieces: readonly FigurePiece[]): Template {
     const pos = g.attributes.position!
     const nor = g.attributes.normal!
     const [py, pz] = piece.pivot ?? PIVOT[piece.bone]
+    const joint = piece.bend ?? BEND[piece.bone]
     const role = typeof piece.colour === 'string' ? ROLES.indexOf(piece.colour) : -1
     for (let i = 0; i < pos.count; i++) {
       t.position.set([pos.getX(i), pos.getY(i), pos.getZ(i)], (v + i) * 3)
@@ -572,6 +603,10 @@ export function template(pieces: readonly FigurePiece[]): Template {
       t.bone[v + i] = piece.bone
       t.pivot[(v + i) * 2] = py
       t.pivot[(v + i) * 2 + 1] = pz
+      if (joint !== undefined) {
+        t.bend[(v + i) * 2] = joint
+        t.bend[(v + i) * 2 + 1] = piece.held ? 1 : smooth(joint + BEND_BAND, joint - BEND_BAND, pos.getY(i))
+      }
       t.role[v + i] = role
       if (typeof piece.colour !== 'string') t.own.set(piece.colour, (v + i) * 3)
       t.shown[v + i] = piece.shown ?? 0
@@ -639,8 +674,9 @@ const PT = [0, 0, 0]
 /**
  * A person: templates (their body, their clothes and gear) baked with their build and colours into
  * one geometry with `position`, `normal`, `color`, `aBone`, `aPivot` (the joint, x for an arm's
- * shoulder, then height and depth) and `aShow` (which `show` bit a
- * vertex needs; 0 always) and `aPrint` (a crest's square on the chest, or -9 where none prints).
+ * shoulder, then height and depth), `aBend` (the height its knee or elbow is at, built, and how much
+ * of that joint's bend the vertex takes), `aShow` (which `show` bit a vertex needs; 0 always) and
+ * `aPrint` (a crest's square on the chest, or -9 where none prints).
  * A creature's frame keeps its own proportions: `build` is ignored for it.
  */
 export function bake(templates: readonly Template[], build: Build, colours: Colours, creature = false): BufferGeometry {
@@ -651,6 +687,7 @@ export function bake(templates: readonly Template[], build: Build, colours: Colo
   const color = new Float32Array(vertices * 3)
   const bone = new Float32Array(vertices)
   const pivot = new Float32Array(vertices * 3)
+  const bend = new Float32Array(vertices * 2)
   const show = new Float32Array(vertices)
   const print = new Float32Array(vertices * 2)
   const index = new Uint32Array(indices)
@@ -680,6 +717,16 @@ export function bake(templates: readonly Template[], build: Build, colours: Colo
         deform(build, b, side, t.pivot[i * 2]!, t.pivot[i * 2 + 1]!, PT)
         pivot.set(PT, o * 3)
       }
+      const share = t.bend[i * 2 + 1]!
+      if (share > 0) {
+        // The knee or elbow moves with the build as the limb does: a dwarf's knee is low.
+        if (creature) bend[o * 2] = t.bend[i * 2]!
+        else {
+          deform(build, b, 0, t.bend[i * 2]!, 0, PT)
+          bend[o * 2] = PT[1]!
+        }
+        bend[o * 2 + 1] = share
+      }
       show[o] = t.shown[i]!
       // The crest's square: 0.24 wide on the chest, its foot at the ribs; elsewhere far outside it.
       const front = t.print[i]! && z > 0
@@ -696,6 +743,7 @@ export function bake(templates: readonly Template[], build: Build, colours: Colo
   g.setAttribute('color', new BufferAttribute(color, 3))
   g.setAttribute('aBone', new BufferAttribute(bone, 1))
   g.setAttribute('aPivot', new BufferAttribute(pivot, 3))
+  g.setAttribute('aBend', new BufferAttribute(bend, 2))
   g.setAttribute('aShow', new BufferAttribute(show, 1))
   g.setAttribute('aPrint', new BufferAttribute(print, 2))
   g.setIndex(new BufferAttribute(index, 1))

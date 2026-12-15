@@ -126,6 +126,10 @@ describe('height mesh', () => {
     expect(() => mesh([10, 25])).toThrow(/too close/)
   })
 
+  test('refuses an odd number of cells: a slide targets every other vertex', () => {
+    expect(() => createHeightMesh({ ...options(), cells: 5 })).toThrow(/even/)
+  })
+
   test('makes one material a level, each sliding over its own span inside its range, the roots never', () => {
     const made: [number, Vector2][] = []
     const m = createHeightMesh({
@@ -142,6 +146,8 @@ describe('height mesh', () => {
     expect(mid!.y).toBeLessThan(40)
     expect(mid!.x).toBeGreaterThan(8)
     expect(roots!.x).toBeGreaterThan(1e8)
+    // Two numbers still in a shader's 32-bit floats: the slide divides by their difference.
+    expect(Math.fround(roots!.y) - Math.fround(roots!.x)).toBeGreaterThan(0)
     m.dispose()
   })
 

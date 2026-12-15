@@ -131,7 +131,9 @@ interface Node {
  * vertex within that distance, so none is mid-slide when the split happens, and nothing pops.
  */
 function slideRange(o: HeightMeshOptions, level: number, diagonal: number): Vector2 {
-  if (level >= o.ranges.length) return new Vector2(1e9, 1e9 + 1)
+  // Never slides. Far enough apart to stay two numbers in a shader's 32-bit floats (1e9 and 1e9 + 1
+  // are one there, and the slide divides by their difference).
+  if (level >= o.ranges.length) return new Vector2(1e9, 2e9)
   const range = o.ranges[level]!
   const finer = level > 0 ? o.ranges[level - 1]! + diagonal : 0
   const start = Math.max(range * MORPH_START, finer)
@@ -316,6 +318,8 @@ function buildTile(o: HeightMeshOptions, node: Node, material: Material): Mesh |
 }
 
 export function createHeightMesh(o: HeightMeshOptions): HeightMesh {
+  // A tile's slide targets every other vertex, and its children start at its middle vertex.
+  if (!Number.isInteger(o.cells) || o.cells < 2 || o.cells % 2) throw new Error(`height mesh: cells must be an even whole number, not ${o.cells}`)
   const t = o.field
   const skirt = o.skirt ?? 0.6
   const top = o.ranges.length
@@ -380,7 +384,9 @@ export function createHeightMesh(o: HeightMeshOptions): HeightMesh {
       // and this tile stands in for them, drawn at its own full detail (inside its range nothing on
       // it slides). One under the sea draws nothing, so it always splits.
       if (node.mesh === null || missing.length <= budget) {
-        budget -= missing.length
+        // A sea tile splits over budget: the budget runs out, never below zero, which would stop a
+        // tile whose children are all built from splitting.
+        budget = Math.max(0, budget - missing.length)
         for (const child of children) select(child, next)
         return
       }

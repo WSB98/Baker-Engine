@@ -26,7 +26,8 @@
 `world/heightmesh.ts`, from Ensonya RTS's `world/heightmesh.ts` (2026-12-14), tested in
 `test/heightmesh.test.ts`. A heightfield drawn as tiles in a quadtree, after Strugar's CDLOD (2010):
 
-- **Tiles.** `tilesX` by `tilesZ` roots, each a grid of `cells` by `cells` quads. Inside `ranges[k]`
+- **Tiles.** `tilesX` by `tilesZ` roots, each a grid of `cells` by `cells` quads (`cells` even: a
+  slide targets every other vertex, and a child starts at its parent's middle). Inside `ranges[k]`
   of the camera (measured to the tile's box) a tile of level k + 1 splits into four of level k, the
   same grid over a quarter of the area. Tiles are built when first needed and kept. `budget` caps the
   tiles built in one `update`: a split it can't afford draws the coarser tile, at its own full

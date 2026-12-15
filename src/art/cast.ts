@@ -31,11 +31,19 @@ export interface Actor {
   phase: number
   /** 0 standing to about 0.6 striding. */
   stride: number
-  /** Arms raised forward, radians. */
+  /**
+   * Arms raised forward, radians. With no act, an arm bends at the elbow as it comes up, as one
+   * reaching or lifting does: raised 0.4 it is in `carry`'s pose, and past 1.2 straight again.
+   */
   armR: number
   armL: number
   /** The head turned from the body's heading, radians (left positive). */
   turn: number
+  /**
+   * The head lowered, radians (raised if negative), on top of what its act does: a person looking
+   * down at their work, a creature's head down to the grass.
+   */
+  nod: number
   /** What it is doing: an `ACTS` index the shader moves it by (0 nothing but the gait and arms). */
   act: number
   /**
@@ -52,7 +60,7 @@ export interface Actor {
 }
 
 export const actor = (over: Partial<Actor> = {}): Actor => ({
-  x: 0, y: 0, z: 0, heading: 0, scale: 1, phase: 0, stride: 0, armR: 0, armL: 0, turn: 0, act: 0, beat: 0, show: 0, crest: -1, hip: 0.86, ...over,
+  x: 0, y: 0, z: 0, heading: 0, scale: 1, phase: 0, stride: 0, armR: 0, armL: 0, turn: 0, nod: 0, act: 0, beat: 0, show: 0, crest: -1, hip: 0.86, ...over,
 })
 
 /** The frame a figure is posed on: a person's, or a four-legged winged creature's. */
@@ -63,13 +71,13 @@ export type Frame = 'biped' | 'dragon'
  * (`docs/modules/art.md`): the same numbers as `Actor.act`. A game picks one per figure per moment; `none` poses the arms and
  * head from `armR`, `armL` and `turn` alone.
  * - `idle`: breathing, the weight shifting, a slow look about.
- * - `hammer`: the right arm raised slowly and brought down fast, about a blow a second, bent to it.
- * - `carry`: both arms forward under a load.
- * - `pray`: hands together before the chest, head bowed; now and then raised to the sky.
+ * - `hammer`: the right arm wound up slowly, elbow bent, and brought down fast, about a blow a second, bent to it.
+ * - `carry`: forearms level under a load before the chest; the arms keep still as they walk.
+ * - `pray`: forearms up, hands together before the chest, head bowed; now and then raised to the sky.
  * - `read`: a book held before the chest, head down, a page turned every six seconds or so.
  * - `hoe`: both arms raised slowly and brought down fast, bending at the chop.
  * - `look`: turning from side to side, a hand out now and then (a market).
- * - `sit`: on the ground, legs out before, hands in the lap.
+ * - `sit`: on the ground, knees a little up and feet before, hands in the lap.
  * - `lean`: at ease, hands behind the back, leaning back a little, looking about.
  * - `talk`: a nod and a hand out as they speak, to whoever they face.
  */
@@ -99,6 +107,7 @@ const HEAD = /* glsl */ `
   #include <batching_pars_vertex>
   attribute float aBone;
   attribute vec3 aPivot;
+  attribute vec2 aBend;
   attribute float aShow;
   attribute vec2 aPrint;
   uniform highp sampler2D uRows;
@@ -111,11 +120,18 @@ const HEAD = /* glsl */ `
 
 /**
  * The pose. Rows: 0 place (x, y, z, heading), 1 gait (scale, phase, stride, frame), 2 arms (right,
- * left, head turn, crest), 3 act (act, beat, show, hip height), 4 fade. An act (`ACTS`) sets the arms' raise
- * and their turn in toward the middle, the head's turn and nod, the upper body's bend and lean about
- * the hips, and for sitting the legs forward and the hips down, on the clock `uTime + beat`. Each vertex
- * turns about its joint (`aPivot`: an arm's about its shoulder), the upper body then about the hips, and the
- * figure is set in the world. A vertex whose `aShow` bit is off collapses to the feet.
+ * left, head turn, crest), 3 act (act, beat, show, hip height), 4 fade and nod. An act (`ACTS`) sets
+ * the arms' raise, their turn in toward the middle and the elbows' bend, the head's turn and nod, the
+ * upper body's bend and lean about the hips, and for sitting the legs forward, the knees bent and the
+ * hips down, on the clock `uTime + beat`. A limb first bends at its knee or elbow (`aBend`: what is
+ * below it, and part of what is near it), then each vertex turns about its joint (`aPivot`: an arm's
+ * about its shoulder), the upper body then about the hips, and the figure is set in the world. A
+ * vertex whose `aShow` bit is off collapses to the feet.
+ *
+ * The walk: a leg swings from the hip and folds at the knee as it comes forward, most early in its
+ * swing and straight again before the heel strikes, so the foot clears the ground; the body sinks
+ * as the legs spread, twice a stride; the arms swing against the legs, bent more at the elbow going
+ * forward, and the shoulders turn with them while the head keeps looking ahead.
  */
 const POSE = /* glsl */ `
   int id = 0;
@@ -126,90 +142,143 @@ const POSE = /* glsl */ `
   vec4 gait = texelFetch(uRows, ivec2(1, id), 0);
   vec4 arms = texelFetch(uRows, ivec2(2, id), 0);
   vec4 act = texelFetch(uRows, ivec2(3, id), 0);
-  vFigureFade = texelFetch(uRows, ivec2(4, id), 0).x;
+  vec4 more = texelFetch(uRows, ivec2(4, id), 0);
+  vFigureFade = more.x;
   vec3 pivot = aPivot;
   float swing = sin(gait.y) * gait.z;
-  float lift = 0.0;
   mat3 R = mat3(1.0);
   mat3 T = mat3(1.0);
   int bone = int(aBone + 0.5);
   float sink = 0.0;
+  // The bend at the limb's knee or elbow, radians: positive takes what is below it back.
+  float flex = 0.0;
   if (gait.w < 0.5) {
     float raiseR = arms.x, raiseL = arms.y, inR = 0.0, inL = 0.0;
-    float yaw = arms.z, nod = 0.0, bend = 0.0, lean = 0.0, legs = 0.0;
+    // Elbows bent, radians: the forearm forward and up from the upper arm.
+    float elbowR = 0.0, elbowL = 0.0;
+    float yaw = arms.z, nod = 0.0, bend = 0.0, lean = 0.0, legs = 0.0, knees = 0.0;
+    // 1 where the arms swing with the walk; 0 for an act that holds them.
+    float free = 1.0;
     int what = int(act.x + 0.5);
     float b = uTime + act.y;
     // A slow look about, two waves out of step so it never quite repeats.
     float about = 0.5 * sin(b * 0.23) + 0.25 * sin(b * 0.61 + 1.3);
-    if (what == 1) {
+    if (what == 0) {
+      // An arm raised forward bends at the elbow as it comes up, as one reaching or lifting does:
+      // raised 0.4 it holds a load before the chest (carry's pose); past 1.2 it is straight again.
+      elbowR = 0.95 * smoothstep(0.0, 0.4, raiseR) * (1.0 - smoothstep(0.6, 1.2, raiseR));
+      elbowL = 0.95 * smoothstep(0.0, 0.4, raiseL) * (1.0 - smoothstep(0.6, 1.2, raiseL));
+    } else if (what == 1) {
       yaw += about; bend = 0.02 * sin(b * 1.4); lean = 0.025 * sin(b * 0.31);
       raiseR += 0.05 * sin(b * 0.9); raiseL += 0.05 * sin(b * 0.9 + 1.0);
+      elbowR = 0.12; elbowL = 0.12;
     } else if (what == 2) {
+      // Wound up with the elbow bent, the hammer behind the head; the arm straightens into the blow.
       float k = fract(b * 0.9);
       float up = k < 0.7 ? smoothstep(0.0, 0.7, k) : 1.0 - smoothstep(0.7, 0.8, k);
-      raiseR = 0.5 + 1.9 * up; raiseL = 0.75; inL = 0.3;
-      bend = 0.1 + 0.12 * (1.0 - up); nod = 0.35;
+      raiseR = 0.4 + 1.8 * up; elbowR = 0.25 + 0.75 * up;
+      raiseL = 0.45; elbowL = 0.75; inL = 0.3;
+      bend = 0.1 + 0.12 * (1.0 - up); nod = 0.35; free = 0.0;
     } else if (what == 3) {
-      raiseR = 1.15; raiseL = 1.15; inR = 0.12; inL = 0.12; bend = -0.04; nod = 0.1;
+      // Forearms level under a load held before the chest, the hands at its sides.
+      raiseR = 0.4; raiseL = 0.4; elbowR = 0.95; elbowL = 0.95; inR = 0.12; inL = 0.12;
+      bend = -0.04; nod = 0.1; free = 0.0;
     } else if (what == 4) {
-      // Hands meet before the chest (the hand about 0.47 out from the shoulder, turned in by as much
-      // as the shoulder is wide); now and then raised to the sky.
+      // Forearms up, hands meeting before the chest (the hand 0.39 out from the shoulder, turned in by
+      // as much as the shoulder is wide); now and then raised straight to the sky.
       float sky = smoothstep(0.2, 0.9, sin(b * 0.21));
-      raiseR = mix(1.0, 2.6, sky); raiseL = raiseR; inR = mix(0.42, 0.08, sky); inL = inR;
-      nod = mix(0.35, -0.4, sky);
+      raiseR = mix(0.3, 2.6, sky); raiseL = raiseR; elbowR = mix(1.5, 0.1, sky); elbowL = elbowR;
+      inR = mix(0.54, 0.08, sky); inL = inR; nod = mix(0.35, -0.4, sky); free = 0.0;
     } else if (what == 5) {
       float page = fract(b * 0.16);
       float turnPage = smoothstep(0.0, 0.08, page) * (1.0 - smoothstep(0.08, 0.18, page));
-      raiseR = 1.0; raiseL = 0.95 + 0.4 * turnPage; inR = 0.25; inL = 0.25 - 0.2 * turnPage; nod = 0.42; yaw += 0.1 * about;
+      raiseR = 0.3; elbowR = 0.8; raiseL = 0.3 + 0.3 * turnPage; elbowL = 0.8 + 0.2 * turnPage;
+      inR = 0.25; inL = 0.25 - 0.2 * turnPage; nod = 0.42; yaw += 0.1 * about; free = 0.0;
     } else if (what == 6) {
+      // Straight arms at the chop, so the blade meets the ground as before; bent at the top.
       float k = fract(b * 0.9);
       float up = k < 0.75 ? k / 0.75 : 1.0 - (k - 0.75) / 0.25;
-      raiseR = 0.3 + 1.6 * up; raiseL = raiseR; bend = 0.08 + 0.25 * (1.0 - up); nod = 0.3;
+      raiseR = 0.3 + 1.4 * up; raiseL = raiseR; elbowR = 0.35 * up; elbowL = elbowR;
+      bend = 0.08 + 0.25 * (1.0 - up); nod = 0.3; free = 0.0;
     } else if (what == 7) {
-      yaw += 1.1 * about; raiseR = max(0.0, sin(b * 0.6) - 0.6) * 2.0;
+      yaw += 1.1 * about; raiseR = max(0.0, sin(b * 0.6) - 0.6) * 2.0; elbowR = 0.4 * raiseR;
     } else if (what == 8) {
-      legs = 1.45; sink = act.w - 0.13; bend = -0.12;
-      raiseR = 0.6; raiseL = 0.6; inR = 0.3; inL = 0.3; yaw += 0.6 * about; nod = 0.15;
+      // On the ground, thighs a little above level and knees bent so the feet rest before; hands in the lap.
+      legs = 1.75; knees = 0.65; sink = act.w - 0.13; bend = -0.12;
+      raiseR = 0.3; raiseL = 0.3; elbowR = 0.7; elbowL = 0.7; inR = 0.3; inL = 0.3;
+      yaw += 0.6 * about; nod = 0.15; free = 0.0;
     } else if (what == 9) {
       // Hands behind the back: an arm pointing back turns in the other way.
-      raiseR = -0.35; raiseL = -0.35; inR = -0.35; inL = -0.35; bend = -0.04; lean = 0.035; yaw += about;
+      raiseR = -0.35; raiseL = -0.35; elbowR = 0.25; elbowL = 0.25; inR = -0.35; inL = -0.35;
+      bend = -0.04; lean = 0.035; yaw += about; free = 0.0;
     } else if (what == 10) {
+      // A hand out as they speak, the forearm raised.
       float speak = smoothstep(0.2, 0.9, sin(b * 0.7));
-      raiseR = 0.65 * speak * (0.7 + 0.3 * sin(b * 3.1)); inR = 0.25 * speak;
+      raiseR = 0.45 * speak * (0.7 + 0.3 * sin(b * 3.1)); elbowR = 0.12 + 0.8 * speak; inR = 0.25 * speak;
+      elbowL = 0.12;
       nod = 0.06 + 0.07 * sin(b * 2.3); yaw += 0.12 * sin(b * 0.4);
     }
+    // Walking, the arms bend a little at the elbow, more as each comes forward.
+    float walk = gait.z * free;
+    elbowR += walk * (0.3 + 0.6 * max(0.0, sin(gait.y))) * (1.0 - min(1.0, abs(raiseR)));
+    elbowL += walk * (0.3 + 0.6 * max(0.0, -sin(gait.y))) * (1.0 - min(1.0, abs(raiseL)));
+    // The shoulders turn with the arm swinging forward.
+    float twist = 0.2 * swing * free;
     if (bone == 1 || bone == 2) {
       R = rotX((bone == 1 ? swing : -swing) - legs);
-      // The leg swinging forward clears the ground as it passes under the body.
-      lift = max(0.0, bone == 1 ? -cos(gait.y) : cos(gait.y)) * 0.09 * gait.z;
+      // A leg folds at the knee most early in its swing (each leg on its own phase, the right a half
+      // stride from the left) and is straight again before the heel strikes.
+      float c = cos(gait.y + 0.35);
+      float u = max(0.0, bone == 1 ? -c : c);
+      flex = knees + 1.8 * gait.z * u * sqrt(u);
     } else if (bone == 3 || bone == 4) {
       float raise = bone == 3 ? raiseR : raiseL;
       // Turned in toward the middle about the shoulder's upright: the right arm (at -x) toward +x.
       float turnIn = bone == 3 ? inR : -inL;
-      R = rotY(turnIn) * rotX((bone == 3 ? -swing : swing) * 0.9 * (1.0 - min(1.0, abs(raise))) - raise);
+      R = rotY(turnIn) * rotX((bone == 3 ? -swing : swing) * 0.9 * free * (1.0 - min(1.0, abs(raise))) - raise);
+      flex = -(bone == 3 ? elbowR : elbowL);
     } else if (bone == 5) {
-      R = rotY(yaw) * rotX(nod);
+      // Looking ahead as the shoulders turn.
+      R = rotY(yaw - twist) * rotX(nod + more.y);
     } else if (bone == 6) {
       R = rotY(0.25 * sin(uTime * 1.7 + gait.y));
     } else if (bone == 7 || bone == 8) {
       R = rotY((bone == 7 ? -1.0 : 1.0) * 0.06 * sin(uTime * 1.1 + act.y));
     }
-    // The upper body bends and leans about the hips, carrying the arms and head with it.
-    if (bone != 1 && bone != 2) T = rotX(bend) * rotZ(lean);
+    // The upper body bends, leans and turns about the hips, carrying the arms and head with it.
+    if (bone != 1 && bone != 2) T = rotX(bend) * rotZ(lean) * rotY(twist);
   } else {
-    // A four-legged creature: diagonal pairs move together (the trot), the neck sways and nods, the
-    // tail swings slowly, the wings breathe at the shoulder.
-    if (bone >= 1 && bone <= 4) R = rotX((bone == 1 || bone == 4) ? swing : -swing);
-    else if (bone == 5) R = rotY(arms.z + 0.12 * sin(uTime * 0.6 + act.y)) * rotX(0.06 * sin(uTime * 0.9 + act.y));
+    // A four-legged creature. At a stride under 0.3 it walks, each leg a quarter of a stride after the
+    // last (hind right, fore right, hind left, fore left); over 0.4 it trots, the diagonal pairs
+    // together; between, the one becomes the other. A leg folds below its knee as it comes forward.
+    // The neck sways, nods with the walk and goes down by the actor's nod; the tail swings slowly; the wings
+    // breathe at the shoulder.
+    if (bone >= 1 && bone <= 4) {
+      float trot = smoothstep(0.3, 0.4, gait.z);
+      // A larger offset moves a leg sooner, so each fore leg sits a quarter stride behind its own side's
+      // hind leg (3/2 pi and 1/2 pi), and the trot brings each to its diagonal partner (pi and 0).
+      float offset = bone == 1 ? 0.0 : bone == 2 ? 3.1415927 : bone == 3 ? mix(4.712389, 3.1415927, trot) : mix(1.5707963, 0.0, trot);
+      float leg = gait.y + offset;
+      R = rotX(sin(leg) * gait.z);
+      float u = max(0.0, -cos(leg + 0.35));
+      flex = 1.5 * gait.z * u * sqrt(u);
+    }
+    else if (bone == 5) R = rotY(arms.z + 0.12 * sin(uTime * 0.6 + act.y)) * rotX(more.y + 0.06 * sin(uTime * 0.9 + act.y) + 0.15 * gait.z * sin(2.0 * gait.y));
     else if (bone == 6) R = rotY(0.3 * sin(uTime * 0.8 + act.y + gait.y * 0.5));
     else if (bone == 7 || bone == 8) R = rotZ((bone == 7 ? 1.0 : -1.0) * 0.08 * sin(uTime * 0.7 + act.y));
+  }
+  if (aBend.y > 0.0 && flex != 0.0) {
+    vec3 joint = vec3(0.0, aBend.x, pivot.z);
+    mat3 F = rotX(flex * aBend.y);
+    p = F * (p - joint) + joint;
+    n = F * n;
   }
   p = R * (p - pivot) + pivot;
   n = R * n;
   vec3 hips = vec3(0.0, act.w, 0.0);
   p = T * (p - hips) + hips;
   n = T * n;
-  p.y += lift - sink;
+  p.y -= sink;
   // Legs spread lift the feet by the hip's arc, so the body sinks by as much: the planted foot stays down.
   p.y -= act.w * (1.0 - cos(swing));
   if (aShow > 0.5 && (int(act.z + 0.5) & int(aShow + 0.5)) == 0) p = vec3(0.0);
@@ -536,7 +605,7 @@ export class Cast {
   /** Row `instance` of the texture: the actor's pose, and its fade (`shownOf`). */
   private write(a: Actor, frame: Frame, instance: number, fade: number): void {
     const data = this.rows.image.data as Float32Array
-    data.set([a.x, a.y, a.z, a.heading, a.scale, a.phase, a.stride, frame === 'dragon' ? 1 : 0, a.armR, a.armL, a.turn, a.crest, a.act, a.beat, a.show, a.hip, fade, 0, 0, 0], instance * ROWS * 4)
+    data.set([a.x, a.y, a.z, a.heading, a.scale, a.phase, a.stride, frame === 'dragon' ? 1 : 0, a.armR, a.armL, a.turn, a.crest, a.act, a.beat, a.show, a.hip, fade, a.nod, 0, 0], instance * ROWS * 4)
     this.rows.needsUpdate = true
   }
 

@@ -44,7 +44,8 @@ describe('cast fades', () => {
     expect(FIGURE_FADE_GLSL).toBe(LEVEL_FADE_GLSL)
     const c = castOf(0.3)
     expect(c.material.fragmentShader).toContain('levelHidden(vFigureFade, gl_FragCoord.xy)')
-    expect(c.material.vertexShader).toContain('vFigureFade = texelFetch(uRows, ivec2(4, id), 0).x')
+    expect(c.material.vertexShader).toContain('vec4 more = texelFetch(uRows, ivec2(4, id), 0)')
+    expect(c.material.vertexShader).toContain('vFigureFade = more.x')
   })
 
   test('without a fade nothing changes over time, as before', () => {

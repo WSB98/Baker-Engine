@@ -268,6 +268,16 @@ Done is decided by these, not by judgment:
 
 ## Decisions log
 
+- **2026-12-14 (knees and elbows, a change to `art`, asked and approved by the user):** Ensonya's
+  moving-things track gave a cast's figures knees and elbows. `bake` writes `aBend` (a limb's knee or
+  elbow height, built, and the share of its bend a vertex takes); `JOINT` gained `knee` and `elbow`;
+  `FigurePiece` gained `bend` (a creature's own joint) and `held` (a tool turns whole with the
+  forearm); `Template` gained `bend`; `Actor` gained `nod` (the head lowered, in the fifth texel's
+  spare float). The pose shader folds a walking leg at the knee instead of lifting it, bends the
+  elbows in the walk and every act, sits with the knees up, turns the shoulders with the arm swing,
+  and walks a four-legged frame under a stride of 0.3 (trotting over 0.4). The local level keeps a
+  ring at each knee (a human 181 to 193 triangles). Memory: 84 bytes a vertex, from 76. Churn and
+  Wave Dash do not import `art`; their gates were run anyway and pass (`docs/modules/art.md`).
 - **2026-12-14 (the height mesh, an addition to `world`):** Ensonya's `world/heightmesh.ts` (CDLOD
   tiles whose vertices slide toward the coarser level, skirts, the sea's triangles left out) is
   general; what kept it in the game was its shader, which drew Ensonya's board, roads, layered stone,

@@ -1,3 +1,4 @@
+import { CylinderGeometry } from 'three'
 import { describe, expect, test } from 'vitest'
 import { bake, BONE, BUILD, DETAILS, figurePieces, heightsOf, JOINT, ROLES, template, trianglesOf, type Colours, type FigurePlan } from '../src/art/figure'
 
@@ -55,6 +56,47 @@ describe('figures', () => {
     for (let i = 0; i < broad.attributes.aBone!.count; i++) {
       const b = broad.attributes.aBone!.getX(i)
       if (b === BONE.armR || b === BONE.armL) expect(broad.attributes.aPivot!.getX(i)).toBeCloseTo((b === BONE.armR ? -1 : 1) * JOINT.shoulderX * 1.2)
+    }
+  })
+
+  test('limbs bend at the knee and elbow: below takes all of it, above none, a held piece all', () => {
+    const shareAt = (g: ReturnType<typeof bake>, bone: number, y: number): number[] => {
+      const out: number[] = []
+      const p = g.attributes.position!
+      for (let i = 0; i < p.count; i++) if (g.attributes.aBone!.getX(i) === bone && Math.abs(p.getY(i) - y) < 1e-4) out.push(g.attributes.aBend!.getY(i))
+      return out
+    }
+    for (const d of ['local', 'street'] as const) {
+      const g = bake([template(figurePieces(HUMAN, d))], BUILD, GREY)
+      // The ankle's ring takes the whole bend, the hip's none; the local level keeps a ring at the knee.
+      expect(Math.min(...shareAt(g, BONE.legR, 0.1))).toBe(1)
+      expect(Math.max(...shareAt(g, BONE.legR, 0.88))).toBe(0)
+      expect(shareAt(g, BONE.legL, 0.44).length).toBeGreaterThan(0)
+      // The elbow's ring bends half, so the joint keeps its volume; the wrist all, the shoulder none.
+      for (const s of shareAt(g, BONE.armR, 1.15)) expect(s).toBeCloseTo(0.5)
+      expect(Math.min(...shareAt(g, BONE.armL, 0.9))).toBe(1)
+      expect(Math.max(...shareAt(g, BONE.armL, 1.392))).toBe(0)
+    }
+    // The torso and head bend nowhere.
+    const g = bake([template(figurePieces(HUMAN, 'street'))], BUILD, GREY)
+    for (let i = 0; i < g.attributes.aBone!.count; i++) if (g.attributes.aBone!.getX(i) === BONE.torso) expect(g.attributes.aBend!.getY(i)).toBe(0)
+    // A haft held in the hand reaches far above the elbow and still turns with the forearm.
+    const haft = new CylinderGeometry(0.015, 0.015, 1.6, 4, 1, true).translate(-0.2, 0.9, 0.05)
+    const held = bake([template([{ geometry: haft, bone: BONE.armR, colour: 'metal', held: true }])], BUILD, GREY)
+    for (let i = 0; i < held.attributes.aBend!.count; i++) expect(held.attributes.aBend!.getY(i)).toBe(1)
+    // The knee moves with the build: short legs, a low knee.
+    const short = bake([template(figurePieces(HUMAN, 'street'))], { ...BUILD, legs: 0.75 }, GREY)
+    const knee = (geometry: ReturnType<typeof bake>) => {
+      for (let i = 0; i < geometry.attributes.aBone!.count; i++) if (geometry.attributes.aBone!.getX(i) === BONE.legR && geometry.attributes.aBend!.getY(i) > 0) return geometry.attributes.aBend!.getX(i)
+      return Number.NaN
+    }
+    expect(knee(g)).toBeCloseTo(JOINT.knee)
+    expect(knee(short)).toBeCloseTo(JOINT.knee * 0.75)
+    // A dragon's legs give their own knees, low on their short legs.
+    const dragon = bake([template(figurePieces({ frame: 'dragon' }, 'local'))], BUILD, GREY, true)
+    for (let i = 0; i < dragon.attributes.aBone!.count; i++) {
+      const b = dragon.attributes.aBone!.getX(i)
+      if (b >= BONE.legR && b <= BONE.armL && dragon.attributes.aBend!.getY(i) > 0) expect(dragon.attributes.aBend!.getX(i)).toBeLessThan(0.25)
     }
   })
 
