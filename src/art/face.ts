@@ -141,6 +141,13 @@ function tube(path: readonly Vector3[], size: (k: number) => readonly [number, n
   return g
 }
 
+/**
+ * The `Actor.show` bit that shuts a portrait's eyes: lids over the whole eye and their lashes, drawn
+ * only while it is set (a blink, sleep). Baker's own, high so it clears the bits a game gives its
+ * props (Ensonya's load is 1).
+ */
+export const SHUT_EYES_BIT = 1 << 7
+
 /** Eyes with an upper lid and a lash line, brows, the nose and the lips. */
 function features(plan: FigurePlan, f: Face): FigurePiece[] {
   const cast = castOf(plan)
@@ -155,6 +162,10 @@ function features(plan: FigurePlan, f: Face): FigurePiece[] {
       // The upper lid over the eye's top third, and its lashes: what turns a ball into a look.
       { geometry: blob(6, 3, [0.0205, 0.0052, 0.0092], [s * 0.035, y + 0.0105, FACE - 0.0048]), bone: head, colour: 'skin' },
       { geometry: blob(6, 2, [0.0195, 0.0014, 0.0062], [s * 0.035, y + 0.0068, FACE - 0.0004]), bone: head, colour: 'hair' },
+      // Shut: a lid over the whole eye, in front of the ball, under the open lid's lash line. Only its
+      // front half, which is all that shows: 12 triangles. Coarser (5 by 2 whole) let the ball show
+      // through; a dressed dwarf's portrait sits 6 under Ensonya's 4,000 with these.
+      { geometry: new SphereGeometry(1, 3, 3, 0, Math.PI).scale(0.0208, 0.0118, 0.0078).translate(s * 0.035, y + 0.0005, FACE - 0.0021), bone: head, colour: 'skin', shown: SHUT_EYES_BIT },
     )
     const brow = 0.006 * (1 + 0.35 * f.brow + 0.3 * Math.max(0, cast))
     pieces.push({ geometry: new CylinderGeometry(brow, brow * 0.8, 0.036, 5, 1, true).rotateZ(Math.PI / 2 + s * (0.12 - 0.1 * f.brow)).translate(s * 0.037, y + 0.023, FACE + 0.002), bone: head, colour: 'hair', flat: true })

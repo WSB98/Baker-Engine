@@ -14,20 +14,22 @@
 
 import { DataTexture, FloatType, NearestFilter, RGBAFormat } from 'three'
 import {
-  CAPE_MOTION,
+  CAPE_STILL,
   capeBodyOf,
   capeFrameOf,
   capeGait,
   capeLattice,
   capeMotion,
+  capePush,
+  capeSeeds,
   frameOf,
-  gustAt,
   limbsOf,
   pushCape,
   type Actor,
   type Build,
   type CapeFrame,
   type CapeSpec,
+  type CapeSwing,
   type CapeWind,
   type Frame3,
   type Vec3,
@@ -35,8 +37,9 @@ import {
 import { Lattice, LATTICE_ACROSS, LATTICE_DOWN, LATTICE_POINTS, type ClothForces } from '../physics'
 
 /**
- * Metres a second of air at full wind strength: a lattice in it hangs about as far downwind as the
- * closed form's 0.7 radians (`CAPE_MOTION.wind`; tested). The closed form's gusts scale it the same.
+ * Metres a second of air a unit of the wind's push (`capePush`): a lattice in it hangs about as far
+ * downwind as the closed form's 0.7 radians (`CAPE_MOTION.wind`; tested). The wearer's own stiffness
+ * and gust lag (`capeSeeds`) scale and shift it as they do the closed form's.
  */
 export const CAPE_AIR = 4.2
 
@@ -57,6 +60,14 @@ interface Wearer {
   readonly frame: Frame3
   readonly cape: CapeFrame
   readonly rest: Float32Array
+  /** Its own stiffness and gust lag (`capeSeeds`). */
+  readonly stiff: number
+  readonly lag: number
+  /** Its points before the last step: a frame between steps draws between the two. */
+  readonly before: Float32Array
+  /** Its last step was skipped (asleep, so `before` is where it is), and that has been drawn. */
+  quiet: boolean
+  drawn: boolean
   /** Where it was last frame, and when (the stage clock). */
   x: number
   z: number
@@ -75,8 +86,10 @@ interface Wearer {
 
 export class Capes {
   readonly texture: DataTexture
-  /** For the cast (`CastOptions.uniforms`), beside `uCapeWind`. */
-  readonly uniforms: { readonly uCapeLattice: { value: DataTexture } }
+  /** For the cast (`CastOptions.uniforms`), beside `uCapeWind`: the lattices, and the world units a metre the gusts are read in. */
+  readonly uniforms: { readonly uCapeLattice: { value: DataTexture }; readonly uWindMetre: { value: number } }
+  /** World units a metre (a game's scale): the gust field is in metres (`gustOf`). */
+  readonly metre: number
   private readonly lattice: Lattice
   private readonly data: Float32Array
   private readonly wearers = new Map<Actor, Wearer>()
@@ -87,13 +100,17 @@ export class Capes {
   /** Rows let go but kept still until a fading copy that may draw them is gone (`remove`). */
   private held: { readonly slot: number; readonly until: number }[] = []
 
-  constructor(readonly capacity: number) {
+  constructor(
+    readonly capacity: number,
+    { metre = 1 }: { readonly metre?: number } = {},
+  ) {
+    this.metre = metre
     this.lattice = new Lattice(capacity)
     this.data = new Float32Array(capacity * LATTICE_POINTS * 4)
     this.texture = new DataTexture(this.data, LATTICE_POINTS, capacity, RGBAFormat, FloatType)
     this.texture.minFilter = this.texture.magFilter = NearestFilter
     this.texture.needsUpdate = true
-    this.uniforms = { uCapeLattice: { value: this.texture } }
+    this.uniforms = { uCapeLattice: { value: this.texture }, uWindMetre: { value: metre } }
   }
 
   get count(): number {
@@ -115,20 +132,41 @@ export class Capes {
     const rest = capeLattice(spec, build)
     // Where the closed form swings it now, less the gait's sway the shader adds to both, and before
     // the limbs push it: the shader pushes it off them after the lattice has moved it.
-    const motion = capeMotion(a, time, wind)
+    const motion = capeMotion(a, time, wind, this.metre)
     const gait = capeGait(a)
-    const swing: [number, number] = [motion[0] - gait[0], motion[1] - gait[1]]
+    const swing: CapeSwing = { ...CAPE_STILL, gait: [motion.gait[0] - gait[0], motion.gait[1] - gait[1]], wind: motion.wind, yaw: motion.yaw, weight: motion.weight }
     const limbs = { torso: limbsOf(a, frame, time).torso, capsules: [] }
     const from = new Float32Array(rest.length)
     for (let k = 0; k < LATTICE_POINTS; k++) {
       const q: Vec3 = [rest[k * 3]!, rest[k * 3 + 1]!, rest[k * 3 + 2]!]
       const out = Math.hypot(q[0], q[2]) || 1
-      const v = Math.floor(k / LATTICE_ACROSS) / (LATTICE_DOWN - 1)
-      from.set(pushCape(q, [q[0] / out, 0, q[2] / out], v, limbs, cape, a.hip, swing), k * 3)
+      const at = [(k % LATTICE_ACROSS) / (LATTICE_ACROSS - 1), Math.floor(k / LATTICE_ACROSS) / (LATTICE_DOWN - 1)] as const
+      from.set(pushCape(q, [q[0] / out, 0, q[2] / out], at, limbs, cape, a.hip, swing), k * 3)
     }
     const slot = this.lattice.add(rest, from)
     if (slot === null) return false
-    const w: Wearer = { slot, frame, cape, rest, x: a.x, z: a.z, heading: a.heading, seen: time, vx: 0, vz: 0, spin: 0, steppedX: 0, steppedZ: 0, fresh: true }
+    const { stiff, lag } = capeSeeds(a.beat)
+    const w: Wearer = {
+      slot,
+      frame,
+      cape,
+      rest,
+      stiff,
+      lag,
+      before: from.slice(),
+      quiet: false,
+      drawn: false,
+      x: a.x,
+      z: a.z,
+      heading: a.heading,
+      seen: time,
+      vx: 0,
+      vz: 0,
+      spin: 0,
+      steppedX: 0,
+      steppedZ: 0,
+      fresh: true,
+    }
     this.wearers.set(a, w)
     a.cloth[0] = slot
     this.write(w)
@@ -174,6 +212,10 @@ export class Capes {
     for (let k = 1; k <= steps; k++) this.stepAll(this.stepped + k * CAPE_STEP, steps, wind)
     this.stepped += steps * CAPE_STEP
     if (steps) for (const w of this.wearers.values()) (w.steppedX = w.vx), (w.steppedZ = w.vz)
+    // Drawn between the last two steps by how far the clock is past the last ("Fix Your Timestep!"),
+    // a step behind: on a screen faster than the steps no frame repeats the last and the next jumps.
+    const between = (time - this.stepped) / CAPE_STEP
+    for (const w of this.wearers.values()) this.write(w, between)
   }
 
   /** Whether any simulated cape is still moving: a still stage draws while one is (render on demand). */
@@ -207,8 +249,9 @@ export class Capes {
   /** One fixed step of every cape at `time`, one of `steps` this frame: the change of velocity since the last frame's steps shared among them. */
   private stepAll(time: number, steps: number, wind: CapeWind): void {
     const push = (v: number) => Math.max(-MOST_PUSH, Math.min(MOST_PUSH, v))
+    const pos = this.lattice.pos
     for (const [a, w] of this.wearers) {
-      const air = (wind[2] * (CAPE_MOTION.wind + CAPE_MOTION.gust * wind[3] * gustAt(a.x, a.z, time))) / CAPE_MOTION.wind
+      const air = w.stiff * capePush(a, time, wind, this.metre, w.lag)
       // Already in metres a second: turned into the figure's frame, not scaled as its own velocity is.
       const [wx, wz] = turned(a.heading, wind[0] * air * CAPE_AIR, wind[1] * air * CAPE_AIR)
       const forces: ClothForces = {
@@ -218,21 +261,35 @@ export class Capes {
         airX: wx - w.vx,
         airZ: wz - w.vz,
       }
+      const points = pos.subarray(w.slot * LATTICE_POINTS * 3, (w.slot + 1) * LATTICE_POINTS * 3)
+      w.before.set(points)
       // A sleeping cape whose figure does nothing new is left as it is, its body not even rebuilt.
-      if (this.lattice.asleep(w.slot) && !this.lattice.stirred(w.slot, forces)) continue
+      if (this.lattice.asleep(w.slot) && !this.lattice.stirred(w.slot, forces)) {
+        w.quiet = true
+        continue
+      }
+      w.quiet = w.drawn = false
       const limbs = limbsOf(a, w.frame, time)
       this.lattice.step(w.slot, CAPE_STEP, forces, capeBodyOf(limbs, w.cape, a.hip, this.legs))
-      this.write(w)
     }
   }
 
-  /** Where a cape's points are, less where they hang: what the shader adds. */
-  private write(w: Wearer): void {
+  /**
+   * Where a cape's points are drawn, less where they hang (what the shader adds): `between` of the
+   * way from before its last step to after it. A still cape, once drawn, is not written again.
+   */
+  private write(w: Wearer, between = 1): void {
+    if (w.quiet && w.drawn) return
     const pos = this.lattice.pos
     const o = w.slot * LATTICE_POINTS
+    const k1 = Math.min(1, Math.max(0, between))
     for (let k = 0; k < LATTICE_POINTS; k++) {
-      for (let c = 0; c < 3; c++) this.data[(o + k) * 4 + c] = pos[(o + k) * 3 + c]! - w.rest[k * 3 + c]!
+      for (let c = 0; c < 3; c++) {
+        const before = w.before[k * 3 + c]!
+        this.data[(o + k) * 4 + c] = before + (pos[(o + k) * 3 + c]! - before) * k1 - w.rest[k * 3 + c]!
+      }
     }
+    w.drawn = w.quiet
     this.texture.needsUpdate = true
   }
 }

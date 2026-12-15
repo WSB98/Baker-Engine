@@ -104,7 +104,7 @@ No id Software or Valve source was copied. Quake III's source is GPL-2.0, and no
 ## Tests
 
 - **`physics.test.ts`:** flights land on the mark, bounce, settle and lean.
-- **`cloth.test.ts`:** a cape is the same to the bit from the same inputs; its strands hold within 2%; it trails a walker, swings forward at a stop and sleeps within 3 s; it keeps off the back and a leg; with `world/capes.ts`, it starts where the closed form has it, hangs as far downwind, ignores a figure placed across the map, is the same at any scale and at 30 or 144 frames a second (through the swing, at the instants both draw), still moves and sleeps at 7, and keeps a row let go still while a fading copy may draw it.
+- **`cloth.test.ts`:** a cape is the same to the bit from the same inputs; its strands hold within 2%; it trails a walker, swings forward at a stop and sleeps within 3 s; it keeps off the back and a leg; with `world/capes.ts`, it starts where the closed form has it, hangs as far downwind, ignores a figure placed across the map, is the same at any scale and at 30 or 144 frames a second (through the swing, at the instants both draw), still moves and sleeps at 7, and keeps a row let go still while a fading copy may draw it. `test/cape-wind.test.ts` adds the wind: a lattice in a storm drawn between its steps at 60 and 144 frames a second, its movement never changing by over 5 mm a frame.
 - **`collision.test.ts`:**
   - box and prism brushes, bevels and winding;
   - traces against faces and slopes;

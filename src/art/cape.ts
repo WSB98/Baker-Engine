@@ -2,6 +2,7 @@ import { BufferAttribute } from 'three'
 import { BONE, deform, HAND, JOINT, loft, type Build, type CapeFrame, type FigurePiece, type Rgb, type Ring, type Role } from './figure'
 import { apply, LIMB, transpose, type Limbs, type Vec3 } from './limbs'
 import type { Hook } from './toon'
+import { GUST_GLSL, gustOf } from './wind'
 
 /**
  * Capes: cloth hung from a person's shoulders down their back, on its own bone (`BONE.cape`) so the
@@ -172,13 +173,15 @@ const SHIN = 0.058
 const BACK_X = 0.178
 const BACK_Z = 0.126
 /**
- * Metres below the hang line a limb must be for the column to swing about it. A column swings whole,
- * so a push at its top is multiplied at its hem: 8 cm, with the full margin, threw a standing
- * figure's hem 27 cm out over its upper arm; 25 cm let a swinging elbow through a local cape, whose
- * rows are a metre apart. Nearer than this the vertex's own push (`capeExit`) clears the limb. The
- * upper arms never swing a column: they rest against a cape at the shoulders by design.
+ * Metres below the hang line a limb must be for the column to swing about it: from none at the first
+ * to whole at the second. A column swings whole, so a push at its top is multiplied at its hem: 8 cm,
+ * with the full margin, threw a standing figure's hem 27 cm out over its upper arm; 25 cm let a
+ * swinging elbow through a local cape, whose rows are a metre apart. Nearer than this the vertex's
+ * own push (`capeExit`) clears the limb. All at once at 15 cm, a column swung far out in a storm
+ * snapped 20 cm in a frame as a forearm crossed it; faded in from 15 to 25, an upper arm in a full
+ * wind showed through by 7 mm.
  */
-const SWING_NEAREST = 0.15
+const SWING_NEAR = [0.1, 0.2] as const
 /** The most a limb swings a column out, radians (about 52 degrees): a cape kicked, not thrown. */
 const SWING_MOST = 0.9
 /**
@@ -196,18 +199,26 @@ const SWING_FADE = 0.35
  */
 const SWING_SAMPLES = 5
 /**
- * How far a cape must be swinging (radians, its own motion) before the upper arms swing its columns
- * too. Hanging, they rest against it and would flare it; swinging in a gale, a local cape (a row at
- * the shoulders and one at the hem) showed an upper arm by up to 42 mm without them.
+ * How far a cape must be swinging (radians, its own motion at the hem) before the upper arms swing
+ * its columns too, from none to all over this range. Hanging, they rest against it and would flare
+ * it; swinging in a gale, a local cape (a row at the shoulders and one at the hem) showed an upper
+ * arm by up to 42 mm without them. All at once, at 0.05, the edges jumped 12 mm in a frame.
  */
-const SWING_ARMS = 0.05
+const SWING_ARMS = [0.03, 0.08] as const
 
 /**
  * How a cape moves with its wearer and the wind, without stepping anything (the closed form, research
  * note 3.4): a swing of the whole cape about its hang line, radians, toward a direction in the
  * figure's frame, made of steady parts the cast's row already holds and one ringing part a game writes
- * when the figure starts, stops or turns (`Actor.cloth`). Each vertex takes the swing by the square
- * root of how far down the cape it is (`aBend`'s v), so the shoulders stay put and the hem moves most.
+ * when the figure starts, stops or turns (`Actor.cloth`). Each vertex takes the gait's and the ring's
+ * swing by the square root of how far down the cape it is (`aBend`'s v), so the shoulders stay put
+ * and the hem moves most; the wind's more evenly, by the cape's weight, so a blown cape stays a sheet.
+ *
+ * The wind's push is `strength * (1 + gust * gustiness * g)`, `g` the shared gust field (`wind.ts`)
+ * where the wearer stands: 1.8 at a storm's peak (strength 1, gustiness 1). Past `most` the swing
+ * eases off (`most * tanh(swing / most)`) and the wind goes into the ripple, so a storm thrashes a
+ * cape rather than holding it out flat. Each wearer's own cape (`capeSeeds`) differs a little in
+ * stiffness, weight, gust lag and ripple, from the act's beat the row already holds.
  */
 export const CAPE_MOTION = {
   /** Behind a walker, radians a unit of stride: 0.27 at a run (stride 0.6). */
@@ -219,12 +230,60 @@ export const CAPE_MOTION = {
   ring: 0.25,
   decay: 0.45,
   rate: 5.5,
-  /** Downwind, radians at full strength, steady and in gusts. */
+  /** Downwind, radians a unit of push; how much a gust adds to the push at full gustiness. */
   wind: 0.7,
-  gust: 0.25,
-  /** The most it swings, radians. */
-  most: 1.1,
+  gust: 0.8,
+  /** Where the swing eases off, radians: it nears this and never passes it. */
+  most: 1.25,
+  /**
+   * The most a side wind turns the cape round the body at its hem, radians: the wind's sideways
+   * swing goes into this turn first, and only past it swings the cape sideways, its windward side
+   * wrapping the body. A cape tied at the neck slides round to leeward before it lifts.
+   */
+  yaw: 0.6,
+  /** Metres below the hang line where the turn is whole: a cape's length on the reference body. */
+  reach: 0.95,
+  /** A wearer's cape against the next: stiffness (a share of the wind's swing), weight (the power the wind's swing is taken by down the cape: lower is heavier and straighter), a gust's lag (s). */
+  stiff: [0.8, 1.2],
+  weight: [0.25, 0.5],
+  lag: 0.5,
+  /** The ripple at the hem, metres a unit of push, and its two waves: cycles down the cape and across it (radians), rates (radians a second). The faster wave takes over from a push of 0.8 to 1.8. */
+  ripple: 0.04,
+  waveDown: [7.5, 12.6],
+  waveAcross: [2.5, 4],
+  waveRate: [7, 12],
+  storm: [0.8, 1.8],
 } as const
+
+/** The settings of one wearer's cape (`CAPE_MOTION`), from the act's beat: the same hash in `CAPE_VERTEX`. */
+export function capeSeeds(beat: number): { readonly stiff: number; readonly weight: number; readonly lag: number; readonly phase: number } {
+  const m = CAPE_MOTION
+  const fract = (v: number) => v - Math.floor(v)
+  return {
+    stiff: m.stiff[0] + (m.stiff[1] - m.stiff[0]) * fract(beat * 7.31 + 0.13),
+    weight: m.weight[0] + (m.weight[1] - m.weight[0]) * fract(beat * 5.17 + 0.61),
+    lag: m.lag * fract(beat * 3.73 + 0.29),
+    phase: beat * 11,
+  }
+}
+
+/**
+ * A cape's motion for a frame (`capeMotion`): what each vertex takes by how far down the cape it is.
+ * `gait` (the gait's swing and a ring's) and `wind`, radians toward the figure's own x (its left)
+ * and z (ahead); `yaw` the wind's turn round the body at the hem, radians (toward +x behind it);
+ * `weight` the power the wind's are taken by; `ripple` its size at the hem (metres), its two waves'
+ * phases now, and the faster wave's share.
+ */
+export interface CapeSwing {
+  readonly gait: readonly [number, number]
+  readonly wind: readonly [number, number]
+  readonly yaw: number
+  readonly weight: number
+  readonly ripple: readonly [number, number, number, number]
+}
+
+/** A cape hanging still. */
+export const CAPE_STILL: CapeSwing = { gait: [0, 0], wind: [0, 0], yaw: 0, weight: 0.5, ripple: [0, 0, 0, 0] }
 
 /**
  * Seconds after a start, stop or turn until a cape's ring is under 1 cm at its hem: e^(-t / 0.45) is
@@ -239,24 +298,40 @@ export interface CapeWearer {
   readonly heading: number
   readonly phase: number
   readonly stride: number
+  readonly beat: number
   readonly cloth: readonly [number, number, number, number]
 }
 
-/** The wind capes blow in, as `uCapeWind` holds it: where it blows to (world x, z), strength 0 to 1, gusts 0 (still) to 1. */
+/**
+ * The wind capes blow in, as `uCapeWind` holds it: where it blows to (world x, z), strength 0 calm
+ * to 1 a gale, gustiness 0 steady (a still stage) to 1 squally.
+ */
 export type CapeWind = readonly [number, number, number, number]
 
 /**
- * The gusts at a place and time: the ground cover's (`ground-cover.ts`), so a cape and the grass
- * beside it move together. About -1.5 to 1.5.
+ * The gusts at a place and time: the ground cover's (`ground-cover.ts`). About -1.5 to 1.5. Capes
+ * read the shared field instead (`gustOf`, `wind.ts`).
  */
 export const gustAt = (x: number, z: number, time: number): number => Math.sin(time * 1.7 + x * 9 + z * 7) + 0.5 * Math.sin(time * 3.9 + x * 23 - z * 17)
 
+/** The wind's push on `a`'s cape now (1 a gale's steady push), its gust read `lag` seconds early: `metre` is world units a metre. */
+export function capePush(a: Pick<CapeWearer, 'x' | 'z'>, time: number, wind: CapeWind, metre: number, lag: number): number {
+  const m = metre > 0 ? metre : 1
+  return wind[2] * (1 + CAPE_MOTION.gust * wind[3] * gustOf(a.x / m, a.z / m, time - lag, wind[0], wind[1]))
+}
+
 /**
- * A cape's swing for a frame (`capeMotion` in `CAPE_VERTEX`): radians toward the figure's own x
- * (its left) and z (ahead). `time` is the stage clock.
+ * A cape's motion for a frame (`capeMotion` in `CAPE_VERTEX`). `time` is the stage clock, `metre` the
+ * world units a metre the gust field is read in. A simulated cape (`simulated`) takes only the gait's
+ * sway and the ripple: its lattice moves with the rest.
  */
-export function capeMotion(a: CapeWearer, time: number, wind: CapeWind): [number, number] {
+export function capeMotion(a: CapeWearer, time: number, wind: CapeWind, metre = 1, simulated = false): CapeSwing {
   const m = CAPE_MOTION
+  const own = capeSeeds(a.beat)
+  const push = capePush(a, time, wind, metre, own.lag)
+  const storm = smoothstep(m.storm[0], m.storm[1], push)
+  const ripple = [m.ripple * push, m.waveRate[0] * time + own.phase, m.waveRate[1] * time + own.phase * 1.7, storm] as const
+  if (simulated) return { gait: capeGait(a), wind: [0, 0], yaw: 0, weight: own.weight, ripple }
   let x = m.sway * Math.sin(a.phase) * a.stride
   let z = -m.trail * a.stride + m.bounce * Math.cos(2 * a.phase) * a.stride
   const since = time - a.cloth[1]
@@ -266,11 +341,15 @@ export function capeMotion(a: CapeWearer, time: number, wind: CapeWind): [number
   z -= m.ring * a.cloth[2] * ring
   const c = Math.cos(a.heading)
   const s = Math.sin(a.heading)
-  const push = wind[2] * (m.wind + m.gust * wind[3] * gustAt(a.x, a.z, time))
-  x += (c * wind[0] - s * wind[1]) * push
-  z += (s * wind[0] + c * wind[1]) * push
-  const most = Math.hypot(x, z)
-  return most > m.most ? [(x * m.most) / most, (z * m.most) / most] : [x, z]
+  const blown = m.wind * own.stiff * push
+  const wx = (c * wind[0] - s * wind[1]) * blown
+  const wz = (s * wind[0] + c * wind[1]) * blown
+  // Eased off together toward `most`: smooth however hard it blows.
+  const whole = Math.hypot(x + wx, z + wz)
+  const k = whole > 1e-6 ? (m.most * Math.tanh(whole / m.most)) / whole : 1
+  // Sideways, a turn round the body up to `yaw`; past it, a lift of the leeward side.
+  const yaw = m.yaw * Math.tanh((wx * k) / m.yaw)
+  return { gait: [x * k, z * k], wind: [wx * k - yaw, wz * k], yaw, weight: own.weight, ripple }
 }
 
 /** The gait's own sway and bounce (`capeGait` in `CAPE_VERTEX`): all a simulated cape takes of `capeMotion`. */
@@ -327,19 +406,41 @@ const f = (v: number) => v.toFixed(5)
  */
 export const CAPE_VERTEX: Hook = {
   head: /* glsl */ `
-  // The wind capes blow in: where it blows to (world x, z), strength 0 to 1, gusts 0 (a still stage) to 1.
+  // The wind capes blow in: where it blows to (world x, z), strength 0 to 1, gustiness 0 (a still
+  // stage) to 1; and the world units a metre the gust field is read in (0, not given, is 1).
   uniform vec4 uCapeWind;
-  // The cape's swing for the frame, radians toward the figure's x and z (capeMotion on the CPU).
-  vec2 capeMotion(vec4 place, vec4 gait, vec4 cloth) {
-    vec2 w = vec2(${f(CAPE_MOTION.sway)} * sin(gait.y), -${f(CAPE_MOTION.trail)} + ${f(CAPE_MOTION.bounce)} * cos(2.0 * gait.y)) * gait.z;
+  uniform float uWindMetre;
+  ${GUST_GLSL}
+  // The gait's own sway and bounce, which a lattice does not simulate.
+  vec2 capeGait(vec4 gait) {
+    return vec2(${f(CAPE_MOTION.sway)} * sin(gait.y), ${f(CAPE_MOTION.bounce)} * cos(2.0 * gait.y)) * gait.z;
+  }
+  // The cape's motion for the frame (capeMotion on the CPU): the gait's and a ring's swing in .xy, the
+  // wind's in .zw, radians toward the figure's x and z; the power the wind's is taken by down the
+  // cape; the ripple's size, its waves' phases and the faster's share. The wearer's own stiffness,
+  // weight, gust lag and phase come from the act's beat (capeSeeds).
+  vec4 capeMotion(vec4 place, vec4 gait, vec4 cloth, float beat, bool simulated, out float weight, out float yaw, out vec4 ripple) {
+    yaw = 0.0;
+    float stiff = mix(${f(CAPE_MOTION.stiff[0])}, ${f(CAPE_MOTION.stiff[1])}, fract(beat * 7.31 + 0.13));
+    weight = mix(${f(CAPE_MOTION.weight[0])}, ${f(CAPE_MOTION.weight[1])}, fract(beat * 5.17 + 0.61));
+    float lag = ${f(CAPE_MOTION.lag)} * fract(beat * 3.73 + 0.29);
+    float phase = beat * 11.0;
+    float metre = uWindMetre > 0.0 ? uWindMetre : 1.0;
+    float push = uCapeWind.z * (1.0 + ${f(CAPE_MOTION.gust)} * uCapeWind.w * gustOf(place.xz / metre, uTime - lag, uCapeWind.xy));
+    ripple = vec4(${f(CAPE_MOTION.ripple)} * push, ${f(CAPE_MOTION.waveRate[0])} * uTime + phase, ${f(CAPE_MOTION.waveRate[1])} * uTime + phase * 1.7,
+      smoothstep(${f(CAPE_MOTION.storm[0])}, ${f(CAPE_MOTION.storm[1])}, push));
+    if (simulated) return vec4(capeGait(gait), 0.0, 0.0);
+    vec2 g = vec2(${f(CAPE_MOTION.sway)} * sin(gait.y), -${f(CAPE_MOTION.trail)} + ${f(CAPE_MOTION.bounce)} * cos(2.0 * gait.y)) * gait.z;
     float since = uTime - cloth.y;
     float ring = since >= 0.0 ? exp(-since / ${f(CAPE_MOTION.decay)}) * sin(${f(CAPE_MOTION.rate)} * since) : 0.0;
-    w -= ${f(CAPE_MOTION.ring)} * vec2(cloth.w, cloth.z) * ring;
+    g -= ${f(CAPE_MOTION.ring)} * vec2(cloth.w, cloth.z) * ring;
     float c = cos(place.w), s = sin(place.w);
-    float gust = sin(uTime * 1.7 + place.x * 9.0 + place.z * 7.0) + 0.5 * sin(uTime * 3.9 + place.x * 23.0 - place.z * 17.0);
-    w += vec2(c * uCapeWind.x - s * uCapeWind.y, s * uCapeWind.x + c * uCapeWind.y) * uCapeWind.z * (${f(CAPE_MOTION.wind)} + ${f(CAPE_MOTION.gust)} * uCapeWind.w * gust);
-    float most = length(w);
-    return most > ${f(CAPE_MOTION.most)} ? w * (${f(CAPE_MOTION.most)} / most) : w;
+    vec2 w = vec2(c * uCapeWind.x - s * uCapeWind.y, s * uCapeWind.x + c * uCapeWind.y) * (${f(CAPE_MOTION.wind)} * stiff * push);
+    float whole = length(g + w);
+    float k = whole > 1e-6 ? ${f(CAPE_MOTION.most)} * tanh(whole / ${f(CAPE_MOTION.most)}) / whole : 1.0;
+    // Sideways, a turn round the body up to its most; past it, a lift of the leeward side.
+    yaw = ${f(CAPE_MOTION.yaw)} * tanh(w.x * k / ${f(CAPE_MOTION.yaw)});
+    return vec4(g * k, w.x * k - yaw, w.y * k);
   }
   // A simulated cape's lattice (physics/cloth.ts, world/capes.ts): ${CAPE_LATTICE} by ${CAPE_LATTICE} points a row of the
   // texture, each how far it has moved from where it hangs, in the upper body's frame.
@@ -354,10 +455,6 @@ export const CAPE_VERTEX: Hook = {
     int r = int(row);
     return mix(mix(capeLatticeAt(r, a.x, a.y), capeLatticeAt(r, a.x + 1, a.y), f.x),
                mix(capeLatticeAt(r, a.x, a.y + 1), capeLatticeAt(r, a.x + 1, a.y + 1), f.x), f.y);
-  }
-  // The gait's own sway and bounce, which a lattice does not simulate.
-  vec2 capeGait(vec4 gait) {
-    return vec2(${f(CAPE_MOTION.sway)} * sin(gait.y), ${f(CAPE_MOTION.bounce)} * cos(2.0 * gait.y)) * gait.z;
   }
   // How far along d a point q must move to leave a capsule from a to b of radius r: through the
   // cylinder's side along its middle, through a sphere at its ends.
@@ -390,14 +487,14 @@ export const CAPE_VERTEX: Hook = {
     for (int i = 0; i < ${SWING_SAMPLES}; i++) {
       vec3 at = mix(a, b, float(i) / ${f(SWING_SAMPLES - 1)});
       float s = dot(at - H, t);
-      if (s < ${f(SWING_NEAREST)}) continue;
+      if (s < ${f(SWING_NEAR[0])}) continue;
       float need = dot(at - (H + t * s), d) + r;
       if (need <= 0.0) continue;
       vec2 from = vec2(at.x, at.z - ${f(CAPE_AXIS_Z)});
       float far = max(length(from), 1e-5);
       float around = acos(clamp(dot(from / far, d.xz), -1.0, 1.0)) - asin(min(1.0, r / far));
       float share = 1.0 - smoothstep(${f(SWING_WIDE)}, ${f(SWING_WIDE + SWING_FADE)}, around);
-      angle = max(angle, share * asin(min(${f(Math.sin(SWING_MOST))}, need / s)));
+      angle = max(angle, share * smoothstep(${f(SWING_NEAR[0])}, ${f(SWING_NEAR[1])}, s) * asin(min(${f(Math.sin(SWING_MOST))}, need / s)));
     }
     return angle;
   }`,
@@ -452,21 +549,23 @@ export const CAPE_VERTEX: Hook = {
     // from where it crosses the hang line at the shoulders' height.
     vec3 t = cross(e, nq);
     t *= (t.y > 0.0 ? -1.0 : 1.0) / max(length(t), 1e-5);
+    float rippleOut = 0.0, rippleSlope = 0.0;
     if (q.y < aPivot.y - 0.02 && t.y < -0.3) {
       float down = (aPivot.y - q.y) / -t.y;
       vec3 H = q - t * down;
       bool simulated = cloth.x >= 0.0;
       if (simulated) {
         // Moved as its lattice is: the column turned from where it hung to where the lattice has it,
-        // its normal and line with it. Out from the body or round it, never slid forward, as the
-        // closed form: a stop threw a lattice's sides forward over a leaning figure's elbows.
+        // its normal and line with it. Never slid forward, as the closed form: a stop threw a
+        // lattice's sides forward over a leaning figure's elbows. Inward, as the closed form's wind,
+        // it meets the body and the pushes below wrap it round.
         vec3 shift = capeLattice(cloth.x, aBend);
         vec3 r0 = q - H;
         // Turned, never stretched: the column keeps its length from the hang line, as the closed form's
         // does. Dropping a forward swing's horizontal part alone would leave its rise, and the hem
         // would draw higher, the cape shorter, at every hard stop.
         float strand = length(r0);
-        shift.xz = d.xz * max(dot(shift.xz, d.xz), 0.0) + e.xz * dot(vec2(shift.x, min(shift.z, 0.0)), e.xz);
+        shift.z = min(shift.z, 0.0);
         vec3 r1 = r0 + shift;
         r1 *= strand / max(length(r1), 1e-5);
         vec3 k = cross(r0, r1);
@@ -483,13 +582,43 @@ export const CAPE_VERTEX: Hook = {
         d = vec3(out2 / max(length(out2), 1e-5), 0.0).xzy;
         e = vec3(-d.z, 0.0, d.x);
       }
-      // The cape's own motion: swung about the hang line toward w, more toward the hem. A column swings
-      // out from the body or round it, never in through it: pushed inward, it lies against the body.
-      // A push forward (a tailwind, a stop) only presses: slid forward round the body, each side its
-      // own way, the columns would part over an arm or a leg. A simulated cape takes only the gait's.
-      vec2 w = simulated ? capeGait(gait) : capeMotion(place, gait, cloth);
-      w = d.xz * max(dot(w, d.xz), 0.0) + e.xz * dot(vec2(w.x, min(w.y, 0.0)), e.xz);
-      float m = length(w) * sqrt(clamp(aBend.y, 0.0, 1.0));
+      // The cape's own motion. A side wind first turns it round the body, more toward the hem, from
+      // nothing at the hang line: it slides round to leeward keeping its width, never through the
+      // body. Then it swings about the hang line, more toward the hem, out from the body or round it,
+      // never in through it (pushed inward, a column lies against the body). What the turn leaves of
+      // the wind lifts the cape downwind; on the windward side, where that lift would swing a column
+      // in through the body, the column turns further round instead, so every column goes downwind
+      // together and the cape stays one sheet: lifted on the leeward side alone, it fanned open to
+      // over twice its width, and swung in on the windward side, a cape of two rows (the local
+      // level's) let the forearm through. A push forward (a tailwind, a stop) only presses: slid
+      // forward round the body, each side its own way, the columns would part over an arm or a leg.
+      // The gait's swing is taken by the square root of how far down the cape a vertex is, the
+      // wind's by the cape's weight. A simulated cape takes only the gait's and the ripple.
+      float weight;
+      float yaw;
+      vec4 ripple;
+      vec4 motion = capeMotion(place, gait, cloth, act.y, simulated, weight, yaw, ripple);
+      float v = clamp(aBend.y, 0.0, 1.0);
+      vec2 blown = vec2(motion.z, min(motion.w, 0.0));
+      // What of the wind's lift would swing this column in through the body turns it round downwind.
+      float wrap = max(-dot(blown, d.xz), 0.0) * blown.x / max(length(blown), 1e-5);
+      float swept = (yaw + wrap) * pow(clamp(down / ${f(CAPE_MOTION.reach)}, 0.0, 1.0), weight);
+      if (abs(swept) > 1e-5) {
+        mat3 Y = rotY(-swept);
+        vec3 axis = vec3(0.0, 0.0, ${f(CAPE_AXIS_Z)});
+        q = Y * (q - axis) + axis;
+        H = Y * (H - axis) + axis;
+        t = Y * t;
+        nq = Y * nq;
+        out2 = vec2(q.x, q.z - ${f(CAPE_AXIS_Z)});
+        d = vec3(out2 / max(length(out2), 1e-5), 0.0).xzy;
+        e = vec3(-d.z, 0.0, d.x);
+      }
+      vec2 g = motion.xy;
+      g = d.xz * max(dot(g, d.xz), 0.0) + e.xz * dot(vec2(g.x, min(g.y, 0.0)), e.xz);
+      blown = d.xz * max(dot(blown, d.xz), 0.0) + e.xz * dot(blown, e.xz);
+      vec2 w = g * sqrt(v) + blown * pow(v, weight);
+      float m = length(w);
       if (m > 1e-5) {
         vec3 k = normalize(vec3(-w.y, 0.0, w.x));
         float cm = cos(m), sm = sin(m);
@@ -501,11 +630,20 @@ export const CAPE_VERTEX: Hook = {
         d = vec3(out2 / max(length(out2), 1e-5), 0.0).xzy;
         e = vec3(-d.z, 0.0, d.x);
       }
+      // The ripple's height off the face here, and its slope down the column (applied below).
+      if (ripple.x > 0.0) {
+        float a1 = ${f(CAPE_MOTION.waveDown[0])} * v + ${f(CAPE_MOTION.waveAcross[0])} * aBend.x - ripple.y;
+        float a2 = ${f(CAPE_MOTION.waveDown[1])} * v + ${f(CAPE_MOTION.waveAcross[1])} * aBend.x - ripple.z;
+        float wave = mix(sin(a1), sin(a2), ripple.w);
+        rippleOut = ripple.x * v * wave;
+        rippleSlope = ripple.x * (wave + v * mix(${f(CAPE_MOTION.waveDown[0])} * cos(a1), ${f(CAPE_MOTION.waveDown[1])} * cos(a2), ripple.w));
+      }
       float angle = 0.0;
       // Not the upper arms while the cape hangs: they rest against it at the shoulders, and the forearms
-      // start at the elbows. Once it swings, a local cape has no row near them but its hem's.
-      bool swinging = simulated || length(w) > ${f(SWING_ARMS)};
-      for (int k = 0; k < 8; k++) if (swinging || (k != 0 && k != 2)) angle = max(angle, capeSwing(H, t, d, ca[k], cb[k], cr[k] + ${f(SWING_MARGIN)}));
+      // start at the elbows. Once it swings, a local cape has no row near them but its hem's. They come
+      // in over a little swing, not at once, so a light gusty wind does not snap the edges.
+      float arms = simulated ? 1.0 : smoothstep(${f(SWING_ARMS[0])}, ${f(SWING_ARMS[1])}, length(motion.xy + motion.zw) + abs(yaw));
+      for (int k = 0; k < 8; k++) angle = max(angle, (k == 0 || k == 2 ? arms : 1.0) * capeSwing(H, t, d, ca[k], cb[k], cr[k] + ${f(SWING_MARGIN)}));
       float cs = cos(angle), sn = sin(angle);
       vec3 r = q - H;
       float a = dot(r, d), b = r.y;
@@ -515,6 +653,18 @@ export const CAPE_VERTEX: Hook = {
     }
     for (int k = 0; k < 8; k++) q += d * capeExit(q, d, ca[k], cb[k], cr[k] + margin);
     if (q.y > act.w && q.y < aPivot.y) q += d * capeExitBack(q, d, ${f(BACK_X / JOINT.shoulderX)} * aPivot.x + margin, ${f(BACK_Z)} * girth + margin);
+    // The ripple: two waves down and across the cloth's face, growing toward the hem, along the face
+    // on both sides alike (the lining shares the outside's points), its normal tilted by its slope so
+    // the shading shows it. After the pushes off the body, and in toward it never as far as half the
+    // margin, easing toward it: run into the limbs first, its troughs fought the pushes and snapped
+    // 20 cm in a frame; cut off sharp at the half margin, they still jumped 1.2 cm.
+    if (rippleOut != 0.0) {
+      vec3 face = cross(t, e);
+      face *= (dot(face, d) < 0.0 ? -1.0 : 1.0) / max(length(face), 1e-5);
+      float inward = 0.5 * margin;
+      q += face * (rippleOut >= 0.0 ? rippleOut : inward * tanh(rippleOut / inward));
+      nq = normalize(nq - t * (rippleSlope * dot(nq, face)));
+    }
     p = T * (q - hips) + hips;
     n = T * nq;
   }`,
@@ -551,6 +701,7 @@ const smoothstep = (a: number, b: number, v: number) => {
   const t = Math.min(1, Math.max(0, (v - a) / (b - a)))
   return t * t * (3 - 2 * t)
 }
+const mix = (a: number, b: number, t: number) => a + (b - a) * t
 
 /** `capeSwing` in `CAPE_VERTEX`. */
 function swingFor(H: Vec3, t: Vec3, d: Vec3, a: Vec3, b: Vec3, r: number): number {
@@ -559,7 +710,7 @@ function swingFor(H: Vec3, t: Vec3, d: Vec3, a: Vec3, b: Vec3, r: number): numbe
     const k = i / (SWING_SAMPLES - 1)
     const at = [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]
     const s = dot([at[0]! - H[0], at[1]! - H[1], at[2]! - H[2]], t)
-    if (s < SWING_NEAREST) continue
+    if (s < SWING_NEAR[0]) continue
     const need = dot([at[0]! - H[0] - t[0] * s, at[1]! - H[1] - t[1] * s, at[2]! - H[2] - t[2] * s], d) + r
     if (need <= 0) continue
     const fx = at[0]!
@@ -567,7 +718,7 @@ function swingFor(H: Vec3, t: Vec3, d: Vec3, a: Vec3, b: Vec3, r: number): numbe
     const far = Math.max(Math.hypot(fx, fz), 1e-5)
     const around = Math.acos(Math.min(1, Math.max(-1, (fx * d[0] + fz * d[2]) / far))) - Math.asin(Math.min(1, r / far))
     const share = 1 - smoothstep(SWING_WIDE, SWING_WIDE + SWING_FADE, around)
-    angle = Math.max(angle, share * Math.asin(Math.min(Math.sin(SWING_MOST), need / s)))
+    angle = Math.max(angle, share * smoothstep(SWING_NEAR[0], SWING_NEAR[1], s) * Math.asin(Math.min(Math.sin(SWING_MOST), need / s)))
   }
   return angle
 }
@@ -590,22 +741,23 @@ const outward = (q: Vec3): { d: Vec3; e: Vec3 } => {
 
 /**
  * A point of a cape moved and kept off a figure's limbs and back, on the CPU (`CAPE_VERTEX`): `q`
- * and its normal in the upper body's own frame (before its turn about the hips), `v` how far down the
- * cape it is (0 the shoulders, 1 the hem), `limbs` from `limbsOf` for the same frame, `hip` the hips'
- * height, `motion` the cape's swing (`capeMotion`, or `capeGait` for a simulated cape), `lattice`
+ * and its normal in the upper body's own frame (before its turn about the hips), `at` where it is on
+ * the cape (`aBend`: u across, v down, 0 the shoulders, 1 the hem), `limbs` from `limbsOf` for the
+ * same frame, `hip` the hips' height, `motion` the cape's (`capeMotion`, simulated or not), `lattice`
  * how far a simulated cape's lattice has moved the point (`capeLatticeAt`). Returns the point moved,
  * in the same frame.
  */
 export function pushCape(
   q: Vec3,
   normal: Vec3,
-  v: number,
+  at: readonly [number, number],
   limbs: Limbs,
   frame: CapeFrame,
   hip: number,
-  motion: readonly [number, number] = [0, 0],
+  motion: CapeSwing = CAPE_STILL,
   lattice: Vec3 | null = null,
 ): Vec3 {
+  const v = Math.min(1, Math.max(0, at[1]))
   const back = transpose(limbs.torso)
   const into = (v: Vec3): Vec3 => {
     const r = apply(back, [v[0], v[1] - hip, v[2]])
@@ -616,6 +768,7 @@ export function pushCape(
   let p: Vec3 = [q[0], q[1], q[2]]
   // The column's swing: t across the normal from the ring's tangent, pointing down.
   let t = cross(e, normal)
+  let rippleOut = 0
   const length = Math.hypot(t[0], t[1], t[2]) || 1e-5
   const sign = t[1] > 0 ? -1 : 1
   for (let i = 0; i < 3; i++) t[i] = (t[i]! * sign) / length
@@ -623,9 +776,7 @@ export function pushCape(
     const down = (frame.shoulderY - p[1]) / -t[1]
     const H: Vec3 = [p[0] - t[0] * down, p[1] - t[1] * down, p[2] - t[2] * down]
     if (lattice) {
-      const out = Math.max(lattice[0] * d[0] + lattice[2] * d[2], 0)
-      const round = lattice[0] * e[0] + Math.min(lattice[2], 0) * e[2]
-      const shift: Vec3 = [d[0] * out + e[0] * round, lattice[1], d[2] * out + e[2] * round]
+      const shift: Vec3 = [lattice[0], lattice[1], Math.min(lattice[2], 0)]
       const r0: Vec3 = [p[0] - H[0], p[1] - H[1], p[2] - H[2]]
       // Turned, never stretched (`CAPE_VERTEX`): a dropped forward swing keeps no rise.
       const strand = Math.hypot(r0[0], r0[1], r0[2])
@@ -638,23 +789,50 @@ export function pushCape(
       p = [H[0] + r1[0], H[1] + r1[1], H[2] + r1[2]]
       ;({ d, e } = outward(p))
     }
+    // A side wind's turn round the body, from nothing at the hang line, and further round where the
+    // lift would swing a windward column in (`CAPE_VERTEX`).
+    const lift: [number, number] = [motion.wind[0], Math.min(motion.wind[1], 0)]
+    const wrap = (Math.max(-(lift[0] * d[0] + lift[1] * d[2]), 0) * lift[0]) / Math.max(Math.hypot(lift[0], lift[1]), 1e-5)
+    const turnBy = (motion.yaw + wrap) * Math.pow(Math.min(1, Math.max(0, down / CAPE_MOTION.reach)), motion.weight)
+    if (Math.abs(turnBy) > 1e-5) {
+      const c = Math.cos(turnBy)
+      const s = Math.sin(turnBy)
+      const yaw = (x: number, z: number): [number, number] => [x * c - (z - CAPE_AXIS_Z) * s, x * s + (z - CAPE_AXIS_Z) * c + CAPE_AXIS_Z]
+      ;[p[0], p[2]] = yaw(p[0], p[2])
+      ;[H[0], H[2]] = yaw(H[0], H[2])
+      ;[t[0], t[2]] = [t[0] * c - t[2] * s, t[0] * s + t[2] * c]
+      ;({ d, e } = outward(p))
+    }
     // Out from the body or round it, never in through it, and never slid forward (`CAPE_VERTEX`).
-    const outwards = Math.max(motion[0] * d[0] + motion[1] * d[2], 0)
-    const sideways = motion[0] * e[0] + Math.min(motion[1], 0) * e[2]
-    const mx = d[0] * outwards + e[0] * sideways
-    const mz = d[2] * outwards + e[2] * sideways
-    const w = Math.hypot(mx, mz)
-    const m = w * Math.sqrt(Math.min(1, Math.max(0, v)))
+    const flat = ([x, z]: readonly [number, number]): [number, number] => {
+      const out = Math.max(x * d[0] + z * d[2], 0)
+      const round = x * e[0] + Math.min(z, 0) * e[2]
+      return [d[0] * out + e[0] * round, d[2] * out + e[2] * round]
+    }
+    const g = flat(motion.gait)
+    const blown = flat(lift)
+    const root = Math.sqrt(v)
+    const even = Math.pow(v, motion.weight)
+    const mx = g[0] * root + blown[0] * even
+    const mz = g[1] * root + blown[1] * even
+    const m = Math.hypot(mx, mz)
     if (m > 1e-5) {
-      const k: Vec3 = [-mz / w, 0, mx / w]
+      const k: Vec3 = [-mz / m, 0, mx / m]
       const r = turn([p[0] - H[0], p[1] - H[1], p[2] - H[2]], k, m)
       p = [H[0] + r[0], H[1] + r[1], H[2] + r[2]]
       t = turn(t, k, m)
       ;({ d, e } = outward(p))
     }
+    const [size, phase1, phase2, storm] = motion.ripple
+    if (size > 0) {
+      const m = CAPE_MOTION
+      rippleOut = size * v * mix(Math.sin(m.waveDown[0] * v + m.waveAcross[0] * at[0] - phase1), Math.sin(m.waveDown[1] * v + m.waveAcross[1] * at[0] - phase2), storm)
+    }
+    const arms = lattice ? 1 : smoothstep(SWING_ARMS[0], SWING_ARMS[1], Math.hypot(motion.gait[0] + motion.wind[0], motion.gait[1] + motion.wind[1]) + Math.abs(motion.yaw))
     let angle = 0
     capsules.forEach((c, k) => {
-      if (lattice || w > SWING_ARMS || (k !== LIMB.armR && k !== LIMB.armL)) angle = Math.max(angle, swingFor(H, t, d, c.a, c.b, c.r + SWING_MARGIN))
+      const share = k === LIMB.armR || k === LIMB.armL ? arms : 1
+      angle = Math.max(angle, share * swingFor(H, t, d, c.a, c.b, c.r + SWING_MARGIN))
     })
     const cs = Math.cos(angle)
     const sn = Math.sin(angle)
@@ -676,6 +854,14 @@ export function pushCape(
     const k = exitBack(p, d, (BACK_X / JOINT.shoulderX) * frame.shoulderX + CAPE_MARGIN, BACK_Z * frame.girth + CAPE_MARGIN)
     p[0] += d[0] * k
     p[2] += d[2] * k
+  }
+  // The ripple, after the pushes and in no more than half the margin (`CAPE_VERTEX`).
+  if (rippleOut !== 0) {
+    const face = cross(t, e)
+    const inward = 0.5 * CAPE_MARGIN
+    const by = rippleOut >= 0 ? rippleOut : inward * Math.tanh(rippleOut / inward)
+    const out = (by * (dot(face, d) < 0 ? -1 : 1)) / (Math.hypot(face[0], face[1], face[2]) || 1e-5)
+    p = [p[0] + face[0] * out, p[1] + face[1] * out, p[2] + face[2] * out]
   }
   return p
 }

@@ -4,6 +4,7 @@ export {
   CAPE_MARGIN,
   CAPE_MOTION,
   CAPE_SETTLE,
+  CAPE_STILL,
   CAPE_VERTEX,
   capeBodyOf,
   capeGait,
@@ -11,17 +12,21 @@ export {
   capeLatticeAt,
   capeMotion,
   capePieces,
+  capePush,
   capeRestless,
   capeRings,
+  capeSeeds,
   gustAt,
   pushCape,
   type CapeSpec,
+  type CapeSwing,
   type CapeWearer,
   type CapeWind,
 } from './cape'
+export { GUST, GUST_GLSL, gustOf } from './wind'
 export { ACTS, actor, Cast, rgbOf, type Act, type Actor, type CastOptions, type Frame } from './cast'
 export { crowdArt, type CrowdArt, type Species } from './crowd'
-export { faceFrom, PLAIN_FACE, type Face } from './face'
+export { faceFrom, PLAIN_FACE, SHUT_EYES_BIT, type Face } from './face'
 export { GroundCover, stoneGeometry, tuftGeometry, type CoverRgb, type CoverRing, type CoverSite, type CoverSpot, type GroundCoverOptions } from './ground-cover'
 export {
   bake,

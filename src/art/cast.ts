@@ -86,8 +86,12 @@ export type Frame = 'biped' | 'dragon'
  * - `sit`: on the ground, knees a little up and feet before, hands in the lap.
  * - `lean`: at ease, hands behind the back, leaning back a little, looking about.
  * - `talk`: a nod and a hand out as they speak, to whoever they face.
+ * - `scratch`: a hand up to the side of the head, rubbing, the head tipped toward it.
+ * - `sneeze`: once every 2.5 s, the head tips back as it builds, snaps forward with the body, a hand to the face, and comes back up.
+ *
+ * Appended only: a game stores these indices (`Actor.act`), so a new act goes on the end.
  */
-export const ACTS = ['none', 'idle', 'hammer', 'carry', 'pray', 'read', 'hoe', 'look', 'sit', 'lean', 'talk'] as const
+export const ACTS = ['none', 'idle', 'hammer', 'carry', 'pray', 'read', 'hoe', 'look', 'sit', 'lean', 'talk', 'scratch', 'sneeze'] as const
 export type Act = (typeof ACTS)[number]
 
 const ROWS = 6
@@ -231,6 +235,20 @@ const poseOf = (hook: string) => /* glsl */ `
       raiseR = 0.45 * speak * (0.7 + 0.3 * sin(b * 3.1)); elbowR = 0.12 + 0.8 * speak; inR = 0.25 * speak;
       elbowL = 0.12;
       nod = 0.06 + 0.07 * sin(b * 2.3); yaw += 0.12 * sin(b * 0.4);
+    } else if (what == 11) {
+      // The upper arm up and out to the side, the forearm folded back so the hand is at the side of
+      // the head, rubbing a few times a second; the head tips toward it.
+      float rub = sin(b * 14.0);
+      raiseR = 2.6 + 0.05 * rub; inR = -0.6; elbowR = 2.4 + 0.12 * rub;
+      elbowL = 0.12; yaw += 0.12; nod = 0.08; lean = -0.06; free = 0.0;
+    } else if (what == 12) {
+      // Builds over 1.5 s of its 2.5 s (the head back), snaps forward in 0.15 s, and comes back up.
+      float k = fract(b * 0.4);
+      float build = smoothstep(0.0, 0.6, k) * (1.0 - smoothstep(0.6, 0.66, k));
+      float snap = smoothstep(0.6, 0.66, k) * (1.0 - smoothstep(0.72, 1.0, k));
+      nod = -0.32 * build + 0.5 * snap; bend = -0.05 * build + 0.16 * snap;
+      raiseR = 0.9 * snap; elbowR = 1.7 * snap; inR = 0.45 * snap;
+      elbowL = 0.12; free = 0.0;
     }
     // Walking, the arms bend a little at the elbow, more as each comes forward.
     float walk = gait.z * free;

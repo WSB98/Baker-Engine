@@ -1,13 +1,12 @@
 import { type DataTexture } from 'three'
 import { describe, expect, test } from 'vitest'
-import { readFileSync } from 'node:fs'
-import { CAPE_MOTION, CAPE_SETTLE, CAPE_VERTEX, capeMotion, capePieces, capeRestless, capeRings, gustAt, pushCape, type CapeWearer, type CapeWind } from '../src/art/cape'
+import { CAPE_MOTION, CAPE_SETTLE, CAPE_STILL, CAPE_VERTEX, capeMotion, capePieces, capePush, capeRestless, capeRings, capeSeeds, pushCape, type CapeWearer, type CapeWind } from '../src/art/cape'
+import { GUST_GLSL, gustOf } from '../src/art/wind'
 import { frameOf, limbsOf, type Gait, type Vec3 } from '../src/art/limbs'
 import { actor, Cast } from '../src/art/cast'
 import { bake, BONE, BUILD, capeFrameOf, deform, figurePieces, JOINT, ROLES, template, type Colours, type Ring } from '../src/art/figure'
 import { toonLook } from '../src/art/toon'
 
-const GROUND_COVER_SOURCE = readFileSync(new URL('../src/art/ground-cover.ts', import.meta.url), 'utf8')
 const GREY: Colours =Object.fromEntries(ROLES.map((r) => [r, [0.5, 0.5, 0.5]])) as unknown as Colours
 /** A cloak's rings, hem to shoulders, as a game gives them. */
 const RINGS: readonly Ring[] = [
@@ -104,12 +103,13 @@ describe('a cape kept off the limbs', () => {
   const rest = Array.from({ length: pos.count }, (_, i) => [pos.getX(i), pos.getY(i), pos.getZ(i)] as Vec3)
   const normals = Array.from({ length: nor.count }, (_, i) => [nor.getX(i), nor.getY(i), nor.getZ(i)] as Vec3)
   const down = Array.from({ length: pos.count }, (_, i) => outside!.geometry.attributes.uv!.getY(i))
+  const across = Array.from({ length: pos.count }, (_, i) => outside!.geometry.attributes.uv!.getX(i))
   const frame = frameOf(BUILD)
   const cape = capeFrameOf(BUILD)
   const gait = (over: Partial<Gait> = {}): Gait => ({ phase: 0, stride: 0, armR: 0, armL: 0, turn: 0, act: 0, beat: 0, hip: JOINT.hip, ...over })
   const pushAll = (g: Gait) => {
     const limbs = limbsOf(g, frame, 0)
-    return rest.map((q, i) => pushCape(q, normals[i]!, down[i]!, limbs, cape, g.hip))
+    return rest.map((q, i) => pushCape(q, normals[i]!, [across[i]!, down[i]!], limbs, cape, g.hip))
   }
   const moved = (a: Vec3, b: Vec3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
   const outOf = (p: Vec3) => Math.hypot(p[0], p[2] + 0.02)
@@ -123,7 +123,7 @@ describe('a cape kept off the limbs', () => {
       // Swung 0.3 rad forward about the shoulders: forward and up, as the lattice moves a hem at a stop.
       const long = 1.455 - q[1]
       const shift: Vec3 = [0, long * (1 - Math.cos(0.3)), long * Math.sin(0.3)]
-      const now = pushCape(q, normals[i]!, 1, limbs, cape, JOINT.hip, [0, 0], shift)
+      const now = pushCape(q, normals[i]!, [across[i]!, 1], limbs, cape, JOINT.hip, CAPE_STILL, shift)
       // The forward part is dropped (it would part the cape over the limbs): the hem hangs where it
       // hung, not 4.6 cm higher.
       expect(Math.abs(now[1] - hang[i]![1]), `${q}`).toBeLessThan(0.005)
@@ -172,12 +172,13 @@ describe('a cape kept off the limbs', () => {
 
 describe('a cape in motion', () => {
   const still: CapeWind = [1, 0, 0, 0]
-  const wearer = (over: Partial<CapeWearer> = {}): CapeWearer => ({ x: 0, z: 0, heading: 0, phase: 0, stride: 0, cloth: [-1, 0, 0, 0], ...over })
+  const wearer = (over: Partial<CapeWearer> = {}): CapeWearer => ({ x: 0, z: 0, heading: 0, phase: 0, stride: 0, beat: 0, cloth: [-1, 0, 0, 0], ...over })
 
   test('standing in a calm it hangs; walking it trails behind, more the faster', () => {
-    expect(capeMotion(wearer(), 5, still)).toEqual([0, 0])
-    const walk = capeMotion(wearer({ stride: 0.3, phase: Math.PI / 4 }), 5, still)
-    const run = capeMotion(wearer({ stride: 0.6, phase: Math.PI / 4 }), 5, still)
+    const calm = capeMotion(wearer(), 5, still)
+    expect([...calm.gait, ...calm.wind, calm.ripple[0]]).toEqual([0, 0, 0, 0, 0])
+    const walk = capeMotion(wearer({ stride: 0.3, phase: Math.PI / 4 }), 5, still).gait
+    const run = capeMotion(wearer({ stride: 0.6, phase: Math.PI / 4 }), 5, still).gait
     expect(walk[1]).toBeLessThan(0)
     expect(run[1]).toBeLessThan(walk[1])
   })
@@ -185,7 +186,7 @@ describe('a cape in motion', () => {
   test('a stop throws it forward and it settles to under 1 cm at the hem within 2 s', () => {
     // Stopped from a walk of 1.4 m/s at 10 s.
     const stopped = wearer({ cloth: [-1, 10, -1.4, 0] })
-    const swing = (t: number) => capeMotion(stopped, t, still)[1]
+    const swing = (t: number) => capeMotion(stopped, t, still).gait[1]
     const peak = Math.max(...Array.from({ length: 60 }, (_, i) => swing(10 + i / 60)))
     expect(peak).toBeGreaterThan(0.1)
     // A metre of cape: its hem moves the swing in radians, in metres.
@@ -198,22 +199,27 @@ describe('a cape in motion', () => {
   test('the wind blows it downwind whichever way its wearer faces, and gusts only on a stage that draws', () => {
     const east: CapeWind = [1, 0, 0.6, 0]
     // Facing +z, east (+x) is the figure's own +x; turned a quarter to face +x, it blows from behind.
-    const [x0, z0] = capeMotion(wearer(), 3, east)
-    expect(x0).toBeGreaterThan(0.3)
-    expect(Math.abs(z0)).toBeLessThan(1e-9)
-    const [x1, z1] = capeMotion(wearer({ heading: Math.PI / 2 }), 3, east)
-    expect(Math.abs(x1)).toBeLessThan(1e-9)
-    expect(z1).toBeGreaterThan(0.3)
-    // Without gusts the push is steady; with them it follows the ground cover's gusts at the spot.
-    expect(capeMotion(wearer(), 3, east)).toEqual(capeMotion(wearer(), 7, east))
+    // From the side it turns the cape round the body, and past the turn's most lifts it to leeward.
+    const side = capeMotion(wearer(), 3, east)
+    expect(side.yaw + side.wind[0]).toBeGreaterThan(0.3)
+    expect(side.yaw).toBeGreaterThan(0.25)
+    expect(Math.abs(side.wind[1])).toBeLessThan(1e-9)
+    const behind = capeMotion(wearer({ heading: Math.PI / 2 }), 3, east)
+    expect(Math.abs(behind.wind[0]) + Math.abs(behind.yaw)).toBeLessThan(1e-9)
+    expect(behind.wind[1]).toBeGreaterThan(0.3)
+    // Without gusts the push is steady; with them it follows the shared gust field where it stands,
+    // read as early as the wearer's own lag.
+    expect(capeMotion(wearer(), 3, east)).toEqual({ ...capeMotion(wearer(), 7, east), ripple: capeMotion(wearer(), 3, east).ripple })
     const gusty: CapeWind = [1, 0, 0.6, 1]
-    expect(capeMotion(wearer({ x: 2, z: 5 }), 3, gusty)[0] - x0).toBeCloseTo(0.6 * CAPE_MOTION.gust * gustAt(2, 5, 3), 9)
+    const { lag } = capeSeeds(0)
+    expect(capePush(wearer({ x: 2, z: 5 }), 3, gusty, 1, lag)).toBeCloseTo(0.6 * (1 + CAPE_MOTION.gust * gustOf(2, 5, 3 - lag, 1, 0)), 9)
+    // In world units of 0.055 a metre, the same gust stands 0.055 as far off.
+    expect(capePush(wearer({ x: 0.11, z: 0.275 }), 3, gusty, 0.055, lag)).toBeCloseTo(capePush(wearer({ x: 2, z: 5 }), 3, gusty, 1, lag), 9)
   })
 
-  test("the shader's gusts are the ground cover's, so a cape and the grass beside it move together", () => {
-    const grass = 'sin(uTime * 1.7 + root.x * 9.0 + root.z * 7.0) + 0.5 * sin(uTime * 3.9 + root.x * 23.0 - root.z * 17.0)'
-    expect(GROUND_COVER_SOURCE).toContain(grass)
-    expect(CAPE_VERTEX.head).toContain(grass.replaceAll('root', 'place'))
+  test("the shader's gusts are the shared field's", () => {
+    expect(CAPE_VERTEX.head).toContain(GUST_GLSL)
+    expect(CAPE_VERTEX.head).toContain('gustOf(place.xz / metre, uTime - lag, uCapeWind.xy)')
   })
 
   test('a swing moves the hem most and the shoulders not at all', () => {
@@ -227,8 +233,8 @@ describe('a cape in motion', () => {
     for (let i = 0; i < pos.count; i++) {
       const q: Vec3 = [pos.getX(i), pos.getY(i), pos.getZ(i)]
       const n: Vec3 = [nor.getX(i), nor.getY(i), nor.getZ(i)]
-      const at = pushCape(q, n, uv.getY(i), limbs, frame, JOINT.hip)
-      const blown = pushCape(q, n, uv.getY(i), limbs, frame, JOINT.hip, [0, -0.4])
+      const at = pushCape(q, n, [uv.getX(i), uv.getY(i)], limbs, frame, JOINT.hip)
+      const blown = pushCape(q, n, [uv.getX(i), uv.getY(i)], limbs, frame, JOINT.hip, { ...CAPE_STILL, gait: [0, -0.4] })
       const moved = Math.hypot(blown[0] - at[0], blown[1] - at[1], blown[2] - at[2])
       if (q[1] > 1.38) expect(moved).toBe(0)
       if (q[1] < 0.43) hem = Math.max(hem, moved)

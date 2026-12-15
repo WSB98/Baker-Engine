@@ -21,7 +21,8 @@ export interface Timers {
 }
 
 export interface IdleOptions<C extends string> {
-  readonly clips: Readonly<Record<C, ClipSpec>>
+  /** The clips this picture has; one it lacks (a strip baked without it) is never played. */
+  readonly clips: { readonly [K in C]?: ClipSpec }
   /** Plays a clip; the scheduler counts it done after its `ms`. */
   readonly play: (clip: C) => void
   /** May a clip play now? Asked when one is due; a no skips it until its next turn. Defaults to `idleAllowed`. */
@@ -89,13 +90,14 @@ export class IdleClips<C extends string> {
     this.timer = null
   }
 
-  /** Plays a clip now, if none is playing: false if one was. */
+  /** Plays a clip now, if none is playing: false if one was, or if the picture has no such clip. */
   play(clip: C): boolean {
-    if (this.playing !== null) return false
+    const spec = this.o.clips[clip]
+    if (this.playing !== null || !spec) return false
     this.playing = clip
     this.played++
     this.o.play(clip)
-    const ms = this.o.clips[clip].ms
+    const ms = spec.ms
     this.ending = this.timers.set(() => {
       this.ending = null
       this.playing = null
@@ -112,7 +114,7 @@ export class IdleClips<C extends string> {
   }
 
   private wait(c: C): number {
-    const [lo, hi] = this.o.clips[c].every
+    const [lo, hi] = this.o.clips[c]!.every
     return (lo + this.random() * (hi - lo)) * 1000
   }
 

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { CLOTH, Lattice, LATTICE_ACROSS, LATTICE_DOWN, LATTICE_POINTS, type ClothBody, type ClothForces } from '../src/physics/cloth'
-import { CAPE_MOTION, capeLattice, capeLatticeAt, capeMotion, pushCape, type CapeWind } from '../src/art/cape'
+import { CAPE_MOTION, capeLattice, capeLatticeAt, capeMotion, capeSeeds, pushCape, type CapeWind } from '../src/art/cape'
 import { actor } from '../src/art/cast'
 import { BUILD, capeFrameOf, type Ring } from '../src/art/figure'
 import { frameOf, limbsOf, type Vec3 } from '../src/art/limbs'
@@ -80,7 +80,8 @@ describe('cloth', () => {
       }
     }
     walkAndStop(l, slot, 2, check)
-    const gale = CAPE_AIR * (1 + CAPE_MOTION.gust / CAPE_MOTION.wind * 1.5)
+    // A storm's peak push on the stiffest cape.
+    const gale = CAPE_AIR * (1 + CAPE_MOTION.gust) * CAPE_MOTION.stiff[1]
     for (let t = 0; t < 3; t += DT) {
       l.step(slot, DT, calm({ airX: gale * Math.sin(t * 3), airZ: -gale }), BODY)
       check()
@@ -154,10 +155,12 @@ describe('simulated capes', () => {
   const wind: CapeWind = [1, 0, 1, 0]
 
   // The gait's sway is added after the lattice's move, the closed form's all at once, and a lattice
-  // column turns the shortest way: 1.6 cm apart at the hem's corner walking, 5 in a gale at a run.
+  // column turns the shortest way about where it hung, where the closed form's side wind turns the
+  // cape round the body, hang line and all: 1.6 cm apart at the hem's corner walking, 7.3 in a gale
+  // across a run.
   test.each([
     ['walking in still air', 0.3, [0, 0, 0, 0] as CapeWind, 0.02],
-    ['running across a full wind', 0.6, wind, 0.06],
+    ['running across a full wind', 0.6, wind, 0.08],
   ])('a cape taken on %s starts where the closed form has it: no jump', (_, stride, wind, most) => {
     const a = actor({ x: 3, z: 1, heading: 0.7, stride, phase: 1.1, cloth: [-1, 0, stride * 2.4, 0] })
     const time = 0.4
@@ -168,7 +171,7 @@ describe('simulated capes', () => {
     const limbs = limbsOf(a, frameOf(BUILD), time)
     const frame = capeFrameOf(BUILD)
     const motion = capeMotion(a, time, wind)
-    const gait = [CAPE_MOTION.sway * Math.sin(a.phase) * a.stride, CAPE_MOTION.bounce * Math.cos(2 * a.phase) * a.stride] as const
+    const gait = capeMotion(a, time, wind, 1, true)
     const shifts = new Float32Array(LATTICE_POINTS * 3)
     for (let k = 0; k < LATTICE_POINTS; k++) for (let c = 0; c < 3; c++) shifts[k * 3 + c] = moved[k * 4 + c]!
     for (let k = 0; k < LATTICE_POINTS; k++) {
@@ -177,8 +180,8 @@ describe('simulated capes', () => {
       const n: Vec3 = [q[0] / out, 0, q[2] / out]
       const v = Math.floor(k / LATTICE_ACROSS) / (LATTICE_DOWN - 1)
       const u = (k % LATTICE_ACROSS) / (LATTICE_ACROSS - 1)
-      const closed = pushCape(q, n, v, limbs, frame, a.hip, motion)
-      const simulated = pushCape(q, n, v, limbs, frame, a.hip, gait, capeLatticeAt(shifts, u, v))
+      const closed = pushCape(q, n, [u, v], limbs, frame, a.hip, motion)
+      const simulated = pushCape(q, n, [u, v], limbs, frame, a.hip, gait, capeLatticeAt(shifts, u, v))
       expect(distance(closed, simulated), `point ${k}`).toBeLessThan(most)
     }
   })
@@ -195,8 +198,10 @@ describe('simulated capes', () => {
     const now: Vec3 = [hem[0] + moved[m! * 4]!, hem[1] + moved[m! * 4 + 1]!, hem[2] + moved[m! * 4 + 2]!]
     // Downwind is the figure's +x at heading 0: the angle its hem has swung that way about its top.
     const angle = Math.atan2(now[0] - top[0], top[1] - now[1]) - Math.atan2(hem[0] - top[0], top[1] - hem[1])
-    expect(angle).toBeGreaterThan(CAPE_MOTION.wind - 0.15)
-    expect(angle).toBeLessThan(CAPE_MOTION.wind + 0.15)
+    // Both as stiff as the wearer's own cape (`capeSeeds`).
+    const closed = CAPE_MOTION.wind * capeSeeds(a.beat).stiff
+    expect(angle).toBeGreaterThan(closed - 0.15)
+    expect(angle).toBeLessThan(closed + 0.15)
   })
 
   test('let go, it goes back to the closed form; and it is restless only while moving', () => {

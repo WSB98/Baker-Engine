@@ -145,6 +145,8 @@ src/
     assets.ts            Assets: a game's files by id, each read once (the desktop seam)
     storage.ts           TextStore, browserStore, memoryStore: text kept between visits (the desktop seam)
     worker.ts            requester, respond: one request, one reply, over a worker (the desktop seam)
+    limits.ts            panelLimits, panelHeight: a UI panel's heights from the window and what is docked round it
+    clips.ts             IdleClips, idleAllowed, flipStrip: a small picture's idle clips on one timer, played as a flip book
   render/                THREE.JS.
     stage.ts             Stage: renderer, ortho camera, render on demand paced to the refresh, frame reasons (why),
                          warm (shaders off the frame), views, orbit, zoom, shift, camera rigs (CameraRig), hooks, capture,
@@ -153,6 +155,7 @@ src/
                          vignette, grain, posterize with Bayer dither; one extra draw
     instanced-layer.ts   InstancedLayer: one draw call per family; sync and ring modes
     picking.ts           rayAt, pickGround
+    painter.ts           Painter, offscreenRenderer, webglPainter: one offscreen renderer for pictures in the UI, jobs queued
     look.ts              LookRig: a perspective look-around camera a Stage can render through (setLook)
     seat.ts              SeatRig: a perspective seat at a board (orbit, tilt, lean, eased), framed inside a UI's insets
     surfaces.ts          SURFACE_GLSL: brick, stone, plaster, wood, roofing drawn from world position, fading by screen size
@@ -271,6 +274,16 @@ Done is decided by these, not by judgment:
 4. **A consumer still passes its own gates** when an engine change affects it (M1 onward): Churn's typecheck, tests and `npm run sim`.
 
 ## Decisions log
+
+- **2026-12-15 (a ruler's cameo: a change to `art` asked and approved by the owner, and additions):**
+  Ensonya RTS's information UI (its `docs/research/2026-12-15-information-ui.md`, decision 2a).
+  Changed: `ACTS` gained `scratch` and `sneeze`, appended so every stored index keeps its act, with
+  their copies in `limbs.ts`; the portrait's face gained lids that shut under `SHUT_EYES_BIT` (128, a
+  `show` bit of Baker's own), 24 triangles at the portrait level only. A figure that sets
+  neither draws as before. Added: `runtime/limits.ts`, `runtime/clips.ts` and `render/painter.ts`
+  (the shared offscreen renderer and its queue, from Churn's `scene/portrait.ts`; Churn may switch to
+  it as its own change). Churn and Wave Dash do not import `art`; their gates were run anyway and pass
+  (`docs/modules/art.md`, Acts; `runtime.md`, Panel limits and idle clips; `render.md`, Painter).
 
 - **2026-12-15 (capes, two changes to `art` asked and approved by the owner, and three additions):**
   Ensonya RTS's cloth note (its `docs/research/2026-12-15-cloth-and-customization.md`, decisions 1

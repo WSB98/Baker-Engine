@@ -114,6 +114,13 @@ describe('IdleClips', () => {
     expect(idle.playing).toBe(null)
     expect(idle.playedMs).toBe(1600)
   })
+
+  test('a clip the picture lacks is refused, not thrown', () => {
+    const t = fakeTime()
+    const idle = new IdleClips<'blink' | 'sneeze' | 'yawn'>({ clips, play: () => {}, may: () => true, now: t.now, timers: t.timers })
+    expect(idle.play('yawn')).toBe(false)
+    expect(idle.played).toBe(0)
+  })
 })
 
 describe('Painter', () => {

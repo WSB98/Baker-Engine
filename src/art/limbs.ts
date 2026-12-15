@@ -189,6 +189,14 @@ function actPose(g: Gait, time: number): ActPose {
     p.elbowR = 0.12 + 0.8 * speak
     p.inR = 0.25 * speak
     p.elbowL = 0.12
+  } else if (what === 11) {
+    const rub = Math.sin(b * 14)
+    Object.assign(p, { raiseR: 2.6 + 0.05 * rub, inR: -0.6, elbowR: 2.4 + 0.12 * rub, elbowL: 0.12, lean: -0.06, free: 0 })
+  } else if (what === 12) {
+    const k = fract(b * 0.4)
+    const build = smoothstep(0, 0.6, k) * (1 - smoothstep(0.6, 0.66, k))
+    const snap = smoothstep(0.6, 0.66, k) * (1 - smoothstep(0.72, 1, k))
+    Object.assign(p, { bend: -0.05 * build + 0.16 * snap, raiseR: 0.9 * snap, elbowR: 1.7 * snap, inR: 0.45 * snap, elbowL: 0.12, free: 0 })
   }
   return p
 }
