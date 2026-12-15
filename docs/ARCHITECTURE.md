@@ -190,6 +190,8 @@ src/
     ads.ts               AdAtlas, AdSource, fillFrom, Viewability, IAB thresholds
     house.ts             HOUSE and BRANDS creatives painted in code; houseAds, parkBrands
     screens.ts           Billboards, brandedBoxes, screenMaterial
+    heightmesh.ts        createHeightMesh: land as quadtree tiles whose vertices slide between levels (CDLOD), skirted, cut
+                         under the sea; HEIGHT_MORPH for the game's own material; LandField
   scenes/                BROWSER. Ready-made worlds around a play area.
     central-park.ts      CentralPark
     props.ts             trees, lamps, benches, the plane, paths, grass, water, windows, blob shadows
@@ -266,6 +268,25 @@ Done is decided by these, not by judgment:
 
 ## Decisions log
 
+- **2026-12-14 (the height mesh, an addition to `world`):** Ensonya's `world/heightmesh.ts` (CDLOD
+  tiles whose vertices slide toward the coarser level, skirts, the sea's triangles left out) is
+  general; what kept it in the game was its shader, which drew Ensonya's board, roads, layered stone,
+  shore and snow inline. Split by a hook: the game makes each level's material
+  (`material(level, morph)`), its vertex stage running `HEIGHT_MORPH`, and gives its own `heightAt`
+  and `colorAt`. Placed in `world`, not `render`: it needs a toon vertex hook (`art`) and a height
+  field, and `world` already imports `art` and `nav`. The field is `nav`'s `HeightField` with dry
+  hollows, as `nav/roads.ts` takes the land, so no layer imports `terrain` and no rule changed
+  (Baker terrain's `Terrain` fits it as it is). Ensonya's tests of the tiling moved with it
+  (`test/heightmesh.test.ts`); Ensonya keeps its shading and checks its tour shots unchanged.
+- **2026-12-14 (places as data stay in the game, for now):** Ensonya's step 3 (its OUTLINE section
+  19.3) turns every place into one data shape, the place plan (districts, lots, roads, walls,
+  bridges, fields and kit pieces), drawn by one builder. Nothing of it enters Baker yet. The plan's
+  schema and builder name Ensonya's kit parts, cultures and district kinds, and one game builds
+  places: extract, don't design. The general piece under it, the footprint index (turned rectangles,
+  their overlap, a grid that answers "is this ground taken", Ensonya's `Lots`), is the same rectangle
+  as `nav`'s `Obstacle` and is the candidate to move into `nav` as an addition once Ensonya's
+  generator and place editor have used it. A kit-agnostic plan schema waits for a second game that
+  lays out towns.
 - **2026-12-14 (the cast fades, with the user's OK):** a change to `art/cast.ts` on `main`, for
   Ensonya's people (OUTLINE section 19, step 2), who popped in and swapped levels at once: about 520
   hard swaps on a zoom into Taer Torrek. `CastOptions.fade` (seconds, default 0: as before) fades a

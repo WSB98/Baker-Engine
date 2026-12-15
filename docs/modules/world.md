@@ -1,4 +1,4 @@
-# world: living backdrops and in-world ad screens
+# world: living backdrops, land, and in-world ad screens
 
 **Three.js and the DOM** (imports `art`, `nav`, `render`, `runtime`, `math`, `kernel`). Added 2026-10-19. Seen on `dev/park.html`; tested in `test/world.test.ts`. Background: `docs/research/world-systems.md` here and Churn's `docs/research/in-world-ads.md`.
 
@@ -10,6 +10,7 @@
 | `hopper.ts` | `Hopper`: a rabbit's life (sit and look about for under two seconds, then a run of 1 to 5 chained hops somewhere allowed, blinking as it goes), each run closed-form from its start. With `seen`, a rabbit in sight stays in sight, and one out of sight hops back into view or heads for `home`. It turns to a new heading during the crouch, the short way, and idle life fades into a run (0.08 s) and back out of the landing (0.25 s), so a look about or an ear flick never snaps. `sit(on)` holds it seated (a run under way finishes); `restsIn(now)` says how long until it's still |
 | `ads.ts` | `AdAtlas` (one canvas of 2:1 cells, one texture; the park uses 4 x 5; `refresh()` repaints the cells whose creative's `revision` moved), `AdSource` and `fillFrom` (a chain of sources), `Viewability` and the `IAB` thresholds (`onSample` gets every surface's measure at every sample, for an ad network's SDK that counts from what the game reports), `ScreenRect` (what a HUD covers, as canvas fractions) |
 | `house.ts` | Creatives painted in code: `HOUSE` (Spellbox, Baker Games, Churn; labelled "Ad") and `BRANDS` (invented park brands; unlabelled set dressing). `houseAds(links, exclude)` leaves out the game it's shown in |
+| `heightmesh.ts` | `createHeightMesh`: land as tiles in a quadtree whose vertices slide between detail levels (CDLOD), skirted, cut where the sea is deep and kept wherever any sample is dry; `HEIGHT_MORPH`, the vertex stage's slide for the game's own material; `LandField`. Below, "Height mesh" |
 | `screens.ts` | `Billboards` (every flat screen in one instanced draw, each also `Measured`; a board has a yaw and an optional back-lean, `tilt`; a face stands proud of its frame by 2% of its height, up to 30 cm, and the frame material it's given is pushed back in depth with `polygonOffset`, so distant boards never flicker; `frameBack(board)` is where the frame's back stands, for legs and posts), a two-sided screen reads the right way round from behind, `aim(at, eye)` (the yaw and tilt that face a board head-on to an eye), `brandedBoxes`, `screenMaterial` (self-lit, fogged, an optional banner ripple), `withRects` |
 
 ## The ad model
@@ -19,6 +20,39 @@
 3. **Google ads never go on these surfaces.** AdSense, H5 Games, Ad Manager and AdMob creatives render in cross-origin iframes that WebGL can't sample, and their policies forbid altering or re-rendering them. Google placements belong around the canvas and at breaks (Churn's `docs/research/distribution-seo.md`).
 4. **Portals ban cross-promotion.** For CrazyGames, Poki and GameDistribution builds, the chain is park brands only.
 5. **Viewability is IAB/MRC Intrinsic In-Game 2.0**: at least 50% of the creative on screen, covering at least 1.5% of the screen, within 55 degrees of head-on, for one continuous second, sampled every 200 ms; backward-facing never counts. Measured on the CPU from the corners: no extra render pass. Time counts only between two viewable samples in a row. The UI is taken away: `Viewability` takes an `occluders()` callback, read at each sample, of `ScreenRect`s (a game's HUD panels), and clips each surface's on-screen polygon against them (overlapping occluders are taken away twice, so it errs low). Scenery is taken away too: a `blockers()` callback, read at each sample, of balls in world space (`Blocker`: a tree's crown, a stretch of trunk, a passer-by). A 5 by 3 grid of points over the part of the surface on screen, clear of the UI, is tested along each point's line to the eye, and the visible area is scaled by the share no ball stands in front of. Balls near the line from the eye to the surface's center are picked out first, so a few hundred cost little. **Not yet modelled:** other boards and buildings as blockers (towers are boxes, not balls), and idle-time exclusion. Both come before any number is reported to a buyer.
+
+## Height mesh
+
+`world/heightmesh.ts`, from Ensonya RTS's `world/heightmesh.ts` (2026-12-14), tested in
+`test/heightmesh.test.ts`. A heightfield drawn as tiles in a quadtree, after Strugar's CDLOD (2010):
+
+- **Tiles.** `tilesX` by `tilesZ` roots, each a grid of `cells` by `cells` quads. Inside `ranges[k]`
+  of the camera (measured to the tile's box) a tile of level k + 1 splits into four of level k, the
+  same grid over a quarter of the area. Tiles are built when first needed and kept. `budget` caps the
+  tiles built in one `update`: a split it can't afford draws the coarser tile, at its own full
+  detail, until a later update (`stats.pending`).
+- **No pop.** Each vertex carries where the coarser grid has it (`aMorph`, `aMorphNormal`,
+  `aMorphColor`: an odd vertex the mean of its two even neighbours) and slides there with its
+  distance from the camera, from 62% to 97% of its level's range, and never before the finer range
+  plus a tile's diagonal, so none is mid-slide when a tile splits. A fully slid tile lies on its
+  parent's triangles, so a switch moves nothing on screen. Ranges too close for that are refused.
+  Skirts (`skirt`, 0.6 by default) hang under every edge for any rounding left.
+- **Water.** A triangle whose corners all lie 0.3 under `seaLevel` at both their own and their slid
+  heights is not built; a quad with any dry sample (or dry hollow, `LandField.hollows`) is always
+  built whole, so a game that cuts its water by the full-detail shoreline never shows a hole.
+- **The game's part.** The field is `nav`'s `HeightField` with hollows (Baker terrain's `Terrain` is
+  one); the game passes its own `heightAt` (vertices, and normals across a sample either way) and
+  `colorAt` (the vertex colour), and makes each level's material: `material(level, morph)`, whose
+  vertex stage runs `HEIGHT_MORPH` (a toon vertex hook; it leaves `placed`, the vertex before it
+  slides, for the game's own code after it) and whose uniforms take `morph`'s `uMorph`. The mesh
+  disposes those materials with its tiles.
+- **`finest`**: the finest quads (x and z of the grid's corner, a quad's width and depth). Each
+  quad's two triangles are cut on its (x0, z0) to (x1, z1) diagonal and part from the bilinear field
+  between samples; water or walkers that must meet the ground as drawn follow them.
+
+Ensonya draws its board, roads, layered stone, shore and snow through `material`; none of that is
+here. Not here yet: geomorphing across the skirts of tiles two levels apart (the ranges keep
+neighbours within a level), and building tiles in a worker.
 
 ## Measured (2026-10-19, `dev/park.html`, mid quality)
 
