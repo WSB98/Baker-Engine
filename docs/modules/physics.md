@@ -1,11 +1,12 @@
-# physics: baked flights and swept boxes
+# physics: baked flights, swept boxes and cloth
 
-`baker-engine/physics` · pure · `src/physics/` · tests: `test/physics.test.ts`, `test/collision.test.ts`
+`baker-engine/physics` · pure · `src/physics/` · tests: `test/physics.test.ts`, `test/collision.test.ts`, `test/cloth.test.ts`
 
-Two kinds of motion, both deterministic and both pure, so a server, a bot and a test run them exactly as the client does.
+Three kinds of motion, all deterministic and all pure, so a server, a bot and a test run them exactly as the client does.
 
 - **Baked flights** (`flight.ts`): a throw simulated once and played back from samples. It costs a lookup a frame however many things are in the air, and it freezes, rewinds and replays with whatever clock reads it, exactly like a closed-form motion.
 - **Swept boxes** (`brush.ts`, `trace.ts`, `move.ts`): a box moved through a world of convex solids, sliding along what it hits. This is a kinematic character controller in the Quake lineage, for games whose movement is the product. Wave Dash is the first user.
+- **Cloth** (`cloth.ts`): capes as small lattices of points stepped on a fixed step. Ensonya RTS is the first user.
 
 ## flight.ts
 
@@ -80,6 +81,16 @@ fits(world, at, hull)                                  // a placement test
 - **`contacts`** collects every plane touched (up to `MAX_CONTACTS`). A game can find walls to run along or ramps to surf without tracing again.
 - **What the game decides:** gravity, friction, acceleration, what counts as ground (`minGroundNy`), and modes. The engine moves a box; the game decides how it wants to move. Wave Dash's `src/sim/move/` is the reference.
 
+## cloth.ts: capes as lattices
+
+Added 2026-12-15 for the capes nearest the camera (`modules/art.md`, Capes; `modules/world.md`, Capes). `Lattice` holds many capes in flat arrays, a slot a cape: 4 strands of 4 points, the top row pinned at the shoulders, in each figure's own frame.
+
+- **A step** (`step(slot, dt, forces, body)`, on the game's fixed step): two substeps, each a Verlet move, one pass over the links (down each strand, across each row, and skipping one down each strand against bending), collisions, and tethers. Forces on the free points: a pull back to the hanging shape (`CLOTH.pull`, 30 per second squared, so it swings at 0.9 a second as the closed form does), drag toward the air moving past the figure (the wind less its own velocity, more toward the hem), and the figure's own acceleration and turn, which the cape lags.
+- **Tethers** (long-range attachments, Kim, Chentanez and Mueller, SCA 2012): each point is drawn back within its strand's rest length of the strand's pinned top. With them one link pass keeps each strand within 1.1% of its length through a hard stop and a gale; without them it took three passes for 1.7%.
+- **Collisions**: an upright elliptic cylinder for the back and capsules for the legs (`ClothBody`), each point pushed straight out from the body's middle, with a 2 cm margin (the shader adds the rest).
+- **Sleep**: a cape whose points all moved under 0.5 mm a step for 15 steps, and that nothing new has stirred (`stirred`: the figure speeding, slowing, turning, or the air past it changing), is left alone until something does.
+- **Cost** (Node 24 on the owner's desktop, every cape awake, walking, turning in gusts, with the glue in `world/capes.ts`): 48 capes 0.18 ms a step, 16 capes 0.07 ms. Doubles, not floats: a `Float32Array` read converts, and the step is all reads.
+
 ## Lineage
 
 The swept-box code is new. It was written from the published design of the Quake III collision model and player movement, as players and modders have long described it:
@@ -93,6 +104,7 @@ No id Software or Valve source was copied. Quake III's source is GPL-2.0, and no
 ## Tests
 
 - **`physics.test.ts`:** flights land on the mark, bounce, settle and lean.
+- **`cloth.test.ts`:** a cape is the same to the bit from the same inputs; its strands hold within 2%; it trails a walker, swings forward at a stop and sleeps within 3 s; it keeps off the back and a leg; with `world/capes.ts`, it starts where the closed form has it, hangs as far downwind, ignores a figure placed across the map, is the same at any scale and at 30 or 144 frames a second (through the swing, at the instants both draw), still moves and sleeps at 7, and keeps a row let go still while a fading copy may draw it.
 - **`collision.test.ts`:**
   - box and prism brushes, bevels and winding;
   - traces against faces and slopes;

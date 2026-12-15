@@ -9,12 +9,15 @@ const figure = () => new BoxGeometry()
 const castOf = (fade?: number, street = 4) =>
   new Cast(toonLook(), { slots: { far: { count: 4, vertices: 24 }, street: { count: street, vertices: 24 } }, ...(fade === undefined ? {} : { fade }) })
 
-/** Each instance drawn, and the fade its row holds (the fifth texel of five). */
+/** Floats in a figure's row: six texels of four. */
+const ROW = 24
+
+/** Each instance drawn, and the fade its row holds (the fifth texel of six). */
 function fadesOf(c: Cast): Map<number, number> {
   const rows = (c.material.uniforms['uRows']!.value as DataTexture).image.data as Float32Array
   const out = new Map<number, number>()
   infosOf(c).forEach((info, i) => {
-    if (info.active) out.set(i, rows[i * 20 + 16]!)
+    if (info.active) out.set(i, rows[i * ROW + 16]!)
   })
   return out
 }
@@ -120,6 +123,8 @@ describe('cast fades', () => {
 
   test('a figure\'s row is written as it comes, not left to the next sync', () => {
     const c = castOf(0.3)
+    // One standing by first, so the figure tested is not at instance 0.
+    c.add(actor({ x: 7 }), figure(), 'street')
     const gone = actor({ x: 9 })
     c.add(gone, figure(), 'street')
     c.sync()
@@ -128,9 +133,10 @@ describe('cast fades', () => {
     const a = actor({ x: 2 })
     c.add(a, figure(), 'street')
     const rows = (c.material.uniforms['uRows']!.value as DataTexture).image.data as Float32Array
-    const [instance, fade] = [...fadesOf(c)][0]!
+    const [instance, fade] = [...fadesOf(c)].find(([i]) => rows[i * ROW] === 2)!
+    expect(instance).toBeGreaterThan(0)
     expect(fade).toBe(0)
-    expect(rows[instance * 20]).toBe(2)
+    expect(rows[instance * ROW + 1]).toBe(0)
   })
 
   test('a third level mid-fade takes over from the level showing less, so at most half changes', () => {
@@ -188,20 +194,28 @@ describe('cast fades', () => {
 
   test('a figure removed fades out where it last stood, though its actor moves on', () => {
     const c = castOf(0.3)
-    const a = actor({ x: 5 })
+    // One standing by first, so the figure tested is not at instance 0.
+    const other = actor({ x: 1, z: 1 })
+    c.add(other, figure(), 'street')
+    const a = actor({ x: 5, z: 6 })
     c.add(a, figure(), 'street')
     c.sync()
     c.remove(a)
-    expect(c.count).toBe(0)
+    expect(c.count).toBe(1)
     a.x = 99
     c.sync(0.15)
     const rows = (c.material.uniforms['uRows']!.value as DataTexture).image.data as Float32Array
-    const [instance, fade] = [...fadesOf(c)][0]!
+    const [instance, fade] = [...fadesOf(c)].find(([, f]) => f < 0)!
+    expect(instance).toBeGreaterThan(0)
     expect(fade).toBeCloseTo(-0.5)
-    expect(rows[instance * 20]).toBe(5)
-    expect(c.mesh.visible).toBe(true)
+    expect(rows[instance * ROW]).toBe(5)
+    expect(rows[instance * ROW + 2]).toBe(6)
     c.sync(0.2)
-    expect(fadesOf(c).size).toBe(0)
+    // Faded out: only the one standing by is drawn.
+    expect([...fadesOf(c).keys()]).not.toContain(instance)
+    expect(fadesOf(c).size).toBe(1)
+    c.remove(other)
+    c.sync(Infinity)
     expect(c.mesh.visible).toBe(false)
   })
 

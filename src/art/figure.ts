@@ -22,8 +22,14 @@ export const DETAILS = ['far', 'local', 'street', 'portrait'] as const
  */
 export type Detail = (typeof DETAILS)[number]
 
-/** Bones a vertex moves with. A creature's frame (`dragon`) reads them as its own: hind legs, forelegs, neck. */
-export const BONE = { torso: 0, legR: 1, legL: 2, armR: 3, armL: 4, head: 5, tail: 6, wingR: 7, wingL: 8 } as const
+/**
+ * Bones a vertex moves with. A creature's frame (`dragon`) reads them as its own: hind legs, forelegs, neck.
+ * `cape` is cloth hung from a person's shoulders (`cape.ts`): it moves with the upper body, and a game's
+ * vertex hook (`CastOptions.vertex`) moves it further. Its vertices carry their place on the cape in
+ * `aBend` and their figure's frame in `aPivot` and `aPrint` (`bake`), as a cape never bends at a joint,
+ * turns about one, or takes a crest.
+ */
+export const BONE = { torso: 0, legR: 1, legL: 2, armR: 3, armL: 4, head: 5, tail: 6, wingR: 7, wingL: 8, cape: 9 } as const
 export type Bone = (typeof BONE)[keyof typeof BONE]
 
 /** Colour roles a piece takes from the figure's colours; a piece may give its own colour instead. */
@@ -535,6 +541,8 @@ const PIVOT: Readonly<Record<Bone, readonly [number, number]>> = {
   [BONE.tail]: [0.76, -0.12],
   [BONE.wingR]: [1.32, -0.14],
   [BONE.wingL]: [1.32, -0.14],
+  // Never turned about: a cape's `aPivot` holds its figure's frame instead (`bake`).
+  [BONE.cape]: [JOINT.shoulder, 0],
 }
 
 /** A person's knee on the legs and elbow on the arms (`FigurePiece.bend`); the other bones bend nowhere. */
@@ -551,7 +559,10 @@ export interface Template {
   readonly normal: Float32Array
   readonly bone: Uint8Array
   readonly pivot: Float32Array
-  /** The height its limb bends at, and how much of the bend a vertex takes (0 none, 1 all), two a vertex. */
+  /**
+   * The height its limb bends at, and how much of the bend a vertex takes (0 none, 1 all), two a
+   * vertex; on the `cape` bone, the vertex's place on the cape (its geometry's `uv`).
+   */
   readonly bend: Float32Array
   /** A role's index in `ROLES`, or -1 for the vertex's own colour in `own`. */
   readonly role: Int8Array
@@ -597,13 +608,18 @@ export function template(pieces: readonly FigurePiece[]): Template {
     const [py, pz] = piece.pivot ?? PIVOT[piece.bone]
     const joint = piece.bend ?? BEND[piece.bone]
     const role = typeof piece.colour === 'string' ? ROLES.indexOf(piece.colour) : -1
+    const uv = piece.bone === BONE.cape ? g.attributes.uv : undefined
+    if (piece.bone === BONE.cape && !uv) throw new Error('a cape piece needs its place on the cape as uv (cape.ts)')
     for (let i = 0; i < pos.count; i++) {
       t.position.set([pos.getX(i), pos.getY(i), pos.getZ(i)], (v + i) * 3)
       t.normal.set([nor.getX(i), nor.getY(i), nor.getZ(i)], (v + i) * 3)
       t.bone[v + i] = piece.bone
       t.pivot[(v + i) * 2] = py
       t.pivot[(v + i) * 2 + 1] = pz
-      if (joint !== undefined) {
+      if (uv) {
+        t.bend[(v + i) * 2] = uv.getX(i)
+        t.bend[(v + i) * 2 + 1] = uv.getY(i)
+      } else if (joint !== undefined) {
         t.bend[(v + i) * 2] = joint
         t.bend[(v + i) * 2 + 1] = piece.held ? 1 : smooth(joint + BEND_BAND, joint - BEND_BAND, pos.getY(i))
       }
@@ -678,6 +694,12 @@ const PT = [0, 0, 0]
  * of that joint's bend the vertex takes), `aShow` (which `show` bit a vertex needs; 0 always) and
  * `aPrint` (a crest's square on the chest, or -9 where none prints).
  * A creature's frame keeps its own proportions: `build` is ignored for it.
+ *
+ * A cape's vertices (`BONE.cape`) carry other things in the same attributes, as nothing turns or
+ * bends them: `aBend` their place on the cape (u across, v down), and their figure's frame, built,
+ * for the cast's vertex hook to keep the cape off the limbs (`capeFrameOf`): `aPivot` the left
+ * shoulder's joint (x, height) and the left leg's line (x), `aPrint` the arms' length and the girth
+ * as multiples of the reference body's. A person's capes are biped only.
  */
 export function bake(templates: readonly Template[], build: Build, colours: Colours, creature = false): BufferGeometry {
   const vertices = templates.reduce((sum, t) => sum + t.bone.length, 0)
@@ -692,6 +714,7 @@ export function bake(templates: readonly Template[], build: Build, colours: Colo
   const print = new Float32Array(vertices * 2)
   const index = new Uint32Array(indices)
   const roles = ROLES.map((r) => colours[r])
+  const cape = capeFrameOf(build)
   let v = 0
   let k = 0
   for (const t of templates) {
@@ -709,6 +732,13 @@ export function bake(templates: readonly Template[], build: Build, colours: Colo
       const r = t.role[i]!
       color.set(r >= 0 ? roles[r]! : t.own.subarray(i * 3, i * 3 + 3), o * 3)
       bone[o] = b
+      show[o] = t.shown[i]!
+      if (b === BONE.cape) {
+        bend.set(t.bend.subarray(i * 2, i * 2 + 2), o * 2)
+        pivot.set([cape.shoulderX, cape.shoulderY, cape.legX], o * 3)
+        print.set([cape.arms, cape.girth], o * 2)
+        continue
+      }
       if (creature) pivot.set([0, t.pivot[i * 2]!, t.pivot[i * 2 + 1]!], o * 3)
       else {
         // An arm turns about its own shoulder, so an arm brought in toward the middle (hands together
@@ -727,7 +757,6 @@ export function bake(templates: readonly Template[], build: Build, colours: Colo
         }
         bend[o * 2 + 1] = share
       }
-      show[o] = t.shown[i]!
       // The crest's square: 0.24 wide on the chest, its foot at the ribs; elsewhere far outside it.
       const front = t.print[i]! && z > 0
       print[o * 2] = front ? (x + 0.12) / 0.24 : -9
@@ -748,6 +777,26 @@ export function bake(templates: readonly Template[], build: Build, colours: Colo
   g.setAttribute('aPrint', new BufferAttribute(print, 2))
   g.setIndex(new BufferAttribute(index, 1))
   return g
+}
+
+/** What a cape's vertices carry of their figure's frame (`bake`): enough to rebuild its limbs in the shader. */
+export interface CapeFrame {
+  /** The left shoulder's joint, built: out from the middle, and its height (the right's is the mirror). */
+  readonly shoulderX: number
+  readonly shoulderY: number
+  /** The left leg's line, built: out from the middle. */
+  readonly legX: number
+  /** The arms' length and the breadth of the limbs, as multiples of the reference body's (`Build`). */
+  readonly arms: number
+  readonly girth: number
+}
+
+export function capeFrameOf(b: Build): CapeFrame {
+  deform(b, BONE.armL, JOINT.shoulderX, JOINT.shoulder, 0, PT)
+  const shoulderX = PT[0]!
+  const shoulderY = PT[1]!
+  deform(b, BONE.legL, JOINT.hipX, JOINT.hip, 0, PT)
+  return { shoulderX, shoulderY, legX: PT[0]!, arms: b.arms, girth: b.girth }
 }
 
 /** The height of a build's hips and the top of its head, metres: for gear placed on it, and the gait's sink. */

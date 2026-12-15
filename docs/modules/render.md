@@ -99,6 +99,10 @@ Shader contract: the layer always provides `uniform float uTime` and, in ring mo
 
 **Why it exists:** Churn hand-wrote this five times (tile markers, health bars, strike bolts, ultimate effects, shield bubbles), each with its own capacity, attribute packing, start-time convention and wake call. The pattern was identical; only the geometry, attributes and shaders differed. A layer spec is just those differences. It is also the planned sprite batcher for the pixel preset.
 
+## Painter: pictures for the UI
+
+`Painter` (`painter.ts`, added 2026-12-15 from Churn's `scene/portrait.ts`): one offscreen renderer for every still picture a game's UI draws, made on the first job and kept, with jobs queued one at a time and the canvas shrunk to a pixel between them. A fresh renderer per picture means a new WebGL context with every shader compiled again (Churn measured 107 ms of frozen page for one turntable). A job sizes the canvas, draws one picture or a sheet of cells (`setViewport`, `setScissor`) and reads it back once. A job that throws rejects alone; `dispose()` lets the queued jobs finish, frees the renderer and refuses later ones. `webglPainter()` is a painter on `offscreenRenderer()` (transparent, antialiased, pixel ratio 1, `preserveDrawingBuffer` so it can be read back); `new Painter(make)` takes any renderer with `setSize` and `dispose`, which the tests use. The page's Stage is never involved, so an idle stage stays idle while a picture is painted. Ensonya RTS's ruler portrait is the first user; Churn could switch to it, which is Churn's own change.
+
 ## Picking
 
 - `rayAt(camera, canvas, clientX, clientY)`: a `Raycaster` from the camera through a pointer position.

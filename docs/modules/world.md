@@ -1,6 +1,6 @@
 # world: living backdrops, land, and in-world ad screens
 
-**Three.js and the DOM** (imports `art`, `nav`, `render`, `runtime`, `math`, `kernel`). Added 2026-10-19. Seen on `dev/park.html`; tested in `test/world.test.ts`. Background: `docs/research/world-systems.md` here and Churn's `docs/research/in-world-ads.md`.
+**Three.js and the DOM** (imports `art`, `nav`, `physics`, `render`, `runtime`, `math`, `kernel`). Added 2026-10-19. Seen on `dev/park.html`; tested in `test/world.test.ts`. Background: `docs/research/world-systems.md` here and Churn's `docs/research/in-world-ads.md`.
 
 | File | What |
 |---|---|
@@ -11,7 +11,24 @@
 | `ads.ts` | `AdAtlas` (one canvas of 2:1 cells, one texture; the park uses 4 x 5; `refresh()` repaints the cells whose creative's `revision` moved), `AdSource` and `fillFrom` (a chain of sources), `Viewability` and the `IAB` thresholds (`onSample` gets every surface's measure at every sample, for an ad network's SDK that counts from what the game reports), `ScreenRect` (what a HUD covers, as canvas fractions) |
 | `house.ts` | Creatives painted in code: `HOUSE` (Spellbox, Baker Games, Churn; labelled "Ad") and `BRANDS` (invented park brands; unlabelled set dressing). `houseAds(links, exclude)` leaves out the game it's shown in |
 | `heightmesh.ts` | `createHeightMesh`: land as tiles in a quadtree whose vertices slide between detail levels (CDLOD), skirted, cut where the sea is deep and kept wherever any sample is dry; `HEIGHT_MORPH`, the vertex stage's slide for the game's own material; `LandField`. Below, "Height mesh" |
+| `capes.ts` | `Capes`: the capes a game simulates as cloth (below, "Capes") |
 | `screens.ts` | `Billboards` (every flat screen in one instanced draw, each also `Measured`; a board has a yaw and an optional back-lean, `tilt`; a face stands proud of its frame by 2% of its height, up to 30 cm, and the frame material it's given is pushed back in depth with `polygonOffset`, so distant boards never flicker; `frameBack(board)` is where the frame's back stands, for legs and posts), a two-sided screen reads the right way round from behind, `aim(at, eye)` (the yaw and tilt that face a board head-on to an eye), `brandedBoxes`, `screenMaterial` (self-lit, fogged, an optional banner ripple), `withRects` |
+
+## Capes
+
+`Capes` (`capes.ts`, 2026-12-15, for Ensonya RTS's street level): the glue between a cast's capes (`art/cape.ts`) and the lattices that simulate the nearest of them (`physics/cloth.ts`).
+
+```ts
+const capes = new Capes(48)
+const cast = new Cast(look, { ..., vertex: CAPE_VERTEX, uniforms: { uCapeWind, ...capes.uniforms } })
+capes.add(actor, build, { rings, arc }, stageTime, wind)   // as a figure comes near
+cast.remove(actor); capes.remove(actor, fade)              // as it goes (0 as it leaves the level)
+capes.advance(stageTime, wind)                             // once a frame, after placing figures
+```
+
+- **`add`** takes a slot (false if none is free: the cape keeps the closed form) and seeds the lattice where the closed form has the cape now, less the gait's sway, so it does not jump: under 2 cm at the hem walking, 5 cm at a run across a full wind. It writes the slot to `actor.cloth[0]`; `remove` writes -1 and holds the slot still and unused for `hold` seconds (1 by default): a cast's copy of a figure fading out keeps the slot it had (`Cast.remove`), so a figure leaving the cast is removed from it first, with a `hold` as long as the cast's fade, and one changing level, which fades on its own actor, with 0.
+- **`advance`** reads how each figure moved since the last frame (its velocity and turn in its own frame, divided by its scale into the reference body's metres; a move past 15 metres or 20 radians a second is a placing, not a move), then steps every lattice on `CAPE_STEP` (1/30 s) up to the clock, at most 4 a frame, as a `FixedStep` loop does: a faster screen steps them no faster, and a slower one (7 frames a second, a stall) runs the 4 and lets the rest of the time go, so the capes still move and settle. A held clock steps nothing; a clock gone back starts afresh. A wind change on an idle stage moves nothing by itself: render on demand, the game requests a frame when it changes the wind (`restless` keeps a stage drawing only while a cape moves). The wind is `uCapeWind`'s, `CAPE_AIR` (4.2) metres a second at full strength, with the closed form's gusts: a lattice in it hangs about as far downwind as the closed form.
+- **`restless`**: whether any lattice is awake, for a game that draws on demand.
 
 ## The ad model
 

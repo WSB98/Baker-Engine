@@ -1,3 +1,4 @@
+export { CLOTH, Lattice, LATTICE_ACROSS, LATTICE_DOWN, LATTICE_POINTS, type ClothBody, type ClothForces } from './cloth'
 export { bakeFlight, sampleFlight, type Flight, type FlightOptions, type Vec3 } from './flight'
 export { boxBrush, brushContains, brushFaces, brushFromPlanes, brushVertices, prismBrush, type Brush, type Plane } from './brush'
 export { CollisionWorld, emptyTrace, TRACE_EPSILON, type Hull, type Trace } from './trace'

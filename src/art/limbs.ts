@@ -1,0 +1,248 @@
+import { BONE, deform, HAND, JOINT, type Build } from './figure'
+
+/**
+ * The cast's biped pose on the CPU (`cast.ts`, the vertex shader `POSE`): where a figure's shoulders,
+ * elbows, hands, hips, knees and ankles are for a frame, as segments with a radius. A cape uses it two
+ * ways: its simulation (`world/capes.ts`) keeps the hem off the legs, and a lab counts where an arm or
+ * a leg passes through it. Every number here is the shader's, and the cape hook's rebuild of the limbs
+ * (`CAPE_VERTEX`) is a third copy: `test/limbs.test.ts` runs the shader's own text in a small
+ * interpreter and holds all three to the same limbs, every act, two builds.
+ *
+ * Space: the figure's own, before its heading and scale (a person 1.7 tall facing +z), and before the
+ * walk's sink, which lowers every vertex alike and so moves nothing relative to anything else.
+ */
+
+/** What of an actor the pose reads: its gait, arms and act (`cast.ts` `Actor`). */
+export interface Gait {
+  readonly phase: number
+  readonly stride: number
+  readonly armR: number
+  readonly armL: number
+  readonly turn: number
+  readonly act: number
+  readonly beat: number
+  /** The hips' height, built (`heightsOf`). */
+  readonly hip: number
+}
+
+/** A figure's joints at rest, built (`deform`): what the pose turns. */
+export interface Frame3 {
+  /** Each arm's shoulder (the joint it turns about), right then left. */
+  readonly shoulder: readonly [Vec3, Vec3]
+  /** The elbows' height. */
+  readonly elbow: number
+  /** The middle of each fist at rest. */
+  readonly hand: readonly [Vec3, Vec3]
+  /** The hips' joint (legs turn about it), each leg's line (x), the knees' height, the ankles'. */
+  readonly hip: number
+  readonly legX: readonly [number, number]
+  readonly knee: number
+  readonly ankle: number
+  /** How much broader than the reference body: limb radii scale by it. */
+  readonly girth: number
+}
+
+export type Vec3 = [number, number, number]
+
+/** A limb's piece as a capsule: its two ends and its radius. */
+export interface Capsule {
+  readonly a: Vec3
+  readonly b: Vec3
+  readonly radius: number
+}
+
+/** A posed figure: the upper body's turn about the hips, and its limbs as capsules. */
+export interface Limbs {
+  /** The upper body's rotation about the hips (row-major 3 by 3): bend, lean and twist. */
+  readonly torso: Mat3
+  /** Upper arms, forearms (to the fist's far end), thighs, shins: right then left of each. */
+  readonly capsules: readonly Capsule[]
+}
+
+/** Row-major 3 by 3: m[r * 3 + c]. */
+export type Mat3 = [number, number, number, number, number, number, number, number, number]
+
+/** Limb radii, metres, at a girth of 1: the widest ring of each (`BODY`), the fist's own half-length. */
+const RADIUS = { upper: 0.05, fore: 0.04, fist: 0.05, thigh: 0.085, shin: 0.058 } as const
+
+/** The reference body's joints, built: computed once per figure, when it is baked. */
+export function frameOf(b: Build): Frame3 {
+  const at = (bone: number, x: number, y: number, z: number): Vec3 => {
+    const out = [0, 0, 0]
+    deform(b, bone, x, y, z, out)
+    return out as Vec3
+  }
+  const knee = at(BONE.legR, 0, JOINT.knee, 0)[1]
+  const ankle = at(BONE.legR, 0, 0.1, 0)[1]
+  return {
+    shoulder: [at(BONE.armR, -JOINT.shoulderX, JOINT.shoulder, 0), at(BONE.armL, JOINT.shoulderX, JOINT.shoulder, 0)],
+    elbow: at(BONE.armR, 0, JOINT.elbow, 0)[1],
+    hand: [at(BONE.armR, -HAND.x, HAND.y, HAND.z), at(BONE.armL, HAND.x, HAND.y, HAND.z)],
+    hip: JOINT.hip * b.legs,
+    legX: [at(BONE.legR, -JOINT.hipX, JOINT.hip, 0)[0], at(BONE.legL, JOINT.hipX, JOINT.hip, 0)[0]],
+    knee,
+    ankle,
+    girth: b.girth,
+  }
+}
+
+const rotX = (a: number): Mat3 => {
+  const c = Math.cos(a)
+  const s = Math.sin(a)
+  return [1, 0, 0, 0, c, -s, 0, s, c]
+}
+const rotY = (a: number): Mat3 => {
+  const c = Math.cos(a)
+  const s = Math.sin(a)
+  return [c, 0, s, 0, 1, 0, -s, 0, c]
+}
+const rotZ = (a: number): Mat3 => {
+  const c = Math.cos(a)
+  const s = Math.sin(a)
+  return [c, -s, 0, s, c, 0, 0, 0, 1]
+}
+export const mul = (a: Mat3, b: Mat3): Mat3 => {
+  const o = [0, 0, 0, 0, 0, 0, 0, 0, 0] as Mat3
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) o[r * 3 + c] = a[r * 3]! * b[c]! + a[r * 3 + 1]! * b[3 + c]! + a[r * 3 + 2]! * b[6 + c]!
+  return o
+}
+export const apply = (m: Mat3, v: readonly number[]): Vec3 => [
+  m[0] * v[0]! + m[1] * v[1]! + m[2] * v[2]!,
+  m[3] * v[0]! + m[4] * v[1]! + m[5] * v[2]!,
+  m[6] * v[0]! + m[7] * v[1]! + m[8] * v[2]!,
+]
+/** The inverse of a rotation: its transpose. */
+export const transpose = (m: Mat3): Mat3 => [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]]
+/** `m` about a point: m (p - at) + at. */
+const about = (m: Mat3, p: readonly number[], at: readonly number[]): Vec3 => {
+  const q = apply(m, [p[0]! - at[0]!, p[1]! - at[1]!, p[2]! - at[2]!])
+  return [q[0] + at[0]!, q[1] + at[1]!, q[2] + at[2]!]
+}
+
+/** What an act does to the arms, head and body (the shader's `ACTS` branches, biped only). */
+interface ActPose {
+  raiseR: number
+  raiseL: number
+  inR: number
+  inL: number
+  elbowR: number
+  elbowL: number
+  bend: number
+  lean: number
+  legs: number
+  knees: number
+  free: number
+}
+
+const smoothstep = (a: number, b: number, v: number) => {
+  const t = Math.min(1, Math.max(0, (v - a) / (b - a)))
+  return t * t * (3 - 2 * t)
+}
+const fract = (v: number) => v - Math.floor(v)
+const mix = (a: number, b: number, t: number) => a + (b - a) * t
+
+/** The shader's act branches, as far as the arms, the body's bend and the legs go. */
+function actPose(g: Gait, time: number): ActPose {
+  const p: ActPose = { raiseR: g.armR, raiseL: g.armL, inR: 0, inL: 0, elbowR: 0, elbowL: 0, bend: 0, lean: 0, legs: 0, knees: 0, free: 1 }
+  const b = time + g.beat
+  const what = Math.round(g.act)
+  if (what === 0) {
+    p.elbowR = 0.95 * smoothstep(0, 0.4, p.raiseR) * (1 - smoothstep(0.6, 1.2, p.raiseR))
+    p.elbowL = 0.95 * smoothstep(0, 0.4, p.raiseL) * (1 - smoothstep(0.6, 1.2, p.raiseL))
+  } else if (what === 1) {
+    p.bend = 0.02 * Math.sin(b * 1.4)
+    p.lean = 0.025 * Math.sin(b * 0.31)
+    p.raiseR += 0.05 * Math.sin(b * 0.9)
+    p.raiseL += 0.05 * Math.sin(b * 0.9 + 1)
+    p.elbowR = 0.12
+    p.elbowL = 0.12
+  } else if (what === 2) {
+    const k = fract(b * 0.9)
+    const up = k < 0.7 ? smoothstep(0, 0.7, k) : 1 - smoothstep(0.7, 0.8, k)
+    Object.assign(p, { raiseR: 0.4 + 1.8 * up, elbowR: 0.25 + 0.75 * up, raiseL: 0.45, elbowL: 0.75, inL: 0.3, bend: 0.1 + 0.12 * (1 - up), free: 0 })
+  } else if (what === 3) {
+    Object.assign(p, { raiseR: 0.4, raiseL: 0.4, elbowR: 0.95, elbowL: 0.95, inR: 0.12, inL: 0.12, bend: -0.04, free: 0 })
+  } else if (what === 4) {
+    const sky = smoothstep(0.2, 0.9, Math.sin(b * 0.21))
+    const raise = mix(0.3, 2.6, sky)
+    const elbow = mix(1.5, 0.1, sky)
+    const turnIn = mix(0.54, 0.08, sky)
+    Object.assign(p, { raiseR: raise, raiseL: raise, elbowR: elbow, elbowL: elbow, inR: turnIn, inL: turnIn, free: 0 })
+  } else if (what === 5) {
+    const page = fract(b * 0.16)
+    const turnPage = smoothstep(0, 0.08, page) * (1 - smoothstep(0.08, 0.18, page))
+    Object.assign(p, { raiseR: 0.3, elbowR: 0.8, raiseL: 0.3 + 0.3 * turnPage, elbowL: 0.8 + 0.2 * turnPage, inR: 0.25, inL: 0.25 - 0.2 * turnPage, free: 0 })
+  } else if (what === 6) {
+    const k = fract(b * 0.9)
+    const up = k < 0.75 ? k / 0.75 : 1 - (k - 0.75) / 0.25
+    Object.assign(p, { raiseR: 0.3 + 1.4 * up, raiseL: 0.3 + 1.4 * up, elbowR: 0.35 * up, elbowL: 0.35 * up, bend: 0.08 + 0.25 * (1 - up), free: 0 })
+  } else if (what === 7) {
+    p.raiseR = Math.max(0, Math.sin(b * 0.6) - 0.6) * 2
+    p.elbowR = 0.4 * p.raiseR
+  } else if (what === 8) {
+    Object.assign(p, { legs: 1.75, knees: 0.65, bend: -0.12, raiseR: 0.3, raiseL: 0.3, elbowR: 0.7, elbowL: 0.7, inR: 0.3, inL: 0.3, free: 0 })
+  } else if (what === 9) {
+    Object.assign(p, { raiseR: -0.35, raiseL: -0.35, elbowR: 0.25, elbowL: 0.25, inR: -0.35, inL: -0.35, bend: -0.04, lean: 0.035, free: 0 })
+  } else if (what === 10) {
+    const speak = smoothstep(0.2, 0.9, Math.sin(b * 0.7))
+    p.raiseR = 0.45 * speak * (0.7 + 0.3 * Math.sin(b * 3.1))
+    p.elbowR = 0.12 + 0.8 * speak
+    p.inR = 0.25 * speak
+    p.elbowL = 0.12
+  }
+  return p
+}
+
+/**
+ * A biped posed for a frame at the stage clock's `time`, seconds. Sitting lowers the hips in the
+ * shader (`sink`) as it does the whole figure: the capsules here are before that, as the cape is.
+ */
+export function limbsOf(g: Gait, f: Frame3, time: number): Limbs {
+  const p = actPose(g, time)
+  const swing = Math.sin(g.phase) * g.stride
+  const walk = g.stride * p.free
+  p.elbowR += walk * (0.3 + 0.6 * Math.max(0, Math.sin(g.phase))) * (1 - Math.min(1, Math.abs(p.raiseR)))
+  p.elbowL += walk * (0.3 + 0.6 * Math.max(0, -Math.sin(g.phase))) * (1 - Math.min(1, Math.abs(p.raiseL)))
+  const twist = 0.2 * swing * p.free
+  const torso = mul(mul(rotX(p.bend), rotZ(p.lean)), rotY(twist))
+  const hips: Vec3 = [0, g.hip, 0]
+  const capsules: Capsule[] = []
+  const g1 = f.girth
+  for (const side of [0, 1] as const) {
+    const right = side === 0
+    const raise = right ? p.raiseR : p.raiseL
+    const turnIn = right ? p.inR : -p.inL
+    const arm = mul(rotY(turnIn), rotX((right ? -swing : swing) * 0.9 * p.free * (1 - Math.min(1, Math.abs(raise))) - raise))
+    const flex = rotX(-(right ? p.elbowR : p.elbowL))
+    const shoulder = f.shoulder[side]
+    const joint: Vec3 = [0, f.elbow, shoulder[2]]
+    // The elbow on the arm's line below the shoulder; the fist below it bent at the elbow, and past it
+    // by the fist's own half-length, so the capsule reaches the fingers' ends.
+    const elbowRest: Vec3 = [shoulder[0], f.elbow, shoulder[2]]
+    const hand = f.hand[side]
+    const tip: Vec3 = [hand[0], hand[1] - 0.06, hand[2]]
+    const pose = (q: readonly number[]) => about(torso, about(arm, q, shoulder), hips)
+    const s = pose(shoulder)
+    const e = pose(elbowRest)
+    const h = pose(about(flex, tip, joint))
+    capsules.push({ a: s, b: e, radius: RADIUS.upper * g1 }, { a: e, b: h, radius: RADIUS.fist * g1 })
+  }
+  const c = Math.cos(g.phase + 0.35)
+  for (const side of [0, 1] as const) {
+    const right = side === 0
+    const leg = rotX((right ? swing : -swing) - p.legs)
+    const u = Math.max(0, right ? -c : c)
+    const knee = rotX(p.knees + 1.8 * g.stride * u * Math.sqrt(u))
+    const x = f.legX[side]
+    const hip: Vec3 = [x, f.hip, 0]
+    const kneeRest: Vec3 = [x, f.knee, 0]
+    const ankleRest: Vec3 = [x, f.ankle, 0]
+    const k = about(leg, kneeRest, [0, f.hip, 0])
+    const a = about(leg, about(knee, ankleRest, [0, f.knee, 0]), [0, f.hip, 0])
+    capsules.push({ a: hip, b: k, radius: RADIUS.thigh * g1 }, { a: k, b: a, radius: RADIUS.shin * g1 })
+  }
+  return { torso, capsules }
+}
+
+/** Index of each capsule in `Limbs.capsules`, by limb and side. */
+export const LIMB = { armR: 0, foreR: 1, armL: 2, foreL: 3, thighR: 4, shinR: 5, thighL: 6, shinL: 7 } as const

@@ -7,8 +7,9 @@ import { toon, type Hook, type ToonLook } from './toon'
  * wear and carry, drawn in one call. Each figure is baked into a range of one `BatchedMesh`
  * (`figure.ts` `bake`), so a goblin, an ogre and a dragon share a draw; the batch's multi-draw draws
  * each figure's own triangles and no more. What moves (where a figure stands, its gait, arms, head,
- * what it is doing) is a row of four texels per figure, written each frame; the vertex shader poses
- * every vertex from its bone, its joint and its figure's row.
+ * what it is doing) is a row of six texels per figure, written each frame; the vertex shader poses
+ * every vertex from its bone, its joint and its figure's row, and a game's vertex hook may move it
+ * further (`CastOptions.vertex`: a cape's swing, `cape.ts`).
  *
  * Ranges are reserved by level and reused: a figure coming into view takes a free range of its
  * level, and changing level (walking toward the camera) moves it to a range of the other.
@@ -57,10 +58,15 @@ export interface Actor {
   crest: number
   /** Its hips' height before scale, metres (`heightsOf`): the gait lowers the body by its arc. */
   hip: number
+  /**
+   * Four numbers for the game's vertex hook, its row's sixth texel (`cloth` in `CastOptions.vertex`):
+   * how its cape moves (`cape.ts`). The cast only passes them on.
+   */
+  cloth: [number, number, number, number]
 }
 
 export const actor = (over: Partial<Actor> = {}): Actor => ({
-  x: 0, y: 0, z: 0, heading: 0, scale: 1, phase: 0, stride: 0, armR: 0, armL: 0, turn: 0, nod: 0, act: 0, beat: 0, show: 0, crest: -1, hip: 0.86, ...over,
+  x: 0, y: 0, z: 0, heading: 0, scale: 1, phase: 0, stride: 0, armR: 0, armL: 0, turn: 0, nod: 0, act: 0, beat: 0, show: 0, crest: -1, hip: 0.86, cloth: [-1, 0, 0, 0], ...over,
 })
 
 /** The frame a figure is posed on: a person's, or a four-legged winged creature's. */
@@ -84,7 +90,7 @@ export type Frame = 'biped' | 'dragon'
 export const ACTS = ['none', 'idle', 'hammer', 'carry', 'pray', 'read', 'hoe', 'look', 'sit', 'lean', 'talk'] as const
 export type Act = (typeof ACTS)[number]
 
-const ROWS = 5
+const ROWS = 6
 
 /**
  * `levelHidden(fade, frag)`: whether a pixel of a figure at `fade` is left out. A copy of
@@ -120,7 +126,8 @@ const HEAD = /* glsl */ `
 
 /**
  * The pose. Rows: 0 place (x, y, z, heading), 1 gait (scale, phase, stride, frame), 2 arms (right,
- * left, head turn, crest), 3 act (act, beat, show, hip height), 4 fade and nod. An act (`ACTS`) sets
+ * left, head turn, crest), 3 act (act, beat, show, hip height), 4 fade and nod, 5 the vertex hook's
+ * own (`Actor.cloth`). An act (`ACTS`) sets
  * the arms' raise, their turn in toward the middle and the elbows' bend, the head's turn and nod, the
  * upper body's bend and lean about the hips, and for sitting the legs forward, the knees bent and the
  * hips down, on the clock `uTime + beat`. A limb first bends at its knee or elbow (`aBend`: what is
@@ -132,8 +139,12 @@ const HEAD = /* glsl */ `
  * swing and straight again before the heel strikes, so the foot clears the ground; the body sinks
  * as the legs spread, twice a stride; the arms swing against the legs, bent more at the elbow going
  * forward, and the shoulders turn with them while the head keeps looking ahead.
+ *
+ * The arms', legs' and body's numbers are worked out for every vertex, before any is moved, so a
+ * game's vertex hook (`hook`, spliced in after the body's turn about the hips) can rebuild where the
+ * limbs are: a cape kept off them (`cape.ts`). A creature leaves them at rest.
  */
-const POSE = /* glsl */ `
+const poseOf = (hook: string) => /* glsl */ `
   int id = 0;
   #ifdef USE_BATCHING
     id = int(getIndirectIndex(gl_DrawID));
@@ -143,6 +154,7 @@ const POSE = /* glsl */ `
   vec4 arms = texelFetch(uRows, ivec2(2, id), 0);
   vec4 act = texelFetch(uRows, ivec2(3, id), 0);
   vec4 more = texelFetch(uRows, ivec2(4, id), 0);
+  vec4 cloth = texelFetch(uRows, ivec2(5, id), 0);
   vFigureFade = more.x;
   vec3 pivot = aPivot;
   float swing = sin(gait.y) * gait.z;
@@ -152,13 +164,15 @@ const POSE = /* glsl */ `
   float sink = 0.0;
   // The bend at the limb's knee or elbow, radians: positive takes what is below it back.
   float flex = 0.0;
+  float raiseR = arms.x, raiseL = arms.y, inR = 0.0, inL = 0.0;
+  // Elbows bent, radians: the forearm forward and up from the upper arm.
+  float elbowR = 0.0, elbowL = 0.0;
+  float yaw = arms.z, nod = 0.0, bend = 0.0, lean = 0.0, legs = 0.0, knees = 0.0;
+  // 1 where the arms swing with the walk; 0 for an act that holds them.
+  float free = 1.0;
+  // The shoulders' turn with the arm swinging forward.
+  float twist = 0.0;
   if (gait.w < 0.5) {
-    float raiseR = arms.x, raiseL = arms.y, inR = 0.0, inL = 0.0;
-    // Elbows bent, radians: the forearm forward and up from the upper arm.
-    float elbowR = 0.0, elbowL = 0.0;
-    float yaw = arms.z, nod = 0.0, bend = 0.0, lean = 0.0, legs = 0.0, knees = 0.0;
-    // 1 where the arms swing with the walk; 0 for an act that holds them.
-    float free = 1.0;
     int what = int(act.x + 0.5);
     float b = uTime + act.y;
     // A slow look about, two waves out of step so it never quite repeats.
@@ -222,8 +236,7 @@ const POSE = /* glsl */ `
     float walk = gait.z * free;
     elbowR += walk * (0.3 + 0.6 * max(0.0, sin(gait.y))) * (1.0 - min(1.0, abs(raiseR)));
     elbowL += walk * (0.3 + 0.6 * max(0.0, -sin(gait.y))) * (1.0 - min(1.0, abs(raiseL)));
-    // The shoulders turn with the arm swinging forward.
-    float twist = 0.2 * swing * free;
+    twist = 0.2 * swing * free;
     if (bone == 1 || bone == 2) {
       R = rotX((bone == 1 ? swing : -swing) - legs);
       // A leg folds at the knee most early in its swing (each leg on its own phase, the right a half
@@ -278,6 +291,7 @@ const POSE = /* glsl */ `
   vec3 hips = vec3(0.0, act.w, 0.0);
   p = T * (p - hips) + hips;
   n = T * n;
+  ${hook}
   p.y -= sink;
   // Legs spread lift the feet by the hip's arc, so the body sinks by as much: the planted foot stays down.
   p.y -= act.w * (1.0 - cos(swing));
@@ -286,7 +300,8 @@ const POSE = /* glsl */ `
   mat3 H = mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c);
   p = place.xyz + H * (p * gait.x);
   n = H * n;
-  vPrint = aPrint;
+  // A cape's aPrint holds its figure's frame (figure.ts bake), not a crest's square.
+  vPrint = bone == 9 ? vec2(-9.0) : aPrint;
   vCrest = arms.w;`
 
 const PRINT_HEAD = /* glsl */ `
@@ -316,7 +331,15 @@ export interface CastOptions {
   /** The print atlas crests come from, and its grid. */
   readonly prints?: Texture | null
   readonly grid?: readonly [number, number]
-  /** More to splice into the fragment stage (a game's lighting), and its uniforms. */
+  /**
+   * More to splice into the vertex stage: `head` after the cast's own declarations, `body` once every
+   * vertex is posed in the figure's own space (`p` and `n`, after the upper body's turn `T` about
+   * `hips`, before the sink and the world's placement), with the pose's numbers in scope: `bone`,
+   * `gait`, `act`, `swing`, `twist`, `raiseR`, `raiseL`, `inR`, `inL`, `elbowR`, `elbowL`, `free`,
+   * `legs`, `knees`, and `cloth` (`Actor.cloth`). A cape's motion (`cape.ts`).
+   */
+  readonly vertex?: Hook
+  /** More to splice into the fragment stage (a game's lighting), and its uniforms (both stages'). */
   readonly fragment?: Hook
   readonly uniforms?: Readonly<Record<string, IUniform>>
   /**
@@ -398,7 +421,7 @@ export class Cast {
       look,
       vertexColors: true,
       ink: 0,
-      vertex: { head: HEAD, body: POSE },
+      vertex: { head: `${HEAD}\n${options.vertex?.head ?? ''}`, body: poseOf(options.vertex?.body ?? '') },
       fragment: { head: `${PRINT_HEAD}\n${options.fragment?.head ?? ''}`, body: `${PRINT}\n${options.fragment?.body ?? ''}`, after: options.fragment?.after ?? '' },
       uniforms: { uRows: { value: this.rows }, uAds: { value: options.prints ?? null }, uAdGrid: { value: options.grid ?? [4, 4] }, ...options.uniforms },
     }).surface
@@ -526,7 +549,9 @@ export class Cast {
     const fade = Math.abs(shown)
     if (this.seconds === 0 || fade === 0) return this.undraw(kept)
     // Whole, it fades out on the pixels a figure fading in leaves: one put in its place crosses over.
-    const g: Ghost = { actor: { ...a }, frame: e.frame, drawn: kept, fade, side: fade >= 1 || shown < 0 ? -1 : 1 }
+    // The copy keeps `cloth` as it was: whatever the game's hook reads through it (a cape's lattice
+    // row, `world/capes.ts`) must stay valid until the fade ends.
+    const g: Ghost = { actor: { ...a, cloth: [...a.cloth] }, frame: e.frame, drawn: kept, fade, side: fade >= 1 || shown < 0 ? -1 : 1 }
     this.ghosts.push(g)
     this.write(g.actor, g.frame, kept.instance, g.side * g.fade)
   }
@@ -605,7 +630,7 @@ export class Cast {
   /** Row `instance` of the texture: the actor's pose, and its fade (`shownOf`). */
   private write(a: Actor, frame: Frame, instance: number, fade: number): void {
     const data = this.rows.image.data as Float32Array
-    data.set([a.x, a.y, a.z, a.heading, a.scale, a.phase, a.stride, frame === 'dragon' ? 1 : 0, a.armR, a.armL, a.turn, a.crest, a.act, a.beat, a.show, a.hip, fade, a.nod, 0, 0], instance * ROWS * 4)
+    data.set([a.x, a.y, a.z, a.heading, a.scale, a.phase, a.stride, frame === 'dragon' ? 1 : 0, a.armR, a.armL, a.turn, a.crest, a.act, a.beat, a.show, a.hip, fade, a.nod, 0, 0, ...a.cloth], instance * ROWS * 4)
     this.rows.needsUpdate = true
   }
 

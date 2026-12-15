@@ -1,5 +1,6 @@
 export { AdAtlas, fillFrom, IAB, Viewability, type AdSource, type Blocker, type Creative, type Measured, type ScreenRect, type Viewed } from './ads'
 export { BackdropClock, type Liveliness } from './backdrop'
+export { CAPE_AIR, CAPE_STEP, Capes } from './capes'
 export { Crowd, member, type Member } from './crowd'
 export { createHeightMesh, HEIGHT_MORPH, type HeightMesh, type HeightMeshOptions, type LandField } from './heightmesh'
 export { Hopper, type HopperOptions } from './hopper'

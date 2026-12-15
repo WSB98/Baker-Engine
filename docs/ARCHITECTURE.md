@@ -175,6 +175,7 @@ src/
     brush.ts             Plane, Brush (convex, axial bevels), boxBrush, prismBrush, brushFaces for rendering
     trace.ts             CollisionWorld: box traces through brushes on a uniform grid; TRACE_EPSILON; touching is inside
     move.ts              clipVelocity, slideMove, stepSlideMove, groundTrace, fits: the Quake-lineage character slide
+    cloth.ts             Lattice, CLOTH: capes as 4 by 4 lattices, Verlet with tethers, stepped on a fixed step
   art/                   THREE.JS. Characters built in code.
     toon.ts              toonLook, toon(): the house toon surface and its ink outline, with GLSL hooks
     rig.ts               assemble, ellipsoid, Rig, hinge: many pieces, one geometry, posed by part
@@ -182,6 +183,8 @@ src/
     crowd.ts             crowdArt: people, dogs, ducks for instanced crowds, animated in the vertex shader
     figure.ts            figures: a plan, a build and colours by role, at four levels of detail; template, bake
     cast.ts              Cast: every figure in view in one BatchedMesh draw, posed in the vertex shader, faded in, out and between levels; Actor
+    limbs.ts             limbsOf, frameOf: the pose's arms, legs and upper body on the CPU, as the shader works them out
+    cape.ts              capePieces, CAPE_VERTEX, capeMotion, pushCape: capes that swing, blow and keep off the limbs
   world/                 BROWSER. Living backdrops and in-world ads.
     backdrop.ts          BackdropClock, Liveliness
     crowd.ts             Crowd, member
@@ -190,6 +193,7 @@ src/
     ads.ts               AdAtlas, AdSource, fillFrom, Viewability, IAB thresholds
     house.ts             HOUSE and BRANDS creatives painted in code; houseAds, parkBrands
     screens.ts           Billboards, brandedBoxes, screenMaterial
+    capes.ts             Capes: the nearest capes simulated as cloth, stepped up to the clock and handed to the cast
     heightmesh.ts        createHeightMesh: land as quadtree tiles whose vertices slide between levels (CDLOD), skirted, cut
                          under the sea; HEIGHT_MORPH for the game's own material; LandField
   scenes/                BROWSER. Ready-made worlds around a play area.
@@ -267,6 +271,19 @@ Done is decided by these, not by judgment:
 4. **A consumer still passes its own gates** when an engine change affects it (M1 onward): Churn's typecheck, tests and `npm run sim`.
 
 ## Decisions log
+
+- **2026-12-15 (capes, two changes to `art` asked and approved by the owner, and three additions):**
+  Ensonya RTS's cloth note (its `docs/research/2026-12-15-cloth-and-customization.md`, decisions 1
+  and 2). Changed: `BONE` gained `cape: 9`, whose vertices carry their place on the cape (u, v) in
+  `aBend`; `Cast` writes a sixth texel a figure (`Actor.cloth`) and takes a vertex hook
+  (`CastOptions.vertex`), spliced after the pose's arms, legs and upper body are worked out, whose
+  variables moved out of the block they were declared in for it. A figure without a cape draws as
+  before: Ensonya's people lab gave the same pixels before and after at four held clocks. Added:
+  `art/limbs.ts` (the pose on the CPU), `art/cape.ts` (the cape piece and lining, the hook's
+  collision, the closed form and wind), `physics/cloth.ts` (the lattice), `world/capes.ts` (the
+  glue). Three tiers: a lattice for the nearest (Ensonya's street level), the closed form for the
+  rest, collision in the shader for both. Churn and Wave Dash do not import `art`; their gates were
+  run anyway and pass (`docs/modules/art.md`, Capes; `physics.md`, cloth.ts; `world.md`, Capes).
 
 - **2026-12-14 (knees and elbows, a change to `art`, asked and approved by the user):** Ensonya's
   moving-things track gave a cast's figures knees and elbows. `bake` writes `aBend` (a limb's knee or
