@@ -13,6 +13,7 @@ About an hour, start to finish:
    - [runtime.md](./modules/runtime.md): clock, fixed-step loop, store, settings, profiler.
    - [render.md](./modules/render.md): Stage, InstancedLayer, picking, the dev page.
    - [audio.md](./modules/audio.md): recipes, modal strikes, the mixer.
+   - [music.md](./modules/music.md): `audio/music`: songs written as data, the notation, the instruments and drums, the player, the numbers a song is checked by.
    - [input.md](./modules/input.md): keys, mouse, wheel and gamepad as a game's actions; pointer lock.
    - [nav.md](./modules/nav.md): path graphs, A*, routes, the hop cycle.
    - [physics.md](./modules/physics.md): baked flights, and swept-box collision with the character slide move.

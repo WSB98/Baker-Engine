@@ -1,0 +1,118 @@
+# audio/music: songs written as data, played by synthesis
+
+`baker-engine/audio/music`. A song is a data file: a key, a metre, its parts and its sections, written as short text patterns. `arrange` turns it into timed notes, a kit of synthesized instruments plays them, and a deck hands the result to the `Radio` (`audio.md`). No samples and no package. It lives inside the `audio` layer and imports `math` and the radio's `Deck` shape only; games import it by its own subpath so a page that plays no music never downloads it.
+
+Written for Ensonya RTS and moved here on 2026-12-16 (`PROVENANCE.md`). Ensonya's 25 songs are the worked examples (`src/client/audio/music/songs/` in that repository), and its `docs/music-guide.md` is the composing workflow: brief, draft check, measuring a render, recipes by style.
+
+Nobody who has written for it could hear the result but the owner. The method follows from that: write from theory, check by numbers (`analysis.ts`), render offline and measure the level, and say plainly what was not heard.
+
+## The files
+
+- **`notation.ts`**, pure (no Web Audio; runs in Node). The shapes `Song`, `Part`, `Section`, `Voice`, `Drum`, `Mode`, `Tonic`; `arrange(song)` gives an `Arrangement` (`notes`, `hits`, `chords`, `bars`, `sections`, `duration`, `loopAt`, all in seconds from the start); `parsePattern` reads one melodic pattern and throws with the place and the count when a bar is short; `consonance(song)` is the share of the tune's on-beat notes that are in the chord; `tonicMidi`, `hz`; the pattern helpers `once`, `stretch`, `lift`; the tables `MODES` and `DRUMS`.
+- **`kit.ts`**, Web Audio. `createKit(ctx, seed)` gives a `Kit`: `voice(part, dest, t, note)` and `hit(drum, dest, t, vel)` build one note's oscillators, noise and filters at the moment it is scheduled, and `drive(amount)` is an overdrive for a bus. It takes any `BaseAudioContext`, so the same code plays live and renders offline.
+- **`player.ts`**, Web Audio. `createMix(ctx, seed)` is the mix every song shares (a generated hall, a peak limiter, the level). A `Desk` owns it: `liveDesk()` for a page, which makes its audio context on the first click or key and rests the audio thread when nothing plays, or `fixedDesk(mix)` over an offline context. `createDeck(desk, song, arrangement, options)` gives a `SongDeck`, which is a radio `Deck` plus `schedule(until)` for offline renders; `options.loop` goes round from the loop point, `options.only` plays some parts alone for measuring. `lengthOf(arrangement)` is the song with the hall's tail.
+- **`analysis.ts`**, pure. `rub(song, arrangement)`: seconds of two pitched notes a semitone apart, in any octave, per second of music. `rubPairs`: the same by pair of parts, to find which two. `tuneShape(arrangement, part)`: a tune's note count, range, steps and leaps, first note and how often its most repeated four-note shape returns. `endsOpen`: the last chord is not the tonic, so a loop is pulled round.
+
+A game's use is a few lines: `arrange` each song once, and give the radio a track whose `open` returns `createDeck(desk, song, arrangement, { loop })` over one shared `liveDesk()`.
+
+## The notation
+
+A song is text patterns on a grid of steps. `meter: { beats: 4, steps: 4 }` is 4/4 in sixteenths, so a bar is 16 steps; `{ beats: 4, steps: 6 }` is twelve-eight in sixths of a beat, 24 steps.
+
+| Token | Meaning |
+| --- | --- |
+| `1` to `7` | a scale degree of the key (or of the chord, for a part with `follow: 'chord'`) |
+| `'` and `,` | an octave up or down: `5,` `1''` |
+| `b` and `#` | before the degree, a semitone down or up: `b2`, `#7` |
+| `1+3+5` | notes together |
+| `1>3>5` | notes in turn, very fast (the chip arpeggio); a slide on `sub` and `pick`, a bend on `lead` |
+| `-` | a rest |
+| `_` | the note before goes on through this step |
+| `:4` | lasts 4 steps: `5:4`, `-:8`, `1+5:16` |
+| `!` and `?` | an accent or a ghost, last of all: `1:2!`. A palm mute on `chug`, the open shout on `chant` |
+| `\|` | a bar line; every bar between two must count exactly a bar's steps |
+
+A pattern shorter than its section goes round until the section is full, so one bar of bass is an ostinato. A drum pattern is one character a step: `x` a hit, `X` an accent, `o` a ghost, `-` nothing. A harmony is one chord a bar by the degree of its root (`1 6 4 5`); `5M` or `2m` forces major or minor; `1:2` lasts two bars and `4:0.5 5:0.5` share one.
+
+A part with `follow: 'chord'` reads its degrees above the bar's chord, so one figure (`1 3 5 3`) follows a whole progression. A part with `follow: 'key'` reads them in the key: use it for tunes.
+
+A section may carry its own `bpm`, `meter`, `tonic` and `mode`. That is how a song has acts: a bridge in seven (`meter: { beats: 7, steps: 2 }`), a last chorus a tone up (`tonic: 'B'`), a breakdown at half the speed. Patterns in that section count that section's bar. An arrangement's chords are told from the song's own tonic whatever the section's key, so the analysis compares like with like.
+
+Patterns are plain strings, so a song file may build them: `'x-'.repeat(8)`, one tune moved over each chord. Three helpers come with the notation: `once(16)` (a drum pattern that hits once), `stretch(line, 2)` (every token with no length lasts 2 steps, so a tune can be written in eighths on a grid of sixteenths) and `lift(line)` (the line an octave up; `lift(line, -1)` down).
+
+A key change can drop a part instead of raising it: degree 1 of octave 4 is the C to B above middle C, so A is high in its octave and C is low. Going from A to C, `lift` the tune or it falls a sixth.
+
+## A song's and a part's settings
+
+A song: `swing` (0 to 0.5, how late every second step falls), `echoSteps` (the echo's delay), `pump` (`{ to, back }`: how far the ducking parts dip under each low drum and how long they take to come back), `grit` (1 to 4, overdrive on the whole drum kit), `kit` (the drum kit's level, 1 as it comes; 0.7 sits it 3 dB back), `room` (how much of the kit rings in the hall), `loopFrom` (the index in `form` a loop returns to, so an introduction plays once).
+
+A part: `octave` (where degree 1 sits; 4 holds middle C), `level`, `pan`, `hall`, `echo`, `gate` (the share of each note that sounds: 0.92 joins, 0.5 is staccato, 0.3 is a peck), `ducks` (dips under the kick; give it to the bass and the pads), `attack`, `thin`, and `sweep` (`[from, to]`, a filter opening over the section: on `reese` and `fuzz` the growl that builds, on `lead` a wah pedal).
+
+## The voices
+
+| Voice | What it is | Write for it | A first level |
+| --- | --- | --- | --- |
+| `pulse` | the chip lead: two pulse waves, late vibrato | tunes, fast arpeggios (`1>3>5`) | 0.8 |
+| `pwm` | a chip lead whose width moves | long lead notes, a second chip colour beside `pulse` | 0.8 |
+| `tri` | the chip's triangle | chip bass, bubbling arpeggios | 0.7 |
+| `lute`, `harp` | plucked strings | arpeggios, hocket, a folk tune | 1, 0.9 |
+| `marimba` | a wooden bar | ostinatos, interlocking patterns, a soft tune | 0.9 |
+| `flute` | breath and a sine | a lone call, a quiet tune | 0.7 |
+| `strings` | a bowed section | pads, stabs with `attack: 0.01` | 0.6 |
+| `horn`, `braam` | brass, and low brass in a blast | calls; `braam` on long low notes | 0.7, 0.6 |
+| `choir` | voices on a vowel | pads; one note with `attack: 0.08` is a lone voice (level 0.3) | 0.6 |
+| `chant` | a crowd's shout | short notes low down, `1+5` for more men, `!` for "ha" | 0.7 |
+| `bell`, `keys` | a bell, a dark electric piano | sparks, chords, hocket | 0.4, 0.5 |
+| `organ` | a tonewheel organ, turning speaker | held chords under a band, a fast solo | 0.6 |
+| `lead` | a lead guitar, full sustain | tunes and solos; `4>5` bends, long notes feed back | 0.8 |
+| `chug` | a rhythm guitar | `1+5` or `1+5+1'` power chords; `?` palm mutes | 0.8 |
+| `fuzz` | a synth pushed into a guitar | riffs with a `sweep`, industrial chords | 0.7 |
+| `pick` | a bass guitar | rock and groove bass lines; `1>3` slides | 0.9 |
+| `bass` | a synth bass | steady eighths under anything | 0.9 |
+| `sub` | a sine under everything | one long note a bar; `5,>1` slides | 0.5 |
+| `reese` | two saws that roll | a bass that builds with `sweep` | 0.7 |
+| `drone`, `timpani` | a held low fifth, a tuned drum | under an introduction; hits on the root | 0.5, 0.8 |
+| `siren`, `riser` | a rising wail, a swell into a drop | one long note at the end of a build | 0.5, 0.6 |
+
+Guitar writing. A riff is `chug` on the low strings (octave 2): accented power chords with palm-muted single notes between them, as `1+5:2! 1? 1? 3+7:2 1? 1?`. A solo is `lead` (octave 4, up to 5 at its peak) made of four things in turn: a run of fast notes, a bend held long (`4>5:8`), a phrase repeated with its ending changed, and a rest. The rest matters most. Give the lead `echo: 0.3` and `hall: 0.2`, and let the organ or the rhythm guitar hold the chord under it.
+
+## The drums
+
+| Drum | What it is |
+| --- | --- |
+| `kick`, `stomp` | a kick; a heavier, slower one |
+| `snare`, `slam` | a snare; a big one in a big room |
+| `hat`, `open`, `ride`, `crash` | closed and open hats, a ride for long solos, a crash |
+| `tom`, `floor` | a tom; a floor tom for rolls and tribal patterns |
+| `war`, `taiko`, `ka` | war drums, and the sticks on the rim between hits |
+| `frame`, `tamb` | a bodhran and a tambourine, for folk pieces |
+| `conga`, `tumba`, `bongo` | hand drums: open tone, low, and high |
+| `shaker`, `clave`, `cowbell`, `log` | a shaker, two sticks, a cowbell, a hollow log |
+| `clap` | a crowd clapping |
+| `clank`, `hiss` | a hammer on iron, steam: the industrial kit |
+| `impact` | the hit a drop lands on |
+| `blip`, `crunch` | the chip's kick and snare |
+
+The parts marked `ducks` dip under `kick`, `taiko`, `stomp`, `impact` and `blip`.
+
+## Invariants, and why
+
+- **Music never wakes the stage.** Notes are scheduled on the audio context's clock from a timer, 0.4 s ahead with a look every 60 ms (longer than the usual 0.1 s and 25 ms, because a game builds its world on the main thread and a stall longer than the window is a hole in the music). Nothing here touches a `FrameClock` or asks for a frame.
+- **No audio context before a gesture.** `liveDesk` makes its context on the first click or key; one made earlier starts suspended and the browser logs a warning. With nothing playing for 4 s the context is suspended, so a paused radio costs no audio thread.
+- **A pause throws the wiring away.** A note already handed to the audio clock cannot be unscheduled, so each run of a deck has its own nodes, dropped whole on pause.
+- **A limiter, not a compressor.** The mix is left alone below about -3 dBFS and held under full scale above it. The drum kit sits at 0.36 of its own level in the mix: at full level it measured 15 dB over a lead and clipped.
+- **Seeded.** The hall, the noise and the small looseness in each note's time and loudness come from `math`'s `stream`, so a render is the same every time and can be measured.
+- **An offline render is fed a stretch at a time** (`schedule(until)`): all at once a song is tens of thousands of nodes from its first sample and the render takes minutes.
+
+## Tests
+
+`test/music.test.ts` (14 tests, Node): degrees to pitches and steps to seconds; octave marks, accidentals, lengths, ties, accents, chords and arpeggios; a pattern going round; a part following the chords; a sweep through a held note; bar counting and its errors; swing and drum patterns; a section's own metre, tempo and key; `once`, `stretch`, `lift`; the loop point; `rub`, `rubPairs`, `tuneShape`, `endsOpen`. The kit and the player are Web Audio and have no Node test; they are exercised by Ensonya's music lab (`dev/music.html` there), which renders each song offline and prints its peak, mean, clipped samples and each part alone, and by Ensonya's tests of its 25 songs.
+
+## Not here yet
+
+- A dev page in this repository. The lab that plays and measures songs is Ensonya's, and so is the draft checker (`test/music-draft.test.ts` there: one song's length, on-chord share, rub by parts and tune shape against bounds). Both move when a second game writes songs.
+- Sung words, and sampled sound of any kind.
+- A tempo that changes inside a section (an accelerando is written as short sections, each a little faster).
+- Triplets on a grid of four (choose `steps: 6` or `steps: 12` for that section).
+- More than one reverb and one echo for a song.
+- The voices have been measured for level and never heard by their author: whether `lead` reads as a guitar and `chant` as a crowd is the owner's to say, and each is a few numbers in `kit.ts`.

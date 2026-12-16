@@ -2,7 +2,7 @@
 
 `baker-engine/audio` · browser, Web Audio · `src/audio/` · tests: `test/audio.test.ts`
 
-Every sound effect is synthesized live from a recipe: no audio files, so no asset bytes, no license risk, and no two plays exactly alike. The model began as cuelume (MIT, vendored in Spellbox) and grew in Churn: pulse waves, two-operator FM, and modal synthesis of struck materials. Music is the radio (`radio.ts`): it plays a game's tracks, which may be files or the game's own synthesis.
+Every sound effect is synthesized live from a recipe: no audio files, so no asset bytes, no license risk, and no two plays exactly alike. The model began as cuelume (MIT, vendored in Spellbox) and grew in Churn: pulse waves, two-operator FM, and modal synthesis of struck materials. Music is the radio (`radio.ts`): it plays a game's tracks, which may be files or synthesis. Songs written as data and the synthesizer that plays them are `audio/music`, a subpath of its own with its own doc ([music.md](./music.md)).
 
 ## Recipes (`recipe.ts`)
 

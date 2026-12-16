@@ -208,6 +208,11 @@ src/
     engine.ts            AudioEngine: buses, limiter, room reverb, voice cap, layer rendering
     mixer.ts             Mixer<S>: a game's sound table, settings, unlock, lookahead, throttles
     radio.ts             Radio: a game's music over decks (files or synthesis), crossfades, holds, hotkeys
+    music/               baker-engine/audio/music: songs as data, played by synthesis (its own subpath)
+      notation.ts        Song, Part, Section; arrange: text patterns to timed notes; pure
+      kit.ts             createKit: 26 voices and 28 drums from oscillators and noise, no samples
+      player.ts          createMix, liveDesk, createDeck: the mix and a radio Deck, scheduled on the audio clock
+      analysis.ts        rub, tuneShape, endsOpen: numbers about a song's writing; pure
   input/                 BROWSER. Actions from keys, mouse, wheel and gamepad.
     binding.ts           Binding (key, mouse, wheel, pad, padAxis), ActionMap, bindingLabel
     state.ts             InputState: the DOM-free state machine; held, latched presses, axis, stick, look, rebind
@@ -275,6 +280,21 @@ Done is decided by these, not by judgment:
 4. **A consumer still passes its own gates** when an engine change affects it (M1 onward): Churn's typecheck, tests and `npm run sim`.
 
 ## Decisions log
+
+- **2026-12-16 (`audio` gains music: an addition, on the owner's word, "Move it to Baker"):**
+  `src/audio/music/` (`notation.ts`, `kit.ts`, `player.ts`, `analysis.ts`), from Ensonya RTS, whose
+  25 songs are its user (`docs/modules/music.md`, `PROVENANCE.md`). Songs are data in a text
+  notation, played by 26 synthesized voices and 28 drums through a deck the `Radio` drives; no
+  sample, no package. It is inside the `audio` layer (imports `math` and the radio's `Deck` type)
+  and has its own subpath export, `baker-engine/audio/music`, the first below a layer's own: the
+  layer's index does not re-export it, so a game's first download holds no music code until a page
+  asks for it (Ensonya's play page stayed at 297.41 kB gzipped). Nothing Baker had changed: one
+  line in `package.json`'s exports. Code unchanged on the way in but for import paths and five
+  comments. The game's lab page and draft checker did not come; they follow when a second game
+  writes songs. Gates: typecheck clean, 417 tests in 41 files (14 in `test/music.test.ts`); Ensonya
+  914, Churn 481 and Wave Dash 173 pass with it; in a browser, Ensonya's music lab rendered a song
+  offline to the same levels as before the move (peak -1.3, mean -14.8 dBFS, no clipped sample)
+  and played one live. Not verified: the voices have been measured, never heard by their author.
 
 - **2026-12-15 (a battle's acts: a change to `art` approved by the owner, and an addition):**
   Ensonya RTS's battles (its `docs/research/2026-12-16-battles.md`, decision 8, approved with "Yes,
