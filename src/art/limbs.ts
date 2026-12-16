@@ -120,7 +120,7 @@ const about = (m: Mat3, p: readonly number[], at: readonly number[]): Vec3 => {
 }
 
 /** What an act does to the arms, head and body (the shader's `ACTS` branches, biped only). */
-interface ActPose {
+export interface ActPose {
   raiseR: number
   raiseL: number
   inR: number
@@ -197,9 +197,42 @@ function actPose(g: Gait, time: number): ActPose {
     const build = smoothstep(0, 0.6, k) * (1 - smoothstep(0.6, 0.66, k))
     const snap = smoothstep(0.6, 0.66, k) * (1 - smoothstep(0.72, 1, k))
     Object.assign(p, { bend: -0.05 * build + 0.16 * snap, raiseR: 0.9 * snap, elbowR: 1.7 * snap, inR: 0.45 * snap, elbowL: 0.12, free: 0 })
+  } else if (what === 13) {
+    const k = fract(b * 0.8)
+    const draw = smoothstep(0, 0.55, k) * (1 - smoothstep(0.55, 0.65, k))
+    const drive = smoothstep(0.55, 0.65, k) * (1 - smoothstep(0.8, 1, k))
+    Object.assign(p, { raiseR: 0.35 - 0.45 * draw + 1.15 * drive, elbowR: 0.9 + 0.7 * draw - 0.8 * drive, inR: 0.15, raiseL: 0.5, elbowL: 0.95, inL: 0.3, bend: 0.04 - 0.04 * draw + 0.14 * drive, free: 0 })
+  } else if (what === 14) {
+    const k = fract(b * 0.6)
+    const draw = smoothstep(0.1, 0.5, k) * (1 - smoothstep(0.75, 0.8, k))
+    const loose = smoothstep(0.75, 0.8, k) * (1 - smoothstep(0.85, 1, k))
+    Object.assign(p, { raiseL: 1.5, elbowL: 0.05, inL: 0.2, raiseR: 1.45 - 0.25 * loose, elbowR: 0.3 + 2 * draw + 1.6 * loose, inR: 0.3, free: 0 })
+  } else if (what === 15) {
+    const k = fract(b * 0.7)
+    const gather = smoothstep(0, 0.4, k) * (1 - smoothstep(0.55, 0.65, k))
+    const thrown = smoothstep(0.6, 0.7, k) * (1 - smoothstep(0.85, 1, k))
+    const raise = 0.3 + 0.4 * gather + 1.05 * thrown
+    const elbow = 0.4 + 0.9 * gather - 0.35 * thrown
+    const turnIn = 0.5 * gather + 0.05 * thrown
+    Object.assign(p, { raiseR: raise, raiseL: raise, elbowR: elbow, elbowL: elbow, inR: turnIn, inL: turnIn, bend: -0.04 * gather + 0.1 * thrown, free: 0 })
+  } else if (what === 16) {
+    // The figure's turn over onto its back and the hips' sink come after the limbs, as in the shader.
+    const k = Math.min(1, Math.max(0, b / 0.9))
+    const crumple = smoothstep(0, 0.35, k) * (1 - smoothstep(0.5, 1, k))
+    const down = smoothstep(0.5, 1, k)
+    const raise = 0.6 * crumple - 0.1 * down
+    Object.assign(p, { knees: 1.2 * crumple + 0.15 * down, bend: 0.25 * crumple, raiseR: raise, raiseL: raise, elbowR: 0.3, elbowL: 0.3, inR: -0.25 * down, inL: -0.25 * down, free: 0 })
+  } else if (what === 17) {
+    Object.assign(p, { raiseL: 0.75, elbowL: 1.2, inL: 0.45, raiseR: 0.55, elbowR: 1, inR: 0.1, bend: 0.12 + 0.015 * Math.sin(b * 1.3), free: 0 })
   }
   return p
 }
+
+/**
+ * An act's arms, legs and upper body at `time` (the shader's numbers, before the walk adds to them):
+ * radians, for a test or a lab to hold within the joints' range.
+ */
+export const actPoseOf = (g: Gait, time: number): Readonly<ActPose> => actPose(g, time)
 
 /**
  * A biped posed for a frame at the stage clock's `time`, seconds. Sitting lowers the hips in the

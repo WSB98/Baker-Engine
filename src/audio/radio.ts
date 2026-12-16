@@ -130,6 +130,15 @@ const MODES: readonly RadioMode[] = ['auto', 'own', 'scenes']
 export class Radio {
   readonly tracks: readonly Track[]
   private readonly stored: Persisted<RadioState>
+  /**
+   * Whether this tab plays, what, and where: its own while it runs. Two tabs of one game share the
+   * saved settings and follow each other's (the level, the mode, the rotation), but each plays its
+   * own music: one tab's pause or pick must not rewrite what the other says it is playing. Saved
+   * all the same, so the next visit carries on from the tab that wrote last.
+   */
+  private mine: Pick<RadioState, 'on' | 'track' | 'at'>
+  /** A change of this tab's own is being written: the saved state's listener need not answer it. */
+  private putting = false
   private readonly random: () => number
   /** What is heard, or would be once music is on. */
   private live: Playing | null = null
@@ -185,8 +194,16 @@ export class Radio {
         level: pick.level(s.level),
       }),
     )
+    const { on, track, at } = this.stored.get()
+    this.mine = { on, track, at }
+    // Another tab saved: its settings are this tab's too, so the level is applied and the menu redrawn.
+    this.stored.subscribe(() => {
+      if (this.putting) return
+      this.volumes()
+      this.changed()
+    })
     const fresh = reserved.filter((k) => !this.state.seen.includes(k))
-    if (fresh.length || keys.some((k) => !this.state.seen.includes(k))) this.stored.set({ off: [...new Set([...this.state.off, ...fresh])], seen: keys })
+    if (fresh.length || keys.some((k) => !this.state.seen.includes(k))) this.put({ off: [...new Set([...this.state.off, ...fresh])], seen: keys })
   }
 
   /**
@@ -207,7 +224,9 @@ export class Radio {
     }
     const visibility = () => this.hide(document.hidden)
     const leave = () => {
-      this.stored.set({ at: this.place() })
+      // A tab that never played has no place to remember, and must not write over one that did.
+      if (!this.unlocked) return
+      this.put({ at: this.place() })
       this.stored.save()
     }
     window.addEventListener('pointerdown', gesture, true)
@@ -241,7 +260,16 @@ export class Radio {
   }
 
   get state(): RadioState {
-    return this.stored.get()
+    return { ...this.stored.get(), ...this.mine }
+  }
+
+  /** Change the state: saved, and for what is this tab's own, kept here too. */
+  private put(patch: Partial<RadioState>): void {
+    const { on = this.mine.on, track = this.mine.track, at = this.mine.at } = patch
+    this.mine = { on, track, at }
+    this.putting = true
+    this.stored.set(patch)
+    this.putting = false
   }
 
   /** The track that plays, or would: a sequence's while one holds the radio, else the player's; none in `scenes` mode between scenes. */
@@ -272,7 +300,7 @@ export class Radio {
   }
 
   play(): void {
-    this.stored.set({ on: true })
+    this.put({ on: true })
     if (!this.live) {
       this.live = this.fresh()
       // The saved place belongs to the saved track; `auto` may have begun on another.
@@ -288,7 +316,7 @@ export class Radio {
     this.live?.deck.pause()
     this.sounding = false
     this.unwatch()
-    this.stored.set({ on: false, at })
+    this.put({ on: false, at })
     this.changed()
   }
 
@@ -306,7 +334,7 @@ export class Radio {
       return
     }
     if (this.held && this.held.set.length < 2) return
-    this.stored.set({ on: true })
+    this.put({ on: true })
     this.advance(dir, SKIP_FADE)
   }
 
@@ -317,7 +345,7 @@ export class Radio {
     this.held?.parked?.deck.close()
     this.held = null
     // Asking for a track is asking for their own music back.
-    this.stored.set({ on: true, track: track.key, at: 0, mode: this.state.mode === 'scenes' ? 'own' : this.state.mode })
+    this.put({ on: true, track: track.key, at: 0, mode: this.state.mode === 'scenes' ? 'own' : this.state.mode })
     this.swap(this.open(track, false), SKIP_FADE)
   }
 
@@ -325,7 +353,7 @@ export class Radio {
   setMode(mode: RadioMode): void {
     const was = this.state.mode
     if (mode === was) return
-    this.stored.set({ mode })
+    this.put({ mode })
     if (mode === 'scenes') {
       if (this.held) {
         this.held.parked?.deck.close()
@@ -354,7 +382,7 @@ export class Radio {
   }
 
   setShuffle(shuffle: boolean): void {
-    this.stored.set({ shuffle })
+    this.put({ shuffle })
     this.changed()
   }
 
@@ -369,14 +397,14 @@ export class Radio {
     else keep.delete(key)
     if (!keep.size) return
     const off = this.tracks.filter((t) => !keep.has(t.key)).map((t) => t.key)
-    this.stored.set({ off, mode: this.state.mode === 'auto' ? 'own' : this.state.mode })
+    this.put({ off, mode: this.state.mode === 'auto' ? 'own' : this.state.mode })
     if (!on && !this.held && key === this.live?.track.key && this.playing) this.advance(1, SKIP_FADE)
     this.changed()
   }
 
   /** The music's level, 0..1, saved. */
   setLevel(level: number): void {
-    this.stored.set({ level: Math.max(0, Math.min(1, level)) })
+    this.put({ level: Math.max(0, Math.min(1, level)) })
     this.volumes()
     this.changed()
   }
@@ -476,7 +504,7 @@ export class Radio {
       const others = pool.filter((t) => t.key !== key)
       next = others[Math.floor(this.random() * others.length)] ?? next
     }
-    if (!this.held) this.stored.set({ track: next.key, at: 0 })
+    if (!this.held) this.put({ track: next.key, at: 0 })
     this.swap(this.open(next, false), seconds)
   }
 

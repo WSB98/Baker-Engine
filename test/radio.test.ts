@@ -216,12 +216,43 @@ describe('Radio', () => {
 })
 
 describe('Radio saves', () => {
+  // A shared store and one event target stand in for two tabs of one origin, as in `persisted.test.ts`.
   const store = new Map<string, string>()
+  const events = new EventTarget()
+  const otherTabWrote = (value: object) => {
+    store.set('test-radio', JSON.stringify(value))
+    events.dispatchEvent(Object.assign(new Event('storage'), { key: 'test-radio' }))
+  }
   beforeEach(() => {
     store.clear()
     vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) })
+    vi.stubGlobal('addEventListener', events.addEventListener.bind(events))
+    vi.stubGlobal('removeEventListener', events.removeEventListener.bind(events))
   })
   afterEach(() => vi.unstubAllGlobals())
+
+  test("another tab's pause, pick and place are its own; its level and rotation are shared", async () => {
+    const { radio, decks, live } = radioOf(['a', 'b', 'c'])
+    let drawn = 0
+    radio.subscribe(() => drawn++)
+    radio.play()
+    await settled()
+    const before = drawn
+    // The other tab paused on track b, 30 s in, turned the music down and took c out.
+    otherTabWrote({ on: false, track: 'b', at: 30, level: 0.2, off: ['c'], seen: ['a', 'b', 'c'] })
+    expect(radio.state).toMatchObject({ on: true, track: null, at: 0, level: 0.2, off: ['c'] })
+    expect(radio.playing).toBe(true)
+    expect(radio.current?.key).toBe('a')
+    expect(live().map((d) => d.key)).toEqual(['a'])
+    expect(decks[0]!.volume).toBeCloseTo(0.2)
+    expect(drawn).toBeGreaterThan(before)
+    // This tab's next change is still its own.
+    radio.skip()
+    await settled()
+    expect(radio.current?.key).toBe('b')
+    expect(radio.state.on).toBe(true)
+    radio.dispose()
+  })
 
   test('a reserved track the game adds later starts out of a saved rotation, and one the player ticked in stays in', () => {
     store.set('test-radio', JSON.stringify({ off: [], seen: ['a', 'battle'] }))

@@ -276,6 +276,16 @@ Done is decided by these, not by judgment:
 
 ## Decisions log
 
+- **2026-12-15 (a battle's acts: a change to `art` approved by the owner, and an addition):**
+  Ensonya RTS's battles (its `docs/research/2026-12-16-battles.md`, decision 8, approved with "Yes,
+  build it"). Changed: `ACTS` gained `thrust`, `shoot`, `cast`, `fall` and `guard` (13 to 17),
+  appended so every stored index keeps its act, each a branch of the vertex shader's pose with its
+  copy in `limbs.ts`. `fall` adds one thing the pose had not done: the whole figure turned over
+  backward about its feet, after the game's hook as the hips' sink is, so a cape goes over with the
+  body. Added: `actPoseOf`, an act's joints at a moment, and a test that every act keeps them in
+  range. A figure that sets none of the five draws as before; Churn and Wave Dash do not import
+  `art` (`docs/modules/art.md`, Acts).
+
 - **2026-12-15 (`Cast` gives its fragment hook the show bits: a change, approved by the owner):**
   the cast's vertex stage passes two flat varyings to the fragment stage: `vFigureShow`, the
   figure's `Actor.show` (row 3's z, already read for the pieces), and `vPieceShow`, the vertex's
@@ -300,7 +310,11 @@ Done is decided by these, not by judgment:
   `scenes` only what a hold plays. The radio was hours old and had one user, so its own shapes
   (`RadioState`, `RadioOptions`) grew a `mode` field; 27 radio tests. Then `RadioState.seen`, when
   Ensonya added two battle songs: without it a reserved track added after a player's first visit
-  landed in their own rotation, since their save had never ticked it out. 30 radio tests.
+  landed in their own rotation, since their save had never ticked it out. 30 radio tests. Then a
+  bug found on Ensonya's music lab with two tabs open: `Persisted` follows another tab's saves, so
+  a radio took the other tab's `on`, `track` and `at` for its own without changing what it played.
+  Those three are each tab's own while it runs; the settings are still shared, and the level is
+  applied when another tab changes it. `Persisted` itself is unchanged. 31 radio tests.
 - **2026-12-15 (a ruler's cameo: a change to `art` asked and approved by the owner, and additions):**
   Ensonya RTS's information UI (its `docs/research/2026-12-15-information-ui.md`, decision 2a).
   Changed: `ACTS` gained `scratch` and `sneeze`, appended so every stored index keeps its act, with

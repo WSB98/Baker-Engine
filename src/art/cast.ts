@@ -88,10 +88,16 @@ export type Frame = 'biped' | 'dragon'
  * - `talk`: a nod and a hand out as they speak, to whoever they face.
  * - `scratch`: a hand up to the side of the head, rubbing, the head tipped toward it.
  * - `sneeze`: once every 2.5 s, the head tips back as it builds, snaps forward with the body, a hand to the face, and comes back up.
+ * - `thrust`: the weapon arm drawn back and driven forward, the body behind it, the off arm held before; a blow every 1.25 s.
+ * - `shoot`: the left arm out with a bow, the right hand drawing to the cheek and loosing; a shot every 1.7 s.
+ * - `cast`: both hands gathered before the chest, then thrown out forward; every 1.4 s.
+ * - `fall`: crumpling at the knees and going over backward to lie on the ground, over 0.9 s from
+ *   `uTime + beat` = 0, then lying still: a game sets `beat` to minus the clock when the figure falls.
+ * - `guard`: the off arm across the body (a shield), the weapon arm ready, leaning in, watching.
  *
  * Appended only: a game stores these indices (`Actor.act`), so a new act goes on the end.
  */
-export const ACTS = ['none', 'idle', 'hammer', 'carry', 'pray', 'read', 'hoe', 'look', 'sit', 'lean', 'talk', 'scratch', 'sneeze'] as const
+export const ACTS = ['none', 'idle', 'hammer', 'carry', 'pray', 'read', 'hoe', 'look', 'sit', 'lean', 'talk', 'scratch', 'sneeze', 'thrust', 'shoot', 'cast', 'fall', 'guard'] as const
 export type Act = (typeof ACTS)[number]
 
 const ROWS = 6
@@ -180,6 +186,9 @@ const poseOf = (hook: string) => /* glsl */ `
   float free = 1.0;
   // The shoulders' turn with the arm swinging forward.
   float twist = 0.0;
+  // The whole figure turned over backward about its feet, radians (falling): after the hook, as the
+  // hips' sink is, so a cape is worked out on the body standing and goes over with it.
+  float lie = 0.0;
   if (gait.w < 0.5) {
     int what = int(act.x + 0.5);
     float b = uTime + act.y;
@@ -253,6 +262,47 @@ const poseOf = (hook: string) => /* glsl */ `
       nod = -0.32 * build + 0.5 * snap; bend = -0.05 * build + 0.16 * snap;
       raiseR = 0.9 * snap; elbowR = 1.7 * snap; inR = 0.45 * snap;
       elbowL = 0.12; free = 0.0;
+    } else if (what == 13) {
+      // Drawn back over half a second (the elbow folded, the hand at the hip), driven out straight in
+      // a tenth, and back; the off arm holds a shield or the haft before the body.
+      float k = fract(b * 0.8);
+      float draw = smoothstep(0.0, 0.55, k) * (1.0 - smoothstep(0.55, 0.65, k));
+      float drive = smoothstep(0.55, 0.65, k) * (1.0 - smoothstep(0.8, 1.0, k));
+      raiseR = 0.35 - 0.45 * draw + 1.15 * drive; elbowR = 0.9 + 0.7 * draw - 0.8 * drive; inR = 0.15;
+      raiseL = 0.5; elbowL = 0.95; inL = 0.3;
+      bend = 0.04 - 0.04 * draw + 0.14 * drive; nod = 0.12; free = 0.0;
+    } else if (what == 14) {
+      // The bow arm out level; the string hand drawn from the bow to the cheek, held, loosed back past it.
+      float k = fract(b * 0.6);
+      float draw = smoothstep(0.1, 0.5, k) * (1.0 - smoothstep(0.75, 0.8, k));
+      float loose = smoothstep(0.75, 0.8, k) * (1.0 - smoothstep(0.85, 1.0, k));
+      raiseL = 1.5; elbowL = 0.05; inL = 0.2;
+      raiseR = 1.45 - 0.25 * loose; elbowR = 0.3 + 2.0 * draw + 1.6 * loose; inR = 0.3;
+      yaw += 0.15; nod = -0.05; free = 0.0;
+    } else if (what == 15) {
+      // Hands gathered before the chest, then thrown out forward, open, and down again.
+      float k = fract(b * 0.7);
+      float gather = smoothstep(0.0, 0.4, k) * (1.0 - smoothstep(0.55, 0.65, k));
+      float thrown = smoothstep(0.6, 0.7, k) * (1.0 - smoothstep(0.85, 1.0, k));
+      raiseR = 0.3 + 0.4 * gather + 1.05 * thrown; raiseL = raiseR;
+      elbowR = 0.4 + 0.9 * gather - 0.35 * thrown; elbowL = elbowR;
+      inR = 0.5 * gather + 0.05 * thrown; inL = inR;
+      nod = 0.15 * gather - 0.1 * thrown; bend = -0.04 * gather + 0.1 * thrown; free = 0.0;
+    } else if (what == 16) {
+      // From the moment it falls (b = 0): the knees give and the body doubles over, then it goes over
+      // backward and lies on the ground, arms out, the head to one side. It never stands again.
+      float k = clamp(b / 0.9, 0.0, 1.0);
+      float crumple = smoothstep(0.0, 0.35, k) * (1.0 - smoothstep(0.5, 1.0, k));
+      float down = smoothstep(0.5, 1.0, k);
+      knees = 1.2 * crumple + 0.15 * down; sink = 0.3 * crumple; bend = 0.25 * crumple;
+      raiseR = 0.6 * crumple - 0.1 * down; raiseL = raiseR; elbowR = 0.3; elbowL = 0.3;
+      inR = -0.25 * down; inL = inR; nod = 0.2 * crumple - 0.15 * down; yaw += 0.5 * down;
+      lie = 1.5707963 * smoothstep(0.15, 0.85, k); free = 0.0;
+    } else if (what == 17) {
+      // Ready: the off arm across the body, the weapon arm low and forward, leaning in, watching.
+      raiseL = 0.75; elbowL = 1.2; inL = 0.45;
+      raiseR = 0.55; elbowR = 1.0; inR = 0.1;
+      bend = 0.12 + 0.015 * sin(b * 1.3); nod = 0.05; yaw += 0.15 * sin(b * 0.35); free = 0.0;
     }
     // Walking, the arms bend a little at the elbow, more as each comes forward.
     float walk = gait.z * free;
@@ -317,6 +367,13 @@ const poseOf = (hook: string) => /* glsl */ `
   p.y -= sink;
   // Legs spread lift the feet by the hip's arc, so the body sinks by as much: the planted foot stays down.
   p.y -= act.w * (1.0 - cos(swing));
+  if (lie > 0.0) {
+    // Over backward about the feet, lifted by the back's depth so it lies on the ground, not in it.
+    mat3 L = rotX(-lie);
+    p = L * p;
+    n = L * n;
+    p.y += 0.14 * lie / 1.5707963;
+  }
   if (aShow > 0.5 && (int(act.z + 0.5) & int(aShow + 0.5)) == 0) p = vec3(0.0);
   float c = cos(place.w), s = sin(place.w);
   mat3 H = mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c);

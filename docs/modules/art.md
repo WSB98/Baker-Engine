@@ -88,8 +88,13 @@ The body's shape is in its rings (`BODY`): a waist narrower than hips and chest,
 | `talk` | a nod and a hand out, the forearm raised, as they speak |
 | `scratch` | the right hand up at the side of the head, rubbing about twice a second, the head tipped toward it (Ensonya's ruler cameo, 2026-12-15) |
 | `sneeze` | every 2.5 s: the head tips back over 1.5 s as it builds, snaps forward with the body in 0.15 s with a hand to the face, and comes back up |
+| `thrust` | the weapon arm drawn back over half a second, the elbow folded, and driven out straight in a tenth, the body behind it; the off arm held before the body; a blow every 1.25 s (Ensonya's battles, 2026-12-15) |
+| `shoot` | the left arm out level with a bow, the right hand drawn from it to the cheek, held, and loosed back past it; a shot every 1.7 s |
+| `cast` | both hands gathered before the chest, then thrown out forward and down again; every 1.4 s |
+| `fall` | from `uTime + beat` = 0: the knees give and the body doubles over, then it goes over backward about the feet and lies on the ground, arms out and the head to one side, still from 0.9 s on. A game sets `beat` to minus the clock when the figure falls. The turn over comes after the game's hook, as the hips' sink does, so a cape is worked out on the body standing and goes over with it |
+| `guard` | the off arm across the body (a shield), the weapon arm low and ready, leaning in, the head turning a little as it watches |
 
-Acts are appended only, as a game stores their indices: `scratch` and `sneeze` (11 and 12) came after `talk` and moved none (`test/acts.test.ts`). `limbs.ts` holds a copy of each act's arms for the cape's hook, and `test/limbs.test.ts` holds the two equal.
+Acts are appended only, as a game stores their indices: `scratch` and `sneeze` (11 and 12) came after `talk`, and `thrust`, `shoot`, `cast`, `fall` and `guard` (13 to 17) after `sneeze`, and moved none (`test/acts.test.ts`). `actPoseOf` gives an act's arms, legs and upper body at a moment, and the same test holds every act's joints within their range over 12 s from any beat. `limbs.ts` holds a copy of each act's arms for the cape's hook, and `test/limbs.test.ts` holds the two equal.
 
 **Shut eyes** (`SHUT_EYES_BIT` in `face.ts`, 128): the portrait's face carries a lid over each whole eye, under the open lid's lash line, drawn only while the actor's `show` has the bit, for a blink or sleep. Baker's own bit, high so it clears the low bits games give their props; a piece's `shown` is a byte, so 128 is the highest there is. 24 triangles at the portrait level only (each lid's front half), collapsed to the feet while the eyes are open. A whole lid and a lash piece of its own cost 72 and took a dressed dwarf's portrait to 4,042, past Ensonya's 4,000; with these it is 3,994.
 

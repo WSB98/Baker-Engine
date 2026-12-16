@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest'
 import { ACTS } from '../src/art/cast'
 import { SHUT_EYES_BIT } from '../src/art/face'
 import { DETAILS, figurePieces, template, trianglesOf, type FigurePlan } from '../src/art/figure'
+import { actPoseOf } from '../src/art/limbs'
 
 const HUMAN: FigurePlan = { ears: 'round' }
 
@@ -27,5 +28,43 @@ describe("a portrait's idle acts (Ensonya's ruler cameo, 2026-12-15)", () => {
     const lids = figurePieces(HUMAN, 'portrait').filter((p) => p.shown === SHUT_EYES_BIT)
     expect(trianglesOf(template(lids))).toBeLessThanOrEqual(24)
     expect(trianglesOf(t)).toBeLessThan(3000)
+  })
+})
+
+describe("a battle's acts (Ensonya's step 6, 2026-12-15)", () => {
+  test('thrust, shoot, cast, fall and guard are appended after sneeze', () => {
+    expect(ACTS.slice(0, 13)).toEqual(['none', 'idle', 'hammer', 'carry', 'pray', 'read', 'hoe', 'look', 'sit', 'lean', 'talk', 'scratch', 'sneeze'])
+    expect(ACTS.slice(13)).toEqual(['thrust', 'shoot', 'cast', 'fall', 'guard'])
+  })
+
+  test("every act keeps each joint within its range, over 12 s and from any beat", () => {
+    // Radians, from what the acts before these use: an elbow never bends backward, a knee only folds.
+    const RANGE = { raise: [-0.4, 2.7], elbow: [0, 2.6], turnIn: [-0.65, 0.6], bend: [-0.15, 0.4], lean: [-0.1, 0.1], knees: [0, 1.3], legs: [0, 1.8] } as const
+    const within = (v: number, [lo, hi]: readonly [number, number], label: string) => {
+      expect(v, label).toBeGreaterThanOrEqual(lo)
+      expect(v, label).toBeLessThanOrEqual(hi)
+    }
+    ACTS.forEach((name, act) => {
+      for (const beat of [0, 1.3, -40]) {
+        for (let t = 0; t <= 12; t += 0.02) {
+          const p = actPoseOf({ phase: 0, stride: 0, armR: 0, armL: 0, turn: 0, act, beat, hip: 0.86 }, t)
+          const label = `${name} at ${t.toFixed(2)} s, beat ${beat}`
+          for (const v of [p.raiseR, p.raiseL]) within(v, RANGE.raise, `${label}: raise`)
+          for (const v of [p.elbowR, p.elbowL]) within(v, RANGE.elbow, `${label}: elbow`)
+          for (const v of [p.inR, p.inL]) within(v, RANGE.turnIn, `${label}: turn in`)
+          within(p.bend, RANGE.bend, `${label}: bend`)
+          within(p.lean, RANGE.lean, `${label}: lean`)
+          within(p.knees, RANGE.knees, `${label}: knees`)
+          within(p.legs, RANGE.legs, `${label}: legs`)
+        }
+      }
+    })
+  })
+
+  test('the fallen crumple, then lie still: from 0.9 s on the pose no longer moves', () => {
+    const fall = ACTS.indexOf('fall')
+    const at = (t: number) => actPoseOf({ phase: 0, stride: 0, armR: 0, armL: 0, turn: 0, act: fall, beat: -5, hip: 0.86 }, t)
+    expect(at(5.45).knees).toBeGreaterThan(1)
+    expect(at(6)).toEqual(at(60))
   })
 })
