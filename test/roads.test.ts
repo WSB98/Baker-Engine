@@ -96,6 +96,43 @@ describe('roads', () => {
     expect(roads.length).toBeGreaterThan(0)
   })
 
+  test('a site with gates meets its roads at the gate facing the other site, and no road crosses it', () => {
+    const land = landWith(0.3)
+    // A middle site on the straight way between two others, gated west and east; the others not.
+    const middle: RoadSite = { x: 30, z: 8, reach: 3, gates: [{ x: 26.8, z: 8 }, { x: 33.2, z: 8 }, { x: 30, z: 4.8 }] }
+    const sites: RoadSite[] = [{ x: 8, z: 8, reach: 1 }, middle, { x: 52, z: 8, reach: 1 }]
+    const { roads, routes } = roadNetwork(land, sites, SPEC, heightOf(land))
+    expect(roads).toHaveLength(2)
+    const ends = roads.flatMap((r) => [r.points[0]!, r.points.at(-1)!])
+    // Each road ends exactly on the gate facing it; the north gate faces neither.
+    expect(ends).toContainEqual([26.8, 8])
+    expect(ends).toContainEqual([33.2, 8])
+    expect(ends.some(([x, z]) => x === 30 && z === 4.8)).toBe(false)
+    for (const r of roads) for (const [x, z] of r.points) expect(Math.hypot(x - middle.x, z - middle.z)).toBeGreaterThanOrEqual(middle.reach - 0.2)
+    // A cart's route ends on the gate too.
+    expect(routes.flatMap((r) => [r.points[0]!, r.points.at(-1)!]).some(([x, , z]) => x === 26.8 && z === 8)).toBe(true)
+  })
+
+  test('a road to a gate on the far side goes round the site to it', () => {
+    const land = landWith(0.3)
+    // One gate, on the south side, and the two sites it joins west and east of it.
+    const block: RoadSite = { x: 30, z: 8, reach: 3, gates: [{ x: 30, z: 11.2 }] }
+    const sites: RoadSite[] = [{ x: 21, z: 4, reach: 1 }, block, { x: 39, z: 4, reach: 1 }]
+    const { roads } = roadNetwork(land, sites, SPEC, heightOf(land))
+    expect(roads).toHaveLength(2)
+    for (const r of roads) {
+      expect([r.points[0], r.points.at(-1)]).toContainEqual([30, 11.2])
+      for (const [x, z] of r.points) expect(Math.hypot(x - block.x, z - block.z)).toBeGreaterThanOrEqual(block.reach - 0.2)
+    }
+  })
+
+  test('a widened road is drawn wider in the road map', () => {
+    const land = { nx: 31, nz: 31, x0: 0, z0: 0, spacing: 0.3 }
+    const field = roadField(land, [{ points: [[1, 1], [5, 1]], widen: 0.2 }], 0.1, 0.6)
+    expect(field.distanceAt(3, 1.2)).toBeLessThan(0.01)
+    expect(field.distanceAt(3, 1.5)).toBeCloseTo(0.3, 1)
+  })
+
   test('the road map holds the distance to the nearest road, out to its reach, and is kept', () => {
     const land = { nx: 31, nz: 31, x0: 0, z0: 0, spacing: 0.3 }
     const roads = [{ points: [[1, 1], [5, 1]] as [number, number][] }]

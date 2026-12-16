@@ -24,9 +24,15 @@ export interface HeightField {
   readonly seaLevel: number
 }
 
-/** A place roads join: where it stands, and how far its own ground reaches, where a road stops. */
+/**
+ * A place roads join: where it stands, and how far its own ground reaches, where a road stops. With
+ * `gates`, its streets meet the roads there instead: each road to it ends at the gate nearest the
+ * site at its other end (straight line), and keeps out of its reach but for that gate, so no road
+ * crosses it. A gate stands at the reach or a little past it, where the site's own streets run in.
+ */
 export interface RoadSite extends Point2 {
   readonly reach: number
+  readonly gates?: readonly Point2[]
 }
 
 /** How roads are laid, in the game's units. */
@@ -61,6 +67,11 @@ export interface RoadSpec {
 export interface Road {
   /** The centreline, x and z, about `RoadSpec.sample` apart. */
   readonly points: readonly (readonly [number, number])[]
+  /**
+   * How much wider either side it is drawn than the network's own roads: a site's street drawn the
+   * same way (`roadField`). Left out, 0; less than 0, narrower.
+   */
+  readonly widen?: number
 }
 
 /**
@@ -151,6 +162,16 @@ export function roadNetwork(
     return j * nx + i
   }
   const built = new Uint8Array(nx * nz)
+  // The cells inside a gated site's reach: no road crosses it, and each meets it only at a gate.
+  const shut = new Uint8Array(nx * nz)
+  for (const s of sites) {
+    if (!s.gates?.length) continue
+    const i0 = Math.max(0, Math.floor((s.x - s.reach - field.x0) / step))
+    const i1 = Math.min(nx - 1, Math.ceil((s.x + s.reach - field.x0) / step))
+    const j0 = Math.max(0, Math.floor((s.z - s.reach - field.z0) / step))
+    const j1 = Math.min(nz - 1, Math.ceil((s.z + s.reach - field.z0) / step))
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (Math.hypot(field.x0 + i * step - s.x, field.z0 + j * step - s.z) < s.reach) shut[j * nx + i] = 1
+  }
   // Float64: the heap holds full-precision sums, and a Float32 store rounds them, so a cell can look improved forever.
   const cost = new Float64Array(nx * nz)
   const came = new Int32Array(nx * nz)
@@ -176,6 +197,7 @@ export function roadNetwork(
         const j = cj + dj
         if (i < 0 || j < 0 || i >= nx || j >= nz) continue
         const n = j * nx + i
+        if (shut[n] && n !== to) continue
         const length = di && dj ? step * Math.SQRT2 : step
         const h = height[n]!
         let cross: number
@@ -206,15 +228,32 @@ export function roadNetwork(
   const routes: RoadRoute[] = []
   const apart = ([a, b]: readonly [number, number]) => Math.hypot(sites[a]!.x - sites[b]!.x, sites[a]!.z - sites[b]!.z)
   const links = roadLinks(sites, spec.linkReach, spec.detour).sort((p, q) => apart(p) - apart(q))
+  /** Where a road from `s` toward `other` leaves it: its gate nearest `other`, or its middle. */
+  const endOf = (s: RoadSite, other: Point2): Point2 => {
+    let best: Point2 = s
+    let nearest = Infinity
+    for (const g of s.gates ?? []) {
+      const d = Math.hypot(g.x - other.x, g.z - other.z)
+      if (d < nearest) [best, nearest] = [g, d]
+    }
+    return best
+  }
   for (const [a, b] of links) {
     const sa = sites[a]!
     const sb = sites[b]!
-    const cells = route(cellOf(sa.x, sa.z), cellOf(sb.x, sb.z))
+    const ea = endOf(sa, sb)
+    const eb = endOf(sb, sa)
+    const cells = route(cellOf(ea.x, ea.z), cellOf(eb.x, eb.z))
     if (!cells) continue
     for (const c of cells) built[c] = 1
-    const line = smooth(cells.map((c): [number, number] => [field.x0 + (c % nx) * step, field.z0 + Math.floor(c / nx) * step]))
-    // Cut where it runs inside any site (its own streets take over). Painted roads also stop at water
-    // (a bridge carries them over); a cart's route runs on over the bridge, and ends at water with none.
+    const grid = cells.map((c): [number, number] => [field.x0 + (c % nx) * step, field.z0 + Math.floor(c / nx) * step])
+    // A gate's road ends on the gate itself, not its cell's middle, so the street and the road meet.
+    if (ea !== sa) grid[0] = [ea.x, ea.z]
+    if (eb !== sb) grid[grid.length - 1] = [eb.x, eb.z]
+    const line = smooth(grid)
+    // Cut where it runs inside a site with no gates (its own streets take over); the search kept it
+    // out of the gated ones. Painted roads also stop at water (a bridge carries them over); a cart's
+    // route runs on over the bridge, and ends at water with none.
     let run: [number, number][] = []
     let wet: [number, number][] = []
     let way: [number, number, number][] = []
@@ -228,7 +267,7 @@ export function roadNetwork(
     }
     for (const point of resample(line, spec.sample)) {
       const [x, z] = point
-      if (sites.some((s) => Math.hypot(x - s.x, z - s.z) < s.reach)) {
+      if (sites.some((s) => !s.gates?.length && Math.hypot(x - s.x, z - s.z) < s.reach)) {
         flush()
         endRoute()
         wet = []
@@ -293,22 +332,24 @@ function buildRoadField(field: Pick<HeightField, 'nx' | 'nz' | 'x0' | 'z0' | 'sp
   const { x0, z0 } = field
   const data = new Uint8Array(nx * nz).fill(255)
   for (const road of roads) {
+    const widen = road.widen ?? 0
+    const out = reach + Math.max(0, widen)
     for (let k = 1; k < road.points.length; k++) {
       const [ax, az] = road.points[k - 1]!
       const [bx, bz] = road.points[k]!
       const len = Math.hypot(bx - ax, bz - az)
       const dx = len ? (bx - ax) / len : 0
       const dz = len ? (bz - az) / len : 0
-      const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - reach - x0) / step))
-      const i1 = Math.min(nx - 1, Math.ceil((Math.max(ax, bx) + reach - x0) / step))
-      const j0 = Math.max(0, Math.floor((Math.min(az, bz) - reach - z0) / step))
-      const j1 = Math.min(nz - 1, Math.ceil((Math.max(az, bz) + reach - z0) / step))
+      const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - out - x0) / step))
+      const i1 = Math.min(nx - 1, Math.ceil((Math.max(ax, bx) + out - x0) / step))
+      const j0 = Math.max(0, Math.floor((Math.min(az, bz) - out - z0) / step))
+      const j1 = Math.min(nz - 1, Math.ceil((Math.max(az, bz) + out - z0) / step))
       for (let j = j0; j <= j1; j++) {
         for (let i = i0; i <= i1; i++) {
           const px = x0 + i * step - ax
           const pz = z0 + j * step - az
           const along = Math.min(len, Math.max(0, px * dx + pz * dz))
-          const d = Math.round((Math.hypot(px - dx * along, pz - dz * along) / reach) * 255)
+          const d = Math.round((Math.min(reach, Math.max(0, Math.hypot(px - dx * along, pz - dz * along) - widen)) / reach) * 255)
           const c = j * nx + i
           if (d < data[c]!) data[c] = d
         }

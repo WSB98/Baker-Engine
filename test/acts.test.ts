@@ -34,7 +34,20 @@ describe("a portrait's idle acts (Ensonya's ruler cameo, 2026-12-15)", () => {
 describe("a battle's acts (Ensonya's step 6, 2026-12-15)", () => {
   test('thrust, shoot, cast, fall and guard are appended after sneeze', () => {
     expect(ACTS.slice(0, 13)).toEqual(['none', 'idle', 'hammer', 'carry', 'pray', 'read', 'hoe', 'look', 'sit', 'lean', 'talk', 'scratch', 'sneeze'])
-    expect(ACTS.slice(13)).toEqual(['thrust', 'shoot', 'cast', 'fall', 'guard'])
+    expect(ACTS.slice(13, 18)).toEqual(['thrust', 'shoot', 'cast', 'fall', 'guard'])
+  })
+
+  test('reel is appended after guard, and settles back into the guard by 0.62 s', () => {
+    expect(ACTS.slice(18)).toEqual(['reel'])
+    const at = (act: number, t: number) => actPoseOf({ phase: 0, stride: 0, armR: 0, armL: 0, turn: 0, act, beat: -5, hip: 0.86 }, t)
+    const reel = ACTS.indexOf('reel')
+    // Jolted back at the blow: leaning back where the guard leans in.
+    expect(at(reel, 5.12).bend).toBeLessThan(0)
+    // Then the guard's arms and lean again (the guard's own sway aside).
+    const held = at(reel, 5.7)
+    const guard = at(ACTS.indexOf('guard'), 5.7)
+    for (const k of ['raiseR', 'raiseL', 'elbowR', 'elbowL', 'inR', 'inL', 'knees'] as const) expect(held[k], k).toBeCloseTo(guard[k], 6)
+    expect(Math.abs(held.bend - guard.bend)).toBeLessThan(0.02)
   })
 
   test("every act keeps each joint within its range, over 12 s and from any beat", () => {

@@ -106,8 +106,10 @@ export interface FigurePiece {
    * is below it turns with the shin or forearm. By default a person's (`JOINT.knee` on the leg bones,
    * `JOINT.elbow` on the arms) and none on the other bones. A creature's legs must give their own:
    * without one, a foreleg takes a person's elbow height and may fold about a point above itself.
+   * A creature's joint away from its pivot's depth gives both, height and depth: a head that bends at
+   * the end of its neck (`Actor.poll`), with `held` so all of it turns.
    */
-  readonly bend?: number
+  readonly bend?: number | readonly [height: number, depth: number]
   /** Held in the hand: all of it turns with the forearm, however far it reaches above the elbow (a haft, a shield). */
   readonly held?: boolean
   /** Faceted: each face shaded flat, as a carved face is. Default smooth. */
@@ -562,8 +564,9 @@ export interface Template {
   readonly bone: Uint8Array
   readonly pivot: Float32Array
   /**
-   * The height its limb bends at, and how much of the bend a vertex takes (0 none, 1 all), two a
-   * vertex; on the `cape` and `hem` bones, the vertex's place on the cloth (its geometry's `uv`).
+   * The height its limb bends at, how much of the bend a vertex takes (0 none, 1 all), and the joint's
+   * depth, three a vertex; on the `cape` and `hem` bones, the vertex's place on the cloth (its
+   * geometry's `uv`) in the first two.
    */
   readonly bend: Float32Array
   /** A role's index in `ROLES`, or -1 for the vertex's own colour in `own`. */
@@ -595,7 +598,7 @@ export function template(pieces: readonly FigurePiece[]): Template {
     normal: new Float32Array(vertices * 3),
     bone: new Uint8Array(vertices),
     pivot: new Float32Array(vertices * 2),
-    bend: new Float32Array(vertices * 2),
+    bend: new Float32Array(vertices * 3),
     role: new Int8Array(vertices),
     own: new Float32Array(vertices * 3),
     shown: new Uint8Array(vertices),
@@ -608,7 +611,9 @@ export function template(pieces: readonly FigurePiece[]): Template {
     const pos = g.attributes.position!
     const nor = g.attributes.normal!
     const [py, pz] = piece.pivot ?? PIVOT[piece.bone]
-    const joint = piece.bend ?? BEND[piece.bone]
+    const given = piece.bend ?? BEND[piece.bone]
+    // A joint at its pivot's depth unless it gives its own.
+    const [joint, depth] = given === undefined ? [undefined, pz] : typeof given === 'number' ? [given, pz] : given
     const role = typeof piece.colour === 'string' ? ROLES.indexOf(piece.colour) : -1
     const cloth = piece.bone === BONE.cape || piece.bone === BONE.hem
     const uv = cloth ? g.attributes.uv : undefined
@@ -623,11 +628,12 @@ export function template(pieces: readonly FigurePiece[]): Template {
       t.pivot[(v + i) * 2] = py
       t.pivot[(v + i) * 2 + 1] = pz
       if (uv) {
-        t.bend[(v + i) * 2] = uv.getX(i)
-        t.bend[(v + i) * 2 + 1] = uv.getY(i)
+        t.bend[(v + i) * 3] = uv.getX(i)
+        t.bend[(v + i) * 3 + 1] = uv.getY(i)
       } else if (joint !== undefined) {
-        t.bend[(v + i) * 2] = joint
-        t.bend[(v + i) * 2 + 1] = piece.held ? 1 : smooth(joint + BEND_BAND, joint - BEND_BAND, pos.getY(i))
+        t.bend[(v + i) * 3] = joint
+        t.bend[(v + i) * 3 + 1] = piece.held ? 1 : smooth(joint + BEND_BAND, joint - BEND_BAND, pos.getY(i))
+        t.bend[(v + i) * 3 + 2] = depth
       }
       t.role[v + i] = role
       if (typeof piece.colour !== 'string') t.own.set(piece.colour, (v + i) * 3)
@@ -696,8 +702,8 @@ const PT = [0, 0, 0]
 /**
  * A person: templates (their body, their clothes and gear) baked with their build and colours into
  * one geometry with `position`, `normal`, `color`, `aBone`, `aPivot` (the joint, x for an arm's
- * shoulder, then height and depth), `aBend` (the height its knee or elbow is at, built, and how much
- * of that joint's bend the vertex takes), `aShow` (which `show` bit a vertex needs; 0 always) and
+ * shoulder, then height and depth), `aBend` (the height its knee or elbow is at, built, how much
+ * of that joint's bend the vertex takes, and the joint's depth), `aShow` (which `show` bit a vertex needs; 0 always) and
  * `aPrint` (a crest's square on the chest, or -9 where none prints).
  * A creature's frame keeps its own proportions: `build` is ignored for it.
  *
@@ -717,7 +723,7 @@ export function bake(templates: readonly Template[], build: Build, colours: Colo
   const color = new Float32Array(vertices * 3)
   const bone = new Float32Array(vertices)
   const pivot = new Float32Array(vertices * 3)
-  const bend = new Float32Array(vertices * 2)
+  const bend = new Float32Array(vertices * 3)
   const show = new Float32Array(vertices)
   const print = new Float32Array(vertices * 2)
   const index = new Uint32Array(indices)
@@ -742,13 +748,13 @@ export function bake(templates: readonly Template[], build: Build, colours: Colo
       bone[o] = b
       show[o] = t.shown[i]!
       if (b === BONE.cape) {
-        bend.set(t.bend.subarray(i * 2, i * 2 + 2), o * 2)
+        bend.set(t.bend.subarray(i * 3, i * 3 + 2), o * 3)
         pivot.set([cape.shoulderX, cape.shoulderY, cape.legX], o * 3)
         print.set([cape.arms, cape.girth], o * 2)
         continue
       }
       if (b === BONE.hem) {
-        bend.set(t.bend.subarray(i * 2, i * 2 + 2), o * 2)
+        bend.set(t.bend.subarray(i * 3, i * 3 + 2), o * 3)
         deform(build, BONE.torso, 0, t.pivot[i * 2]!, 0, PT)
         pivot.set([t.pivot[i * 2 + 1]!, PT[1]!, cape.legX], o * 3)
         print.set([t.print[i]!, cape.girth], o * 2)
@@ -762,15 +768,15 @@ export function bake(templates: readonly Template[], build: Build, colours: Colo
         deform(build, b, side, t.pivot[i * 2]!, t.pivot[i * 2 + 1]!, PT)
         pivot.set(PT, o * 3)
       }
-      const share = t.bend[i * 2 + 1]!
+      const share = t.bend[i * 3 + 1]!
       if (share > 0) {
-        // The knee or elbow moves with the build as the limb does: a dwarf's knee is low.
-        if (creature) bend[o * 2] = t.bend[i * 2]!
+        // The knee or elbow moves with the build as the limb does: a dwarf's knee is low. A person's
+        // joints sit at their pivot's depth; a creature's may sit away from it (a head at its neck's end).
+        if (creature) bend.set([t.bend[i * 3]!, share, t.bend[i * 3 + 2]!], o * 3)
         else {
-          deform(build, b, 0, t.bend[i * 2]!, 0, PT)
-          bend[o * 2] = PT[1]!
+          deform(build, b, 0, t.bend[i * 3]!, 0, PT)
+          bend.set([PT[1]!, share, pivot[o * 3 + 2]!], o * 3)
         }
-        bend[o * 2 + 1] = share
       }
       // The crest's square: 0.24 wide on the chest, its foot at the ribs; elsewhere far outside it.
       const front = t.print[i]! && z > 0
@@ -787,7 +793,7 @@ export function bake(templates: readonly Template[], build: Build, colours: Colo
   g.setAttribute('color', new BufferAttribute(color, 3))
   g.setAttribute('aBone', new BufferAttribute(bone, 1))
   g.setAttribute('aPivot', new BufferAttribute(pivot, 3))
-  g.setAttribute('aBend', new BufferAttribute(bend, 2))
+  g.setAttribute('aBend', new BufferAttribute(bend, 3))
   g.setAttribute('aShow', new BufferAttribute(show, 1))
   g.setAttribute('aPrint', new BufferAttribute(print, 2))
   g.setIndex(new BufferAttribute(index, 1))

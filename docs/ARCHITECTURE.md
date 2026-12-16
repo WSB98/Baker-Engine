@@ -173,6 +173,7 @@ src/
                          walkGridData and walkGridFrom, a grid as arrays to and from a worker
     walkway.ts           Walkway, sagAt: a deck and its sag, apart so building decks doesn't load the grid
     roads.ts             roadNetwork, roadLinks, roadField: roads between sites over a heightfield, bridges, cart routes
+    steer.ts             Crowd, Steerer: walkers stepping aside or waiting for each other, a bounded give over a closed form
   physics/               PURE. Things that move and hit.
     flight.ts            bakeFlight, sampleFlight: a throw simulated once, played back from samples
     brush.ts             Plane, Brush (convex, axial bevels), boxBrush, prismBrush, brushFaces for rendering
@@ -280,6 +281,55 @@ Done is decided by these, not by judgment:
 4. **A consumer still passes its own gates** when an engine change affects it (M1 onward): Churn's typecheck, tests and `npm run sim`.
 
 ## Decisions log
+
+- **2026-12-16 (`art` a creature's head bends at its neck's end: a change to `art`, under the owner's
+  answer for the night, agreed with Ensonya's art stream).** `FigurePiece.bend` may be
+  `[height, depth]`, a joint away from the pivot's depth; `Template.bend` and the baked `aBend` are
+  three floats a vertex (height, share, depth), the depth a person's limb's pivot's, so every person
+  poses as before; `Actor` gained `poll` (row 4's third texel, spare until now), the four-legged
+  frame's head bone bending at that joint by it. Capes and hems read the first two floats as before.
+  Memory: 88 bytes a vertex, from 84. Its user is Ensonya RTS's grazing animals (its
+  `docs/research/2026-12-16-animals.md`, piece 5): a long neck down to the grass with the muzzle
+  level. Tests: `test/figure.test.ts` gained a joint's depth (a person's at its pivot, a creature
+  head's where its piece puts it). A game that builds an `Actor` without `actor()` must add `poll`.
+
+- **2026-12-16 (`art` livelier idles and work: a change to existing acts' motion, under the owner's
+  answer for the night).** The `idle` act breathes at each figure's own rate and, in 7.5 s spells
+  picked from its beat, eases into a gesture and out (hands clasped, arms folded, a hand to the chin,
+  a look down); `hammer` and `hoe` vary each blow's height by 0.85 to 1.15. No new attribute, no CPU
+  work a frame, `ACTS` and the rows unchanged; the spell and blow picks step by the golden ratio
+  rather than a `sin` hash, so the limbs' CPU copy (`limbs.ts`) agrees with the shader in 32 bits.
+  Its user is Ensonya RTS's townsfolk (its `docs/research/2026-12-16-detail-levels.md`, piece 4).
+  Tests: `test/limbs.test.ts` gained standing idles at four beats, one per gesture.
+
+- **2026-12-16 (`nav` gains steering: an addition).** `src/nav/steer.ts`, `Crowd` and `Steerer`:
+  walkers who keep out of each other's way with no physics, as a bounded "give" (a step aside, a
+  delay along their own timeline) laid over each one's closed form, which the game keeps drawing.
+  Stepped at whole multiples of `step` on the game's clock and two steps ahead, read between the two
+  steps either side of a frame, so the same clock times give the same crowd at any frame rate; alone,
+  the give is exactly zero. Neighbours through a grid of buckets; each threat answered by moving away
+  from where the other will be at the closest approach, across the way a step aside and along it a
+  slowing, with who gives way by rank. Every number is the game's (`SteerScale`). Its user is Ensonya
+  RTS's townsfolk (its `docs/research/2026-12-16-walkers.md`: 91% fewer overlapping walkers at its
+  busiest street, 0.1 ms a step for a town's crowd). Pure (no clock or `performance` read; the game
+  times it). Nothing Baker had changed: two lines in `nav/index.ts`. Tests: `test/steer.test.ts`
+  (13: alone exact, head on, crossing, overtaking, two ways meeting at a slant, someone standing,
+  following with no room, a wait at most `delay`, who waits by rank, the same at 60 and 150 frames
+  a second, smooth frame to frame, walls held, a stall starting afresh). Gates (2026-12-16 05:38 to 05:41,
+  every tree as it stood): Baker typecheck clean, 42 files 435 tests; Ensonya typecheck clean, 80
+  files 1068 tests; Churn typecheck clean, 32 files 481 tests; Wave Dash typecheck clean, 22 files
+  173 tests. In Ensonya's build the steering sits in the townsfolk's own chunk, not the first
+  download.
+
+- **2026-12-16 (`nav` roads: gates and widened roads, two optional fields on existing types):** for
+  Ensonya RTS, whose places' streets now meet the trails at their gates (its
+  `docs/research/2026-12-16-roads-and-layouts.md`), under the owner's answer for the night ("Yes, if
+  every repo's gates pass"). `RoadSite.gates`: a site's roads run from and to its gate facing the
+  other site, and the search is shut inside its reach but for that gate's cell, so no road crosses
+  it; such a site's roads are not cut at its reach. `Road.widen`: `roadField` stores the distance
+  less it, so a wider street is drawn by the same test as a road. A site or road without them is
+  routed and drawn as before, bit for bit; no signature changed. Churn and Wave Dash import neither.
+  Tests: `test/roads.test.ts` (three more).
 
 - **2026-12-16 (`audio` gains music: an addition, on the owner's word, "Move it to Baker"):**
   `src/audio/music/` (`notation.ts`, `kit.ts`, `player.ts`, `analysis.ts`), from Ensonya RTS, whose

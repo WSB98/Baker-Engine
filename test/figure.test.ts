@@ -100,6 +100,27 @@ describe('figures', () => {
     }
   })
 
+  test("a joint sits at its pivot's depth, or where a creature's piece puts it: a head at its neck's end", () => {
+    // A person's knees and elbows: the joint's depth is the limb's turned pivot's, as before it was carried.
+    const g = bake([template(figurePieces(HUMAN, 'street'))], { ...BUILD, shoulders: 1.2 }, GREY)
+    for (let i = 0; i < g.attributes.aBend!.count; i++) {
+      if (g.attributes.aBend!.getY(i) > 0) expect(g.attributes.aBend!.getZ(i)).toBe(g.attributes.aPivot!.getZ(i))
+    }
+    // A grazer's head held whole, bending at the end of a neck reaching forward from its pivot.
+    const head = new CylinderGeometry(0.05, 0.05, 0.2, 4, 1, true).translate(0, 0.5, 0.8)
+    const neck = new CylinderGeometry(0.06, 0.06, 0.6, 4, 1, true).translate(0, 0.8, 0.5)
+    const beast = bake([template([
+      { geometry: neck, bone: BONE.head, colour: 'skin', pivot: [0.9, 0.3] },
+      { geometry: head, bone: BONE.head, colour: 'skin', pivot: [0.9, 0.3], bend: [0.6, 0.72], held: true },
+    ])], BUILD, GREY, true)
+    const bend = beast.attributes.aBend!
+    const neckVertices = neck.attributes.position!.count
+    for (let i = 0; i < bend.count; i++) {
+      if (i < neckVertices) expect(bend.getY(i)).toBe(0)
+      else expect([bend.getX(i), bend.getY(i), bend.getZ(i)]).toEqual([Math.fround(0.6), 1, Math.fround(0.72)])
+    }
+  })
+
   test('a creature keeps its own frame: a dragon is built about a metre tall, its build ignored', () => {
     const t = template(figurePieces({ frame: 'dragon' }, 'local'))
     const g = bake([t], { ...BUILD, legs: 0.5 }, GREY, true)

@@ -42,7 +42,7 @@ function posed(t: Template, cloth: ReturnType<typeof hemOf>['cloth'], g: Gait, t
   for (let i = 0; i < t.bone.length; i++) {
     const q: Vec3 = [t.position[i * 3]!, t.position[i * 3 + 1]!, t.position[i * 3 + 2]!]
     const n: Vec3 = [t.normal[i * 3]!, t.normal[i * 3 + 1]!, t.normal[i * 3 + 2]!]
-    out.push(pushHem(q, n, t.bend[i * 2 + 1]!, cloth, limbs, g.hip, motion))
+    out.push(pushHem(q, n, t.bend[i * 3 + 1]!, cloth, limbs, g.hip, motion))
   }
   return out
 }
@@ -59,7 +59,7 @@ function legVertices(level: Level, g: Gait): Vec3[] {
     const u = Math.max(0, right ? -c : c)
     let y = legs.position[i * 3 + 1]!
     let z = legs.position[i * 3 + 2]!
-    ;[y, z] = turn(y, z, 1.8 * g.stride * u * Math.sqrt(u) * legs.bend[i * 2 + 1]!, JOINT.knee)
+    ;[y, z] = turn(y, z, 1.8 * g.stride * u * Math.sqrt(u) * legs.bend[i * 3 + 1]!, JOINT.knee)
     ;[y, z] = turn(y, z, right ? swing : -swing, JOINT.hip)
     out.push([legs.position[i * 3]!, y, z])
   }
@@ -212,7 +212,7 @@ describe('hems', () => {
       let most = 0
       for (let i = 0; i < t.bone.length; i++) {
         const q: Vec3 = [t.position[i * 3]!, t.position[i * 3 + 1]!, t.position[i * 3 + 2]!]
-        const p = pushHem(q, [t.normal[i * 3]!, t.normal[i * 3 + 1]!, t.normal[i * 3 + 2]!], t.bend[i * 2 + 1]!, cloth, limbs, JOINT.hip, motion)
+        const p = pushHem(q, [t.normal[i * 3]!, t.normal[i * 3 + 1]!, t.normal[i * 3 + 2]!], t.bend[i * 3 + 1]!, cloth, limbs, JOINT.hip, motion)
         most = Math.max(most, Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]))
       }
       return most

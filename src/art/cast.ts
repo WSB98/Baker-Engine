@@ -45,6 +45,12 @@ export interface Actor {
    * down at their work, a creature's head down to the grass.
    */
   nod: number
+  /**
+   * A creature's head bent at the end of its neck, radians (lowered if positive), on top of `nod`
+   * at the neck's root: a grazer's muzzle brought down to the grass. Only pieces given a joint there
+   * bend (`FigurePiece.bend` as height and depth); a person ignores it.
+   */
+  poll: number
   /** What it is doing: an `ACTS` index the shader moves it by (0 nothing but the gait and arms). */
   act: number
   /**
@@ -66,7 +72,7 @@ export interface Actor {
 }
 
 export const actor = (over: Partial<Actor> = {}): Actor => ({
-  x: 0, y: 0, z: 0, heading: 0, scale: 1, phase: 0, stride: 0, armR: 0, armL: 0, turn: 0, nod: 0, act: 0, beat: 0, show: 0, crest: -1, hip: 0.86, cloth: [-1, 0, 0, 0], ...over,
+  x: 0, y: 0, z: 0, heading: 0, scale: 1, phase: 0, stride: 0, armR: 0, armL: 0, turn: 0, nod: 0, poll: 0, act: 0, beat: 0, show: 0, crest: -1, hip: 0.86, cloth: [-1, 0, 0, 0], ...over,
 })
 
 /** The frame a figure is posed on: a person's, or a four-legged winged creature's. */
@@ -94,10 +100,13 @@ export type Frame = 'biped' | 'dragon'
  * - `fall`: crumpling at the knees and going over backward to lie on the ground, over 0.9 s from
  *   `uTime + beat` = 0, then lying still: a game sets `beat` to minus the clock when the figure falls.
  * - `guard`: the off arm across the body (a shield), the weapon arm ready, leaning in, watching.
+ * - `reel`: struck, jolted back with the head snapping back and the guard thrown open, then back
+ *   into the guard over 0.6 s from `uTime + beat` = 0, and holding it: a game sets `beat` to minus
+ *   the clock when the blow lands, as for `fall`.
  *
  * Appended only: a game stores these indices (`Actor.act`), so a new act goes on the end.
  */
-export const ACTS = ['none', 'idle', 'hammer', 'carry', 'pray', 'read', 'hoe', 'look', 'sit', 'lean', 'talk', 'scratch', 'sneeze', 'thrust', 'shoot', 'cast', 'fall', 'guard'] as const
+export const ACTS = ['none', 'idle', 'hammer', 'carry', 'pray', 'read', 'hoe', 'look', 'sit', 'lean', 'talk', 'scratch', 'sneeze', 'thrust', 'shoot', 'cast', 'fall', 'guard', 'reel'] as const
 export type Act = (typeof ACTS)[number]
 
 const ROWS = 6
@@ -123,7 +132,7 @@ const HEAD = /* glsl */ `
   #include <batching_pars_vertex>
   attribute float aBone;
   attribute vec3 aPivot;
-  attribute vec2 aBend;
+  attribute vec3 aBend;
   attribute float aShow;
   attribute vec2 aPrint;
   uniform highp sampler2D uRows;
@@ -138,7 +147,7 @@ const HEAD = /* glsl */ `
 
 /**
  * The pose. Rows: 0 place (x, y, z, heading), 1 gait (scale, phase, stride, frame), 2 arms (right,
- * left, head turn, crest), 3 act (act, beat, show, hip height), 4 fade and nod, 5 the vertex hook's
+ * left, head turn, crest), 3 act (act, beat, show, hip height), 4 fade, nod and poll, 5 the vertex hook's
  * own (`Actor.cloth`). An act (`ACTS`) sets
  * the arms' raise, their turn in toward the middle and the elbows' bend, the head's turn and nod, the
  * upper body's bend and lean about the hips, and for sitting the legs forward, the knees bent and the
@@ -200,13 +209,27 @@ const poseOf = (hook: string) => /* glsl */ `
       elbowR = 0.95 * smoothstep(0.0, 0.4, raiseR) * (1.0 - smoothstep(0.6, 1.2, raiseR));
       elbowL = 0.95 * smoothstep(0.0, 0.4, raiseL) * (1.0 - smoothstep(0.6, 1.2, raiseL));
     } else if (what == 1) {
-      yaw += about; bend = 0.02 * sin(b * 1.4); lean = 0.025 * sin(b * 0.31);
-      raiseR += 0.05 * sin(b * 0.9); raiseL += 0.05 * sin(b * 0.9 + 1.0);
+      // Each figure breathes at its own rate (0.85 to 1.15 of the base, from its beat), and each
+      // 7.5 s spell, picked by a golden-ratio step from the last (exact enough in 32 bits for the
+      // limbs' CPU copy to agree), eases into a gesture and back out: hands clasped before them
+      // (15% of spells), arms folded (15%), a hand to the chin (10%), a look down (20%).
+      float r = 0.85 + 0.3 * fract(act.y * 0.618), s = b / 7.5, f = fract(s);
+      float g = fract((s - f) * 0.618 + act.y * 0.37), e = smoothstep(0.0, 0.15, f) * (1.0 - smoothstep(0.75, 0.9, f));
+      yaw += about; bend = 0.02 * sin(b * 1.4 * r); lean = 0.025 * sin(b * 0.31);
+      raiseR += 0.05 * sin(b * 0.9 * r); raiseL += 0.05 * sin(b * 0.9 * r + 1.0);
       elbowR = 0.12; elbowL = 0.12;
+      if (g > 0.8) nod += 0.3 * e;
+      else if (g > 0.4) {
+        vec3 to = g > 0.55 ? vec3(0.45, 1.9, 0.6) : vec3(0.15, 0.5, 0.35);
+        vec3 toR = g > 0.7 ? vec3(0.75, 2.3, 0.45) : to;
+        raiseL = mix(raiseL, to.x, e); elbowL = mix(elbowL, to.y, e); inL = mix(inL, to.z, e);
+        raiseR = mix(raiseR, toR.x, e); elbowR = mix(elbowR, toR.y, e); inR = mix(inR, toR.z, e);
+      }
     } else if (what == 2) {
-      // Wound up with the elbow bent, the hammer behind the head; the arm straightens into the blow.
+      // Wound up with the elbow bent, the hammer behind the head; the arm straightens into the blow,
+      // each blow raised 0.85 to 1.15 as high, stepping by the golden ratio blow to blow.
       float k = fract(b * 0.9);
-      float up = k < 0.7 ? smoothstep(0.0, 0.7, k) : 1.0 - smoothstep(0.7, 0.8, k);
+      float up = (k < 0.7 ? smoothstep(0.0, 0.7, k) : 1.0 - smoothstep(0.7, 0.8, k)) * (0.85 + 0.3 * fract((b * 0.9 - k) * 0.618 + act.y * 0.37));
       raiseR = 0.4 + 1.8 * up; elbowR = 0.25 + 0.75 * up;
       raiseL = 0.45; elbowL = 0.75; inL = 0.3;
       bend = 0.1 + 0.12 * (1.0 - up); nod = 0.35; free = 0.0;
@@ -226,9 +249,10 @@ const poseOf = (hook: string) => /* glsl */ `
       raiseR = 0.3; elbowR = 0.8; raiseL = 0.3 + 0.3 * turnPage; elbowL = 0.8 + 0.2 * turnPage;
       inR = 0.25; inL = 0.25 - 0.2 * turnPage; nod = 0.42; yaw += 0.1 * about; free = 0.0;
     } else if (what == 6) {
-      // Straight arms at the chop, so the blade meets the ground as before; bent at the top.
+      // Straight arms at the chop, so the blade meets the ground as before; bent at the top, each
+      // blow lifted a little more or less than the last, as the hammer's.
       float k = fract(b * 0.9);
-      float up = k < 0.75 ? k / 0.75 : 1.0 - (k - 0.75) / 0.25;
+      float up = (k < 0.75 ? k / 0.75 : 1.0 - (k - 0.75) / 0.25) * (0.85 + 0.3 * fract((b * 0.9 - k) * 0.618 + act.y * 0.37));
       raiseR = 0.3 + 1.4 * up; raiseL = raiseR; elbowR = 0.35 * up; elbowL = elbowR;
       bend = 0.08 + 0.25 * (1.0 - up); nod = 0.3; free = 0.0;
     } else if (what == 7) {
@@ -303,6 +327,14 @@ const poseOf = (hook: string) => /* glsl */ `
       raiseL = 0.75; elbowL = 1.2; inL = 0.45;
       raiseR = 0.55; elbowR = 1.0; inR = 0.1;
       bend = 0.12 + 0.015 * sin(b * 1.3); nod = 0.05; yaw += 0.15 * sin(b * 0.35); free = 0.0;
+    } else if (what == 18) {
+      // Struck (from b = 0): jolted back in an eighth of a second, the head snapping back, the guard
+      // thrown open and the knees giving a little; then back into the guard over half a second.
+      float k = clamp(b / 0.62, 0.0, 1.0);
+      float hit = smoothstep(0.0, 0.2, k) * (1.0 - smoothstep(0.2, 1.0, k));
+      raiseL = 0.75 - 0.3 * hit; elbowL = 1.2 - 0.5 * hit; inL = 0.45 - 0.35 * hit;
+      raiseR = 0.55 + 0.3 * hit; elbowR = 1.0 - 0.4 * hit; inR = 0.1 - 0.3 * hit;
+      bend = 0.12 - 0.25 * hit; nod = 0.05 - 0.4 * hit; knees = 0.3 * hit; free = 0.0;
     }
     // Walking, the arms bend a little at the elbow, more as each comes forward.
     float walk = gait.z * free;
@@ -348,12 +380,16 @@ const poseOf = (hook: string) => /* glsl */ `
       float u = max(0.0, -cos(leg + 0.35));
       flex = 1.5 * gait.z * u * sqrt(u);
     }
-    else if (bone == 5) R = rotY(arms.z + 0.12 * sin(uTime * 0.6 + act.y)) * rotX(more.y + 0.06 * sin(uTime * 0.9 + act.y) + 0.15 * gait.z * sin(2.0 * gait.y));
+    else if (bone == 5) {
+      R = rotY(arms.z + 0.12 * sin(uTime * 0.6 + act.y)) * rotX(more.y + 0.06 * sin(uTime * 0.9 + act.y) + 0.15 * gait.z * sin(2.0 * gait.y));
+      // The head at the neck's end, where its pieces bend (FigurePiece.bend as height and depth): Actor.poll.
+      flex = more.z;
+    }
     else if (bone == 6) R = rotY(0.3 * sin(uTime * 0.8 + act.y + gait.y * 0.5));
     else if (bone == 7 || bone == 8) R = rotZ((bone == 7 ? 1.0 : -1.0) * 0.08 * sin(uTime * 0.7 + act.y));
   }
   if (aBend.y > 0.0 && flex != 0.0) {
-    vec3 joint = vec3(0.0, aBend.x, pivot.z);
+    vec3 joint = vec3(0.0, aBend.x, aBend.z);
     mat3 F = rotX(flex * aBend.y);
     p = F * (p - joint) + joint;
     n = F * n;
@@ -717,7 +753,7 @@ export class Cast {
   /** Row `instance` of the texture: the actor's pose, and its fade (`shownOf`). */
   private write(a: Actor, frame: Frame, instance: number, fade: number): void {
     const data = this.rows.image.data as Float32Array
-    data.set([a.x, a.y, a.z, a.heading, a.scale, a.phase, a.stride, frame === 'dragon' ? 1 : 0, a.armR, a.armL, a.turn, a.crest, a.act, a.beat, a.show, a.hip, fade, a.nod, 0, 0, ...a.cloth], instance * ROWS * 4)
+    data.set([a.x, a.y, a.z, a.heading, a.scale, a.phase, a.stride, frame === 'dragon' ? 1 : 0, a.armR, a.armL, a.turn, a.crest, a.act, a.beat, a.show, a.hip, fade, a.nod, a.poll, 0, ...a.cloth], instance * ROWS * 4)
     this.rows.needsUpdate = true
   }
 

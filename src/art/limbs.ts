@@ -150,15 +150,29 @@ function actPose(g: Gait, time: number): ActPose {
     p.elbowR = 0.95 * smoothstep(0, 0.4, p.raiseR) * (1 - smoothstep(0.6, 1.2, p.raiseR))
     p.elbowL = 0.95 * smoothstep(0, 0.4, p.raiseL) * (1 - smoothstep(0.6, 1.2, p.raiseL))
   } else if (what === 1) {
-    p.bend = 0.02 * Math.sin(b * 1.4)
+    const r = 0.85 + 0.3 * fract(g.beat * 0.618)
+    const s = b / 7.5
+    const f = fract(s)
+    const spell = fract((s - f) * 0.618 + g.beat * 0.37)
+    const e = smoothstep(0, 0.15, f) * (1 - smoothstep(0.75, 0.9, f))
+    p.bend = 0.02 * Math.sin(b * 1.4 * r)
     p.lean = 0.025 * Math.sin(b * 0.31)
-    p.raiseR += 0.05 * Math.sin(b * 0.9)
-    p.raiseL += 0.05 * Math.sin(b * 0.9 + 1)
+    p.raiseR += 0.05 * Math.sin(b * 0.9 * r)
+    p.raiseL += 0.05 * Math.sin(b * 0.9 * r + 1)
     p.elbowR = 0.12
     p.elbowL = 0.12
+    // A gesture held through the spell (the look down moves only the head): clasped, folded, chin.
+    if (spell > 0.4 && spell <= 0.8) {
+      const to = spell > 0.55 ? [0.45, 1.9, 0.6] : [0.15, 0.5, 0.35]
+      const toR = spell > 0.7 ? [0.75, 2.3, 0.45] : to
+      Object.assign(p, {
+        raiseL: mix(p.raiseL, to[0]!, e), elbowL: mix(p.elbowL, to[1]!, e), inL: mix(p.inL, to[2]!, e),
+        raiseR: mix(p.raiseR, toR[0]!, e), elbowR: mix(p.elbowR, toR[1]!, e), inR: mix(p.inR, toR[2]!, e),
+      })
+    }
   } else if (what === 2) {
     const k = fract(b * 0.9)
-    const up = k < 0.7 ? smoothstep(0, 0.7, k) : 1 - smoothstep(0.7, 0.8, k)
+    const up = (k < 0.7 ? smoothstep(0, 0.7, k) : 1 - smoothstep(0.7, 0.8, k)) * (0.85 + 0.3 * fract((b * 0.9 - k) * 0.618 + g.beat * 0.37))
     Object.assign(p, { raiseR: 0.4 + 1.8 * up, elbowR: 0.25 + 0.75 * up, raiseL: 0.45, elbowL: 0.75, inL: 0.3, bend: 0.1 + 0.12 * (1 - up), free: 0 })
   } else if (what === 3) {
     Object.assign(p, { raiseR: 0.4, raiseL: 0.4, elbowR: 0.95, elbowL: 0.95, inR: 0.12, inL: 0.12, bend: -0.04, free: 0 })
@@ -174,7 +188,7 @@ function actPose(g: Gait, time: number): ActPose {
     Object.assign(p, { raiseR: 0.3, elbowR: 0.8, raiseL: 0.3 + 0.3 * turnPage, elbowL: 0.8 + 0.2 * turnPage, inR: 0.25, inL: 0.25 - 0.2 * turnPage, free: 0 })
   } else if (what === 6) {
     const k = fract(b * 0.9)
-    const up = k < 0.75 ? k / 0.75 : 1 - (k - 0.75) / 0.25
+    const up = (k < 0.75 ? k / 0.75 : 1 - (k - 0.75) / 0.25) * (0.85 + 0.3 * fract((b * 0.9 - k) * 0.618 + g.beat * 0.37))
     Object.assign(p, { raiseR: 0.3 + 1.4 * up, raiseL: 0.3 + 1.4 * up, elbowR: 0.35 * up, elbowL: 0.35 * up, bend: 0.08 + 0.25 * (1 - up), free: 0 })
   } else if (what === 7) {
     p.raiseR = Math.max(0, Math.sin(b * 0.6) - 0.6) * 2
@@ -224,6 +238,14 @@ function actPose(g: Gait, time: number): ActPose {
     Object.assign(p, { knees: 1.2 * crumple + 0.15 * down, bend: 0.25 * crumple, raiseR: raise, raiseL: raise, elbowR: 0.3, elbowL: 0.3, inR: -0.25 * down, inL: -0.25 * down, free: 0 })
   } else if (what === 17) {
     Object.assign(p, { raiseL: 0.75, elbowL: 1.2, inL: 0.45, raiseR: 0.55, elbowR: 1, inR: 0.1, bend: 0.12 + 0.015 * Math.sin(b * 1.3), free: 0 })
+  } else if (what === 18) {
+    const k = Math.min(1, Math.max(0, b / 0.62))
+    const hit = smoothstep(0, 0.2, k) * (1 - smoothstep(0.2, 1, k))
+    Object.assign(p, {
+      raiseL: 0.75 - 0.3 * hit, elbowL: 1.2 - 0.5 * hit, inL: 0.45 - 0.35 * hit,
+      raiseR: 0.55 + 0.3 * hit, elbowR: 1 - 0.4 * hit, inR: 0.1 - 0.3 * hit,
+      bend: 0.12 - 0.25 * hit, knees: 0.3 * hit, free: 0,
+    })
   }
   return p
 }

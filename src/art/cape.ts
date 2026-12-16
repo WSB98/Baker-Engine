@@ -565,7 +565,7 @@ export const CAPE_VERTEX: Hook = {
         // its normal and line with it. Never slid forward, as the closed form: a stop threw a
         // lattice's sides forward over a leaning figure's elbows. Inward, as the closed form's wind,
         // it meets the body and the pushes below wrap it round.
-        vec3 shift = capeLattice(cloth.x, aBend);
+        vec3 shift = capeLattice(cloth.x, aBend.xy);
         vec3 r0 = q - H;
         // Turned, never stretched: the column keeps its length from the hang line, as the closed form's
         // does. Dropping a forward swing's horizontal part alone would leave its rise, and the hem

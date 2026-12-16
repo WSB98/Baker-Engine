@@ -16,6 +16,7 @@ export {
   type RoadSpec,
 } from './roads'
 export { sagAt, type Walkway } from './walkway'
+export { Crowd, Steerer, type Give, type Room, type Sample, type SteerScale } from './steer'
 export {
   WalkGrid,
   walkGridData,

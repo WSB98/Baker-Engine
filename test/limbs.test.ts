@@ -459,7 +459,7 @@ function shaderLimbs(g: Gait, b: Build, time: number, act: number) {
     aBone: BONE.cape,
     aPivot: { v: [frame.shoulderX, frame.shoulderY, frame.legX] },
     aPrint: { v: [frame.arms, frame.girth] },
-    aBend: { v: [0.5, 0.5] },
+    aBend: { v: [0.5, 0.5, 0] },
     p: { v: [0, 1.2, -0.2] },
     n: { v: [0, 0, -1] },
   }
@@ -494,6 +494,9 @@ describe("the biped's pose, written three times", () => {
     { stride: 0.6, phase: 0.7 },
     { stride: 0.3, phase: 2.9, armR: 0.5, armL: -0.2 },
     ...ACTS.map((_, act) => ({ act, beat: 1.3 + act, stride: act === 1 ? 0.2 : 0, phase: 1.1 })),
+    // Standing idle at beats whose spells hold each gesture at these times: arms folded (1.5), a
+    // hand to the chin (2), hands clasped (4), and arms folded then out at a spell's end (4.5).
+    ...[1.5, 2, 4, 4.5].map((beat) => ({ act: 1, beat })),
   ]
 
   test('the interpreter reads the hook and the pose it rebuilds from', () => {
@@ -557,7 +560,7 @@ describe("the biped's pose, written three times", () => {
             aBone: BONE.hem,
             aPivot: { v: [0, 0.98, frame.legX] },
             aPrint: { v: [0, frame.girth] },
-            aBend: { v: [0.5, 0.5] },
+            aBend: { v: [0.5, 0.5, 0] },
             p: { v: [0, 0.6, 0.2] },
             n: { v: [0, 0, 1] },
           }
