@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { arrange, endsOpen, hz, lift, once, parsePattern, rub, rubPairs, stretch, tonicMidi, tuneShape, type Song } from '../src/audio/music'
 
@@ -136,5 +138,16 @@ describe("the numbers about a song's writing", () => {
   it('knows a song that ends away from its tonic chord, so a loop is pulled round', () => {
     expect(endsOpen(arrange(two('5:4')))).toBe(false)
     expect(endsOpen(arrange(two('5:4', '5')))).toBe(true)
+  })
+})
+
+describe('the kit', () => {
+  // The kit cannot run in Node. This holds the rule its notes leave the graph by: a source stopped
+  // any other way would not be counted, and its note would be gated off while it still sounded.
+  it('stops every source through `until`, so the kit knows when a note is over and unplugs it', () => {
+    const kit = readFileSync(resolve(import.meta.dirname, '../src/audio/music/kit.ts'), 'utf8')
+    const stops = [...kit.matchAll(/\.stop\(([^\n]*)/g)].map((match) => match[1]!)
+    expect(stops.length).toBeGreaterThan(30)
+    expect(stops.filter((given) => !given.startsWith('until('))).toEqual([])
   })
 })

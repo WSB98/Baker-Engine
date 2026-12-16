@@ -290,6 +290,48 @@ Done is decided by these, not by judgment:
 
 ## Decisions log
 
+- **2026-12-16 (`audio/music`: a finished note leaves the graph, and the deck watches the audio
+  thread; a fix inside the module, no export changed).** Ensonya's owner reported the radio
+  turning "really crunchy" after about ten minutes, cleared by a pause. Measured on a live deck
+  over five tracks: no clipped, NaN or denormal sample, peaks of -1.5 dBFS at most, notes handed
+  over 330 ms ahead until the dropouts began, a steady 64 ms of output latency; and 6,411
+  dropouts that lost 128 s of sound, all but three of them in the two guitar pieces, the first
+  60 s into the first. The cause: a note
+  that had ended was still rendered. Chrome puts a chain to sleep after its source stops only
+  where every node has one input (2,000 finished one-oscillator notes cost 0 to 1 ms for 2 s of
+  sound; with two oscillators into one gain, 450 to 800 ms), and 16 of the 24 voices probed mix
+  several sources into a node. Such notes stayed until the garbage collector took their nodes,
+  and a pause cleared it by unplugging the run's wiring. The fix, in `kit.ts`: every note and hit
+  is built into a gate of its own, which shuts 0.25 s after its last source stops and is unplugged
+  as the next note is made; every source's `stop` goes through `until`, held by a test. The
+  fail-safe, in `player.ts`: a deck that sees its audio clock lose 0.1 s against the wall clock
+  within 2 s moves its next notes to fresh wiring at the next bar line, at most once in 8 s, and
+  the old wiring rings out for 4 s before it is unplugged. After: the same five tracks, 928 s, no
+  dropout, the audio clock within 10 ms of the wall clock throughout, the same peaks, and the
+  fail-safe never called; every voice's finished notes cost nothing; three laps of one song cost
+  the same each lap (193, 197, 199 ms a second of sound); Thaw renders to the levels it had (peak
+  -2.13, mean -17.97 dBFS). The fail-safe, forced by loading the audio thread with other work,
+  moved the notes at the next bar line with no hole in the level across it (-17.3 dBFS over the
+  6.5 s around it, -17.4 over the clean stretch before). `Kit`, `createDeck` and every other
+  export are as they were. Gates: typecheck clean, 452 tests in 43 files (15 in
+  `test/music.test.ts`); Ensonya 1106, Churn 481 and Wave Dash 173 pass with it. Not verified:
+  nobody has heard it, the runs were in Chromium only, and on a bare page with the same deck, not
+  over a long game session. Ensonya's `docs/research/2026-12-15-code-music.md`, section 15, has
+  the tables.
+
+- **2026-12-16 (`audio/music` gains two places for a meter to listen: additions).** For Ensonya
+  RTS's music lab, which now plays a song with live meters on each stem (its
+  `docs/research/2026-12-15-code-music.md`, section 14). `Mix.meter` is the mix after the limiter
+  and its trim and before the level: what an offline render measures, whatever the volume.
+  `DeckOptions.tap` is handed each run's stems by part name, with `drums` for the kit: the dry
+  sound as it leaves its strip. Nothing that existed changed: a deck made without `tap` builds
+  the same graph, and `createMix` is the only maker of a `Mix`. Found on the way and written
+  beside `HEADROOM`: the browser's limiter adds 1.4 dB of its own at these settings, which the
+  trim takes back, so the bus passes a quiet sound unchanged (a 1 kHz sine, 0.03 dB down). Gates:
+  typecheck clean, 451 tests in 43 files; Churn 481 and Wave Dash 173 pass with it; Ensonya's lab
+  rendered Thaw to the levels recorded before (peak -2.1, mean -18.0 dBFS) with the meter on the
+  mix agreeing with the buffer to 0.0000 dB.
+
 - **2026-12-16 (`icons`, a new layer: an addition).** game-icons.net's library (4,168 icons, CC BY
   3.0, two authors CC0) packed as one gzipped text file of path data, `src/icons/game-icons.pack.gz`
   (2.74 MB), with a small pure API (`iconPath`, `iconSvg`, credits) and Lit templates on their own

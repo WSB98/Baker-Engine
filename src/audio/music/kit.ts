@@ -51,6 +51,11 @@ const BAR_MODES = [[1, 1, 0.22], [2.76, 0.6, 0.16], [5.4, 0.35, 0.09], [8.93, 0.
 /** The sound chips' frame, seconds: a fast arpeggio steps every two of them, 30 notes a second. */
 const FRAME = 1 / 60
 const NOISE_SECONDS = 2
+/**
+ * How long after a note's last source stops its gate shuts, seconds: room for its filters to ring
+ * out. A source stops about 50 dB under its note's peak, so what the gate cuts is under that.
+ */
+const RING = 0.25
 /** Strings rendered so far are kept; a song uses a few dozen pitches. */
 const MOST_STRINGS = 160
 
@@ -61,6 +66,49 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
   for (let i = 0; i < white.length; i++) white[i] = rand() * 2 - 1
   const waves = { thin: pulseWave(ctx, 0.125), reed: pulseWave(ctx, 0.25), square: pulseWave(ctx, 0.5), organ: drawbars(ctx) }
   const strings = new Map<string, { readonly buffer: AudioBuffer; readonly rate: number }>()
+
+  /**
+   * The notes still plugged in, each behind a gate of its own, and when each is over. A note
+   * leaves the graph when it ends; without this a finished note is still worked on. Chrome puts a
+   * chain to sleep once its source has stopped only where every node has one input, and a chord,
+   * or an oscillator with a pick's noise beside it, mixes several into one: those were rendered,
+   * silent, until the garbage collector took their nodes, which can be minutes. 150 finished notes
+   * of the `lead` cost 0.47 s of rendering for every 2 s of sound, and a guitar piece ran the
+   * audio thread out of time 60 s in, heard as crackle (Ensonya RTS, 2026-12-16).
+   */
+  const sounding: { readonly gate: GainNode; readonly over: number }[] = []
+  /** When the last source of the note being built stops, seconds. */
+  let last = 0
+  /** Every source's `stop` goes through this, so the kit knows when its note is over. */
+  const until = (time: number): number => {
+    last = Math.max(last, time)
+    return time
+  }
+
+  /** Unplug the notes that are over. Called as each new one is made, so it needs no timer of its own. */
+  const tidy = (): void => {
+    const now = ctx.currentTime
+    let kept = 0
+    for (const note of sounding) {
+      if (note.over < now) note.gate.disconnect()
+      else sounding[kept++] = note
+    }
+    sounding.length = kept
+  }
+
+  /** Build one note or hit into a gate of its own, to be unplugged when it is over. */
+  const gated = (dest: AudioNode, build: (gate: AudioNode) => void): void => {
+    tidy()
+    const gate = ctx.createGain()
+    last = 0
+    build(gate)
+    if (last === 0) return
+    // Shut before it is unplugged, so when `tidy` gets to it changes no sample: a render is the same however it is fed.
+    const over = last + RING
+    gate.gain.setValueAtTime(0, over)
+    gate.connect(dest)
+    sounding.push({ gate, over })
+  }
 
   /** A gain that is silent until its envelope says otherwise: at its default of 1, a source's first samples leak through before the start time. */
   const quiet = (): GainNode => {
@@ -140,7 +188,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
     lfo.connect(depth)
     for (const target of targets) depth.connect(target)
     lfo.start(t + after)
-    lfo.stop(end)
+    lfo.stop(until(end))
   }
 
   const noise = (t: number, seconds: number): AudioBufferSourceNode => {
@@ -149,7 +197,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
     // Round and round: a cymbal's tail is longer than the buffer.
     source.loop = true
     source.start(t, rand() * (NOISE_SECONDS - 0.01))
-    source.stop(t + seconds)
+    source.stop(until(t + seconds))
     return source
   }
 
@@ -172,7 +220,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
     const stop = strike(g.gain, t, peak, life)
     osc.connect(g).connect(dest)
     osc.start(t)
-    osc.stop(stop)
+    osc.stop(until(stop))
   }
 
   /** The note's pitch over time on one oscillator: held, or stepping through an arpeggio every two frames. */
@@ -246,7 +294,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
       g.gain.setTargetAtTime(0, damp, 0.07)
       source.connect(g).connect(dest)
       source.start(at)
-      source.stop(damp + 0.4)
+      source.stop(until(damp + 0.4))
     })
   }
 
@@ -275,7 +323,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
         }
         osc.connect(level(share)).connect(tone)
         osc.start(t)
-        osc.stop(stop)
+        osc.stop(until(stop))
         detunes.push(osc.detune)
       }
       if (!note.arp) vibrato(detunes, t, stop, 10)
@@ -298,7 +346,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
         pitch(osc, t, note, octave)
         osc.connect(level(share)).connect(tone)
         osc.start(t)
-        osc.stop(stop)
+        osc.stop(until(stop))
         detunes.push(osc.detune)
       }
       burst(dest, t, 'bandpass', Math.min(6000, f * 2.5), 2.2, note.vel * 0.07, 0.05)
@@ -328,7 +376,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
           osc.detune.value = part.thin ? 0 : i ? 6 : -6
           osc.connect(side)
           osc.start(t)
-          osc.stop(stop)
+          osc.stop(until(stop))
           detunes.push(osc.detune)
         })
       }
@@ -354,7 +402,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
         osc.detune.linearRampToValueAtTime(cents, t + 0.06)
         osc.connect(tone)
         osc.start(t)
-        osc.stop(stop)
+        osc.stop(until(stop))
         detunes.push(osc.detune)
       }
       vibrato(detunes, t, stop, 6, 5, 0.3)
@@ -377,7 +425,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
         carrier.connect(out).connect(dest)
         for (const osc of [carrier, modulator]) {
           osc.start(t)
-          osc.stop(stop)
+          osc.stop(until(stop))
         }
       }
     },
@@ -397,7 +445,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
       edge.connect(filter('lowpass', 420, 0.8)).connect(level(0.4)).connect(out)
       for (const osc of [body, edge]) {
         osc.start(t)
-        osc.stop(stop)
+        osc.stop(until(stop))
       }
     },
 
@@ -412,7 +460,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
       const tone = filter('bandpass', 950, 0.7)
       tone.connect(throb).connect(out).connect(dest)
       lfo.start(t)
-      lfo.stop(stop)
+      lfo.stop(until(stop))
       for (const midi of note.pitches) {
         for (const [wave, cents] of [[waves.reed, 0], [waves.thin, -7]] as const) {
           const osc = ctx.createOscillator()
@@ -421,7 +469,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
           osc.detune.value = cents
           osc.connect(tone)
           osc.start(t)
-          osc.stop(stop)
+          osc.stop(until(stop))
         }
       }
     },
@@ -438,7 +486,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
         const stop = strike(g.gain, t, (note.vel * 0.45 * share) / 13, life)
         osc.connect(g).connect(dest)
         osc.start(t)
-        osc.stop(stop)
+        osc.stop(until(stop))
       }
       burst(dest, t, 'highpass', 1800, 0.7, note.vel * 0.05, 0.03)
     },
@@ -471,7 +519,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
         osc.frequency.exponentialRampToValueAtTime(low * octave, stop)
         osc.connect(level(share)).connect(tone)
         osc.start(t)
-        osc.stop(stop)
+        osc.stop(until(stop))
         detunes.push(osc.detune)
       }
       vibrato(detunes, t, stop, 22, 6.5, 0.1)
@@ -517,7 +565,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
           osc.detune.value = cents
           osc.connect(tone)
           osc.start(t)
-          osc.stop(stop)
+          osc.stop(until(stop))
         }
       }
     },
@@ -545,7 +593,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
           osc.detune.value = cents
           osc.connect(level(share / note.pitches.length)).connect(grit)
           osc.start(t)
-          osc.stop(stop)
+          osc.stop(until(stop))
         }
       }
     },
@@ -574,7 +622,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
         pitch(osc, t, note, octave)
         osc.connect(level(share)).connect(grit)
         osc.start(t)
-        osc.stop(stop)
+        osc.stop(until(stop))
       }
     },
 
@@ -605,7 +653,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
           else osc.frequency.setValueAtTime(hz(midi), t)
           osc.connect(into)
           osc.start(t)
-          osc.stop(stop)
+          osc.stop(until(stop))
         }
       }
     },
@@ -632,7 +680,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
           osc.detune.value = cents
           osc.connect(throat)
           osc.start(t)
-          osc.stop(stop)
+          osc.stop(until(stop))
           detunes.push(osc.detune)
         }
       }
@@ -665,7 +713,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
       }
       osc.connect(level(0.9)).connect(drive(2)).connect(filter('lowpass', 400)).connect(out).connect(dest)
       osc.start(t)
-      osc.stop(stop)
+      osc.stop(until(stop))
     },
 
     /**
@@ -697,7 +745,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
         carrier.connect(out).connect(tone)
         for (const osc of [carrier, modulator]) {
           osc.start(at)
-          osc.stop(damp + 0.5)
+          osc.stop(until(damp + 0.5))
         }
       })
     },
@@ -752,7 +800,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
           }
           osc.connect(level(share / paths.length)).connect(into)
           osc.start(t)
-          osc.stop(stop)
+          osc.stop(until(stop))
           detunes.push(osc.detune)
         }
       }
@@ -765,7 +813,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
         g.gain.linearRampToValueAtTime(0.3, Math.min(end, t + 1.9))
         howl.connect(g).connect(into)
         howl.start(t + 0.9)
-        howl.stop(stop)
+        howl.stop(until(stop))
       }
     },
 
@@ -801,7 +849,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
         g.gain.setTargetAtTime(0, end, 0.02)
         source.connect(g).connect(into)
         source.start(at)
-        source.stop(end + 0.15)
+        source.stop(until(end + 0.15))
       })
     },
 
@@ -837,7 +885,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
       body.connect(weight).connect(tone)
       for (const node of [source, body]) {
         node.start(t)
-        node.stop(end + 0.2)
+        node.stop(until(end + 0.2))
       }
     },
 
@@ -860,7 +908,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
       const wobble = level(7)
       spin.connect(wobble)
       spin.start(t)
-      spin.stop(stop)
+      spin.stop(until(stop))
       burst(into, t, 'highpass', 2500, 0.7, note.vel * 0.25, 0.006)
       for (const midi of voices) {
         const osc = ctx.createOscillator()
@@ -871,7 +919,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
         wobble.connect(osc.detune)
         osc.connect(into)
         osc.start(t)
-        osc.stop(stop)
+        osc.stop(until(stop))
       }
     },
 
@@ -902,7 +950,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
           osc.frequency.setTargetAtTime(f * 0.89, Math.max(at + 0.08, t + note.d * 0.6), 0.12)
           osc.connect(into)
           osc.start(at)
-          osc.stop(stop)
+          osc.stop(until(stop))
         }
       }
       // The breath in front of the vowel.
@@ -926,7 +974,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
           const stop = strike(g.gain, at, share * part, life * ring, 0.002)
           osc.connect(g).connect(dest)
           osc.start(at)
-          osc.stop(stop)
+          osc.stop(until(stop))
         }
         burst(dest, at, 'lowpass', 1800, 0.7, note.vel * 0.05, 0.008)
       })
@@ -945,7 +993,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
       const sweep = ctx.createOscillator()
       sweep.frequency.value = 2.3
       sweep.start(t)
-      sweep.stop(stop)
+      sweep.stop(until(stop))
       const detunes: AudioParam[] = []
       for (const [wave, sign] of [[waves.thin, -1], [waves.square, 1]] as const) {
         const osc = ctx.createOscillator()
@@ -955,7 +1003,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
         sweep.connect(level(sign * 0.45)).connect(share.gain)
         osc.connect(share).connect(tone)
         osc.start(t)
-        osc.stop(stop)
+        osc.stop(until(stop))
         detunes.push(osc.detune)
       }
       if (!note.arp) vibrato(detunes, t, stop, 12, 6, 0.18)
@@ -970,7 +1018,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
       pitch(osc, t, note)
       osc.connect(out).connect(dest)
       osc.start(t)
-      osc.stop(stop)
+      osc.stop(until(stop))
     },
   }
 
@@ -1045,7 +1093,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
         const stop = strike(g.gain, t, vel * 0.16 * share, life, 0.001)
         osc.connect(g).connect(dest)
         osc.start(t)
-        osc.stop(stop)
+        osc.stop(until(stop))
       }
       burst(dest, t, 'highpass', 4000, 0.7, vel * 0.12, 0.012)
     },
@@ -1105,7 +1153,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
         osc.frequency.value = f
         osc.connect(band)
         osc.start(t)
-        osc.stop(stop)
+        osc.stop(until(stop))
       }
     },
     /** A crowd's clap: a few hands not quite together, then the room. */
@@ -1133,7 +1181,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
       const stop = strike(g.gain, t, vel * 0.75, 0.1, 0.001)
       osc.connect(g).connect(dest)
       osc.start(t)
-      osc.stop(stop)
+      osc.stop(until(stop))
       burst(dest, t, 'highpass', 5000, 0.7, vel * 0.1, 0.01)
     },
     /** The sound chip's snare: its noise channel, coarse because the chip clocked it slowly. The kit's noise played at a fifth of its speed. */
@@ -1147,8 +1195,8 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
   }
 
   return {
-    voice: (part, dest, t, note) => VOICES[part.voice](part, dest, t, note),
-    hit: (drum, dest, t, vel) => HITS[drum](dest, t, vel),
+    voice: (part, dest, t, note) => gated(dest, (gate) => VOICES[part.voice](part, gate, t, note)),
+    hit: (drum, dest, t, vel) => gated(dest, (gate) => HITS[drum](gate, t, vel)),
     drive,
   }
 }

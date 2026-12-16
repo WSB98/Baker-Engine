@@ -32,7 +32,12 @@ const HALL_SECONDS = 2.6
  * quiet with its makeup gain).
  */
 const LIMITER = { threshold: -3, knee: 2, ratio: 20, attack: 0.003, release: 0.25 } as const
-/** After the limiter, which lets a drum's first 3 ms through: the loudest song peaked at -0.6 dBFS without this, and sits near -2 with it. */
+/**
+ * After the limiter, which lets a drum's first 3 ms through: the loudest song peaked at -0.6 dBFS
+ * without this, and sits near -2 with it. The limiter makes up 1.4 dB by itself at these settings,
+ * so the two together pass a quiet sound unchanged: a 1 kHz sine put on the bus came out 0.03 dB
+ * down (Ensonya RTS's music lab, 2026-12-16).
+ */
 const HEADROOM = 0.85
 /** How far a ducking part dips under a kick, and how long it takes to come back, seconds: a song's `pump` may ask for more. */
 const DUCK = { to: 0.5, back: 0.11 } as const
@@ -51,6 +56,17 @@ const LOOSE = { time: 0.004, vel: 0.07 } as const
 const REST_MS = 4000
 /** How long the browser is given to start the audio clock before a start counts as refused, ms. */
 const WAKE_MS = 300
+/**
+ * The watch on the audio thread. When it cannot render as fast as it must play, the output runs
+ * dry (crackle) and the audio clock loses time against the wall clock: in the run that found this,
+ * 0.23 s within 4 s of the first dropout (Ensonya RTS, 2026-12-16). A deck that sees `lost`
+ * seconds go missing inside `window` seconds moves to fresh wiring at the next bar line, at most
+ * once every `again` seconds. The clock's own steps (20 ms) and a stalled page do not reach it:
+ * a stall holds both clocks' readings back together.
+ */
+const WATCH = { window: 2, lost: 0.1, again: 8 } as const
+/** How long wiring that has been left rings on after its last note's written end, seconds: a harp's string, a cymbal, the echo's repeats. */
+const RING_OUT = 4
 
 export interface Mix {
   readonly ctx: BaseAudioContext
@@ -59,6 +75,11 @@ export interface Mix {
   readonly bus: AudioNode
   /** Where decks send what should ring in the hall. */
   readonly hall: AudioNode
+  /**
+   * The whole mix after the limiter and its trim and before the level: what an offline render
+   * measures, whatever the player has the volume at. Where a meter listens.
+   */
+  readonly meter: AudioNode
   /** The music's level, 0..1. */
   setVolume(volume: number): void
 }
@@ -93,6 +114,7 @@ export function createMix(ctx: BaseAudioContext, seed = 7): Mix {
     kit: createKit(ctx, seed),
     bus,
     hall,
+    meter: trim,
     setVolume(volume) {
       master.gain.setTargetAtTime(volume, ctx.currentTime, 0.03)
     },
@@ -187,6 +209,14 @@ export interface DeckOptions {
   readonly loop?: boolean
   /** Play only these parts; `drums` is the kit. For measuring one part by itself. */
   readonly only?: readonly string[]
+  /**
+   * Handed each run's stems, by part name and `drums` for the kit: the dry sound as it leaves its
+   * strip, with its level and pan, before the ducking, its hall and echo, and the mix's limiter.
+   * For a meter. A run ends at a pause or a seek and its nodes with it, so this is called again
+   * for the next; what was scheduled ahead still sounds into the old nodes for a moment, so a
+   * meter lets go of them when it is handed the new ones.
+   */
+  readonly tap?: (stems: ReadonlyMap<string, AudioNode>) => void
 }
 
 /** A deck's own end of the chain: its crossfade gains, which outlive a pause (the radio sets a fade and then plays). */
@@ -203,6 +233,8 @@ interface Rig {
   readonly parts: ReadonlyMap<string, AudioNode>
   readonly drums: AudioNode
   readonly duck: GainNode
+  /** The written end of the last note handed to it, on the audio clock. */
+  ends: number
 }
 
 export function createDeck(desk: Desk, song: Song, arrangement: Arrangement, options: DeckOptions = {}): SongDeck {
@@ -217,6 +249,12 @@ export function createDeck(desk: Desk, song: Song, arrangement: Arrangement, opt
   /** The crossfade level: where it was going from and to, and when, on the audio clock. */
   let fade = { from: 1, to: 1, at: 0, seconds: 0 }
   let rig: Rig | null = null
+  /** Wiring that was left at a bar line and is ringing out, oldest first. */
+  const retiring: Rig[] = []
+  /** The audio clock's time of the bar line where the next notes move to fresh wiring, when the watch has asked. */
+  let swapAt: number | null = null
+  /** Where the watch last compared the two clocks, and when it may next ask for fresh wiring. */
+  let watch = { wall: 0, audio: 0, rested: 0 }
   let timer: ReturnType<typeof setInterval> | null = null
   /** The context time of the song's second 0 for the pass being scheduled. */
   let origin = 0
@@ -263,6 +301,7 @@ export function createDeck(desk: Desk, song: Song, arrangement: Arrangement, opt
     const duck = ctx.createGain()
     duck.connect(out)
     const parts = new Map<string, AudioNode>()
+    const stems = new Map<string, AudioNode>()
     for (const [name, part] of Object.entries(song.parts)) {
       const strip = ctx.createGain()
       strip.gain.value = part.level
@@ -276,6 +315,7 @@ export function createDeck(desk: Desk, song: Song, arrangement: Arrangement, opt
         pan.connect(send).connect(to)
       }
       parts.set(name, strip)
+      stems.set(name, pan)
     }
     // The kit: its hits arrive near full scale, are overdriven together if the song asks, and then take their place in the mix.
     const drums = ctx.createGain()
@@ -287,7 +327,39 @@ export function createDeck(desk: Desk, song: Song, arrangement: Arrangement, opt
     const room = ctx.createGain()
     room.gain.value = song.room ?? ROOM
     kitLevel.connect(room).connect(wet)
-    return { out, wet, parts, drums, duck }
+    stems.set('drums', kitLevel)
+    options.tap?.(stems)
+    return { out, wet, parts, drums, duck, ends: ctx.currentTime }
+  }
+
+  /** A quick fade, then unplugged: what was scheduled ahead dies with the wiring. */
+  const unplug = (old: Rig, ctx: BaseAudioContext): void => {
+    for (const g of [old.out, old.wet]) g.gain.setTargetAtTime(0, ctx.currentTime, 0.012)
+    setTimeout(() => {
+      old.out.disconnect()
+      old.wet.disconnect()
+    }, 120)
+  }
+
+  /**
+   * The fail-safe: has the audio clock lost time against the wall clock? If so, ask for fresh
+   * wiring from the next bar line, where `pump` makes the move. Whatever has built up in a run's
+   * wiring goes with it, and nothing is cut: the old wiring rings out first.
+   */
+  const check = (ctx: BaseAudioContext): void => {
+    const wall = performance.now() / 1000
+    const audio = ctx.currentTime
+    const span = wall - watch.wall
+    const lost = span - (audio - watch.audio)
+    const slipped = ctx.state === 'running' && lost > WATCH.lost
+    if (slipped && wall >= watch.rested && swapAt === null) {
+      const horizon = audio + AHEAD
+      const bar = bars.find((start) => origin + start >= horizon)
+      // Past the last bar, a deck going round moves as it comes round; one playing out has no notes left to move.
+      swapAt = bar !== undefined ? origin + bar : loop ? origin + duration : null
+      if (swapAt !== null) watch.rested = wall + WATCH.again
+    }
+    if (slipped || span > WATCH.window || ctx.state !== 'running') watch = { wall, audio, rested: watch.rested }
   }
 
   /** Song time at a context time, for this run. */
@@ -305,11 +377,18 @@ export function createDeck(desk: Desk, song: Song, arrangement: Arrangement, opt
   const pump = (horizon: number): void => {
     if (!rig || !chain) return
     const { ctx, kit } = chain.mix
+    while (retiring[0] && ctx.currentTime > retiring[0].ends + RING_OUT) unplug(retiring.shift()!, ctx)
     for (;;) {
       const note = notes[nextNote]
       const hit = hits[nextHit]
       const noteAt = note ? origin + note.t : Infinity
       const hitAt = hit ? origin + hit.t : Infinity
+      if (swapAt !== null && Math.min(noteAt, hitAt) >= swapAt - 1e-6) {
+        // The bar line the watch asked for: from here the notes go to fresh wiring.
+        swapAt = null
+        retiring.push(rig)
+        rig = build(chain)
+      }
       if (Math.min(noteAt, hitAt) >= horizon) {
         // Both lists done and the song's end in reach: go round.
         if (note || hit || !loop || origin + duration >= horizon) return
@@ -325,9 +404,13 @@ export function createDeck(desk: Desk, song: Song, arrangement: Arrangement, opt
         if (!plays('drums')) continue
         const at = Math.max(least, hitAt)
         kit.hit(hit.drum, rig.drums, at, hit.vel * (1 + (rand() * 2 - 1) * LOOSE.vel))
+        rig.ends = Math.max(rig.ends, at)
         if (LOW_DRUMS.includes(hit.drum)) {
-          rig.duck.gain.setTargetAtTime(duck.to, at, 0.004)
-          rig.duck.gain.setTargetAtTime(1, at + 0.03, duck.back / 3)
+          // Wiring that is ringing out dips too: a held bass there is still under this kick.
+          for (const { duck: dip } of [rig, ...retiring]) {
+            dip.gain.setTargetAtTime(duck.to, at, 0.004)
+            dip.gain.setTargetAtTime(1, at + 0.03, duck.back / 3)
+          }
         }
       } else if (note) {
         nextNote++
@@ -336,6 +419,7 @@ export function createDeck(desk: Desk, song: Song, arrangement: Arrangement, opt
         const at = Math.max(least, noteAt + (rand() * 2 - 1) * LOOSE.time)
         const vel = Math.min(1, note.vel * (1 + (rand() * 2 - 1) * LOOSE.vel))
         kit.voice(song.parts[note.part]!, dest, at, { pitches: note.pitches, d: note.d, vel, arp: note.arp, ...(note.open ? { open: note.open } : {}) })
+        rig.ends = Math.max(rig.ends, at + note.d)
       }
     }
   }
@@ -354,22 +438,22 @@ export function createDeck(desk: Desk, song: Song, arrangement: Arrangement, opt
     desk.busy(true)
     const { ctx } = c.mix
     pump(ctx.currentTime + AHEAD)
-    timer = setInterval(() => pump(ctx.currentTime + AHEAD), LOOK_MS)
+    watch = { wall: performance.now() / 1000, audio: ctx.currentTime, rested: 0 }
+    timer = setInterval(() => {
+      check(ctx)
+      pump(ctx.currentTime + AHEAD)
+    }, LOOK_MS)
   }
 
   const halt = (): void => {
     if (timer !== null) clearInterval(timer)
     timer = null
+    swapAt = null
     const old = rig
     rig = null
     if (!old || !chain) return
     desk.busy(false)
-    // A quick fade, then unplugged: what was scheduled ahead dies with the wiring.
-    for (const g of [old.out, old.wet]) g.gain.setTargetAtTime(0, chain.mix.ctx.currentTime, 0.012)
-    setTimeout(() => {
-      old.out.disconnect()
-      old.wet.disconnect()
-    }, 120)
+    for (const wiring of [old, ...retiring.splice(0)]) unplug(wiring, chain.mix.ctx)
   }
 
   /** The start of the bar holding `seconds`: a deck picks up on a bar line, so phrases come back in whole. */
