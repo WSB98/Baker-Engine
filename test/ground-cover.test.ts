@@ -100,6 +100,6 @@ describe('ground cover', () => {
       seen = `${hook.head}\n${hook.body}`
       return new MeshBasicMaterial()
     }, { rings: RINGS, seed: 1 })
-    for (const name of ['uCoverWind', 'uCoverSnow', 'iA', 'iB', 'iC', 'iD', 'aPart', 'cameraPosition', 'uTime']) expect(seen).toContain(name)
+    for (const name of ['uCoverWind', 'uCoverSnow', 'uCoverMetre', 'iA', 'iB', 'iC', 'iD', 'aPart', 'cameraPosition', 'uTime']) expect(seen).toContain(name)
   })
 })

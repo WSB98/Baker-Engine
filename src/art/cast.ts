@@ -318,8 +318,8 @@ const poseOf = (hook: string) => /* glsl */ `
   mat3 H = mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c);
   p = place.xyz + H * (p * gait.x);
   n = H * n;
-  // A cape's aPrint holds its figure's frame (figure.ts bake), not a crest's square.
-  vPrint = bone == 9 ? vec2(-9.0) : aPrint;
+  // A cape's and a hem's aPrint hold their figure's frame (figure.ts bake), not a crest's square.
+  vPrint = bone == 9 || bone == 10 ? vec2(-9.0) : aPrint;
   vCrest = arms.w;`
 
 const PRINT_HEAD = /* glsl */ `

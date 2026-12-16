@@ -1,7 +1,8 @@
 import { type DataTexture } from 'three'
 import { describe, expect, test } from 'vitest'
 import { CAPE_MOTION, CAPE_SETTLE, CAPE_STILL, CAPE_VERTEX, capeMotion, capePieces, capePush, capeRestless, capeRings, capeSeeds, pushCape, type CapeWearer, type CapeWind } from '../src/art/cape'
-import { GUST_GLSL, gustOf } from '../src/art/wind'
+import { gustOf } from '../src/art/gust'
+import { GUST_GLSL } from '../src/art/wind'
 import { frameOf, limbsOf, type Gait, type Vec3 } from '../src/art/limbs'
 import { actor, Cast } from '../src/art/cast'
 import { bake, BONE, BUILD, capeFrameOf, deform, figurePieces, JOINT, ROLES, template, type Colours, type Ring } from '../src/art/figure'
@@ -294,7 +295,7 @@ describe('the cast for capes', () => {
     }
     // A cast without a hook is the same shader less the hook's lines.
     expect(shader.replace('uniform vec4 uWind;', '').replace('p += cloth.xyz * 0.0;', '')).toBe(plain)
-    // No crest prints on a cape: its aPrint holds the frame.
-    expect(plain).toContain('vPrint = bone == 9 ? vec2(-9.0) : aPrint;')
+    // No crest prints on a cape or a hem: their aPrint holds the frame.
+    expect(plain).toContain('vPrint = bone == 9 || bone == 10 ? vec2(-9.0) : aPrint;')
   })
 })

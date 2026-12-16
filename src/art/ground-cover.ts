@@ -1,6 +1,7 @@
 import { BufferGeometry, Float32BufferAttribute, Group, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, Vector4, type IUniform, type Material } from 'three'
 import { mod, smoothstep, stream } from '../math'
 import type { Hook } from './toon'
+import { GUST_GLSL } from './wind'
 
 /**
  * Ground cover: grass tufts, flowers, pebbles and stones scattered round the camera, for a game's
@@ -109,7 +110,9 @@ const HOOK: Hook = {
     attribute vec4 iD;
     attribute float aPart;
     uniform vec4 uCoverWind;
-    uniform float uCoverSnow;`,
+    uniform float uCoverSnow;
+    uniform float uCoverMetre;
+    ${GUST_GLSL}`,
   body: /* glsl */ `
     {
       vec3 root = iA.xyz;
@@ -127,9 +130,11 @@ const HOOK: Hook = {
       float c = cos(iA.w);
       float s = sin(iA.w);
       q.xz = vec2(c * q.x + s * q.z, -s * q.x + c * q.z);
-      // Sway: tips lean downwind and gust, roots stay put; neighbours move nearly together.
-      float gust = sin(uTime * 1.7 + root.x * 9.0 + root.z * 7.0) + 0.5 * sin(uTime * 3.9 + root.x * 23.0 - root.z * 17.0);
-      q.xz += uCoverWind.xy * (0.1 + 0.35 * uCoverWind.z) * (0.5 * gust + 0.5 + uCoverWind.z) * up * up * plant * iB.y * grow;
+      // Sway: tips lean downwind and gust, roots stay put. The gusts are the field every swaying thing
+      // reads (wind.ts), so one is seen to cross a meadow and reach the trees and capes beside it; 1.5
+      // its peak, about the half its own waves averaged before (2026-12-15).
+      float gust = 1.5 * gustOf(root.xz / uCoverMetre, uTime, uCoverWind.xy);
+      q.xz += uCoverWind.xy * (0.1 + 0.35 * uCoverWind.z) * (gust + uCoverWind.z) * up * up * plant * iB.y * grow;
       p = root + q;
       vec3 turned = vec3(c * n.x + s * n.z, n.y, -s * n.x + c * n.z);
       // A tuft is lit as the ground it grows from, near enough; a stone by its faces.
@@ -257,7 +262,8 @@ type Attrs = Record<'iA' | 'iB' | 'iC' | 'iD', InstancedBufferAttribute>
 export class GroundCover {
   /** Add to the scene; hide it where no ring could show (the cover is drawn from all its slots). */
   readonly object = new Group()
-  readonly uniforms: { readonly uCoverWind: IUniform<Vector4>; readonly uCoverSnow: IUniform<number> }
+  /** `uCoverMetre` is the options' `metre`: the gust field is in metres (`wind.ts`). */
+  readonly uniforms: { readonly uCoverWind: IUniform<Vector4>; readonly uCoverSnow: IUniform<number>; readonly uCoverMetre: IUniform<number> }
   private readonly plants: Mesh
   private readonly stones: Mesh
   private readonly plantAttrs: Attrs
@@ -286,7 +292,7 @@ export class GroundCover {
     this.budget = options.budget ?? 24
     this.flowers = options.flowers ?? FLOWERS
     this.clumping = options.clumping ?? 0.6
-    this.uniforms = { uCoverWind: options.wind ?? { value: new Vector4(1, 0, 0.3, 0) }, uCoverSnow: { value: 0 } }
+    this.uniforms = { uCoverWind: options.wind ?? { value: new Vector4(1, 0, 0.3, 0) }, uCoverSnow: { value: 0 }, uCoverMetre: { value: this.metre } }
     let plantCount = 0
     let stoneCount = 0
     if (!Number.isInteger(this.budget) || this.budget < 1) throw new RangeError(`ground cover: budget must be a whole number from 1, not ${this.budget}`)

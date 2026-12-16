@@ -4,7 +4,8 @@
  * world units a metre), so a gust sweeps a crowd from the windward side whatever the map's scale.
  *
  * Smooth in time and place everywhere: two travelling waves, the broad one squared so gusts come as
- * bursts between longer lulls. The GLSL (`GUST_GLSL`) and `gustOf` are the same sum.
+ * bursts between longer lulls. The GLSL (`GUST_GLSL`) and `gustOf` (`gust.ts`, the CPU's) are the
+ * same sum.
  */
 
 /** The field's waves: wavenumbers along and across the wind (radians a metre), speeds (metres a second). */
@@ -22,21 +23,6 @@ export const GUST = {
   /** How much of a gust's peak the fine waves take. */
   fineShare: 0.35,
 } as const
-
-/**
- * The gust at a place (metres) and time (the stage clock, seconds), 0 a lull to 1 a gust's peak,
- * travelling toward (`toX`, `toZ`). The direction need not be a unit vector; none at all is north.
- */
-export function gustOf(x: number, z: number, time: number, toX: number, toZ: number): number {
-  const g = GUST
-  const size = Math.hypot(toX, toZ)
-  const [dx, dz] = size > 1e-5 ? [toX / size, toZ / size] : [0, 1]
-  const along = x * dx + z * dz
-  const across = -x * dz + z * dx
-  const broad = 0.5 + 0.5 * Math.sin(g.broad * (along - g.broadSpeed * time) + g.bend * Math.sin(g.bendAcross * across + g.bendRate * time))
-  const fine = 0.5 + 0.5 * Math.sin(g.fine * (along - g.fineSpeed * time) - g.fineAcross * across)
-  return broad * broad * (1 - g.fineShare + g.fineShare * fine)
-}
 
 const f = (v: number) => v.toFixed(5)
 

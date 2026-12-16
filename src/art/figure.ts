@@ -27,9 +27,10 @@ export type Detail = (typeof DETAILS)[number]
  * `cape` is cloth hung from a person's shoulders (`cape.ts`): it moves with the upper body, and a game's
  * vertex hook (`CastOptions.vertex`) moves it further. Its vertices carry their place on the cape in
  * `aBend` and their figure's frame in `aPivot` and `aPrint` (`bake`), as a cape never bends at a joint,
- * turns about one, or takes a crest.
+ * turns about one, or takes a crest. `hem` is the same for cloth hung from the waist (`hem.ts`): a
+ * robe, a skirt, a tunic's skirt, kept off the legs.
  */
-export const BONE = { torso: 0, legR: 1, legL: 2, armR: 3, armL: 4, head: 5, tail: 6, wingR: 7, wingL: 8, cape: 9 } as const
+export const BONE = { torso: 0, legR: 1, legL: 2, armR: 3, armL: 4, head: 5, tail: 6, wingR: 7, wingL: 8, cape: 9, hem: 10 } as const
 export type Bone = (typeof BONE)[keyof typeof BONE]
 
 /** Colour roles a piece takes from the figure's colours; a piece may give its own colour instead. */
@@ -541,8 +542,9 @@ const PIVOT: Readonly<Record<Bone, readonly [number, number]>> = {
   [BONE.tail]: [0.76, -0.12],
   [BONE.wingR]: [1.32, -0.14],
   [BONE.wingL]: [1.32, -0.14],
-  // Never turned about: a cape's `aPivot` holds its figure's frame instead (`bake`).
+  // Never turned about: a cape's and a hem's `aPivot` hold their figure's frame instead (`bake`).
   [BONE.cape]: [JOINT.shoulder, 0],
+  [BONE.hem]: [JOINT.hip, 0],
 }
 
 /** A person's knee on the legs and elbow on the arms (`FigurePiece.bend`); the other bones bend nowhere. */
@@ -561,7 +563,7 @@ export interface Template {
   readonly pivot: Float32Array
   /**
    * The height its limb bends at, and how much of the bend a vertex takes (0 none, 1 all), two a
-   * vertex; on the `cape` bone, the vertex's place on the cape (its geometry's `uv`).
+   * vertex; on the `cape` and `hem` bones, the vertex's place on the cloth (its geometry's `uv`).
    */
   readonly bend: Float32Array
   /** A role's index in `ROLES`, or -1 for the vertex's own colour in `own`. */
@@ -608,8 +610,12 @@ export function template(pieces: readonly FigurePiece[]): Template {
     const [py, pz] = piece.pivot ?? PIVOT[piece.bone]
     const joint = piece.bend ?? BEND[piece.bone]
     const role = typeof piece.colour === 'string' ? ROLES.indexOf(piece.colour) : -1
-    const uv = piece.bone === BONE.cape ? g.attributes.uv : undefined
-    if (piece.bone === BONE.cape && !uv) throw new Error('a cape piece needs its place on the cape as uv (cape.ts)')
+    const cloth = piece.bone === BONE.cape || piece.bone === BONE.hem
+    const uv = cloth ? g.attributes.uv : undefined
+    if (cloth && !uv) throw new Error('a cape or hem piece needs its place on the cloth as uv (cape.ts, hem.ts)')
+    // A hem's stiffness (`HEM_STIFFNESS`'s index) rides in the crest's slot: a hem never takes a crest.
+    const stiff = piece.bone === BONE.hem ? g.attributes.stiff : undefined
+    if (piece.bone === BONE.hem && !stiff) throw new Error('a hem piece needs its stiffness (hem.ts)')
     for (let i = 0; i < pos.count; i++) {
       t.position.set([pos.getX(i), pos.getY(i), pos.getZ(i)], (v + i) * 3)
       t.normal.set([nor.getX(i), nor.getY(i), nor.getZ(i)], (v + i) * 3)
@@ -626,7 +632,7 @@ export function template(pieces: readonly FigurePiece[]): Template {
       t.role[v + i] = role
       if (typeof piece.colour !== 'string') t.own.set(piece.colour, (v + i) * 3)
       t.shown[v + i] = piece.shown ?? 0
-      t.print[v + i] = piece.print ? 1 : 0
+      t.print[v + i] = stiff ? stiff.getX(i) : piece.print ? 1 : 0
     }
     if (g.index) for (let i = 0; i < g.index.count; i++) t.index[k + i] = v + g.index.getX(i)
     else for (let i = 0; i < pos.count; i++) t.index[k + i] = v + i
@@ -699,7 +705,9 @@ const PT = [0, 0, 0]
  * bends them: `aBend` their place on the cape (u across, v down), and their figure's frame, built,
  * for the cast's vertex hook to keep the cape off the limbs (`capeFrameOf`): `aPivot` the left
  * shoulder's joint (x, height) and the left leg's line (x), `aPrint` the arms' length and the girth
- * as multiples of the reference body's. A person's capes are biped only.
+ * as multiples of the reference body's. A person's capes are biped only. A hem's (`BONE.hem`, `hem.ts`)
+ * likewise: `aBend` its place on the hem (u round, v down), `aPivot` its sag (`hemSag`), the height
+ * it hangs from, built, and the left leg's line, `aPrint` its stiffness and the girth.
  */
 export function bake(templates: readonly Template[], build: Build, colours: Colours, creature = false): BufferGeometry {
   const vertices = templates.reduce((sum, t) => sum + t.bone.length, 0)
@@ -737,6 +745,13 @@ export function bake(templates: readonly Template[], build: Build, colours: Colo
         bend.set(t.bend.subarray(i * 2, i * 2 + 2), o * 2)
         pivot.set([cape.shoulderX, cape.shoulderY, cape.legX], o * 3)
         print.set([cape.arms, cape.girth], o * 2)
+        continue
+      }
+      if (b === BONE.hem) {
+        bend.set(t.bend.subarray(i * 2, i * 2 + 2), o * 2)
+        deform(build, BONE.torso, 0, t.pivot[i * 2]!, 0, PT)
+        pivot.set([t.pivot[i * 2 + 1]!, PT[1]!, cape.legX], o * 3)
+        print.set([t.print[i]!, cape.girth], o * 2)
         continue
       }
       if (creature) pivot.set([0, t.pivot[i * 2]!, t.pivot[i * 2 + 1]!], o * 3)

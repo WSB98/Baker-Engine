@@ -2,7 +2,7 @@
 
 `baker-engine/audio` · browser, Web Audio · `src/audio/` · tests: `test/audio.test.ts`
 
-Every sound effect is synthesized live from a recipe: no audio files, so no asset bytes, no license risk, and no two plays exactly alike. The model began as cuelume (MIT, vendored in Spellbox) and grew in Churn: pulse waves, two-operator FM, and modal synthesis of struck materials. Music is separate (a game's radio of licensed tracks) and not part of this layer yet.
+Every sound effect is synthesized live from a recipe: no audio files, so no asset bytes, no license risk, and no two plays exactly alike. The model began as cuelume (MIT, vendored in Spellbox) and grew in Churn: pulse waves, two-operator FM, and modal synthesis of struck materials. Music is the radio (`radio.ts`): it plays a game's tracks, which may be files or the game's own synthesis.
 
 ## Recipes (`recipe.ts`)
 
@@ -56,10 +56,41 @@ mixer.setLevels({ master: 0.7 }); mixer.setMuted(true)
 
 Cues are how presentation code says what to play: a pure function from `(view before, view after, events)` to a list of cues (Churn's `cuesFor`) keeps sound decisions testable in Node.
 
+## The radio (`radio.ts`)
+
+A game's music: one track crossfades into the next, at its natural end (2 s) and on a skip (0.6 s). From Churn's radio, with Spellbox's scripted triggers made first-class as `hold`. It does not know what plays a track: each `Track` opens a `Deck`, which is an audio file (`fileDeck(url, loop)`) or a game's own synthesizer (Ensonya's songs are written in code and played by its deck).
+
+```ts
+const radio = new Radio({
+  tracks: [{ key: 'road', title: 'The Long Road', artist: 'Ensonya', genre: 'The map', credit: null, open: (loop) => fileDeck('/music/road.mp3', loop) }],
+  storageKey: 'mygame.radio.v1',
+  reserved: ['battle'],                 // out of rotation until the player puts it in
+})
+radio.install({ skip: 'Backquote' })    // start on the first gesture, quiet in a hidden tab, save on exit, the skip key
+radio.toggle(); radio.skip(); radio.skip(-1); radio.select('road')
+radio.setLevel(0.6); radio.setMaster(0) // the saved music level; a game's master or mute over it, not saved
+radio.setPlaylist(['road'])             // what fits the game now, for the `auto` mode
+radio.setMode('scenes')                 // the player's choice: 'auto', 'own', or only what a scene plays
+const release = radio.hold(['battle'])  // a scene takes the radio: its tracks go round until release()
+radio.subscribe(redraw); radio.onTrack((t) => toast(t.title))
+```
+
+- **Decks.** `play` (rejects until the browser allows sound), `pause`, `fade(to, seconds)`, `setVolume`, `seek`, `position`, `duration` (0 for one that never ends), `close`. The radio opens a new deck for every track it starts and closes it when it has faded out.
+- **Holds.** `hold(keys)` plays those tracks in order and round, whatever the rotation and shuffle say; one key alone is opened with `loop` true. The player's own track is paused where it was and fades back in on the release. A second hold replaces the first, whose release then does nothing. A hold changes what plays, never whether: with the music paused it is silent. The player's own `select` ends a hold.
+- **Rotation.** Each track is in or out; at least one stays in. `reserved` tracks start out. Skipping from a track that is out of rotation goes to the first track going forward and the last going back.
+- **Modes.** What plays between holds, `setMode(mode)`, the player's to choose and saved:
+  - `auto`: the tracks the game says fit its state now, `setPlaylist(keys)` (day or night, a level, whose turn). The track playing is not cut short; the next comes from the new list. With no playlist, or one that names no track the radio has, it is the player's ticks. `setInRotation` in `auto` copies the game's list as it stands into the player's own and changes the mode to `own`, so a menu can show the game's list as ticks and let a tick take it over.
+  - `own`: the tracks the player ticked. The default, unless the game passes `mode: 'auto'`.
+  - `scenes`: nothing, so the only music is a hold's, which fades in from silence and leaves silence behind: battle music with the radio otherwise quiet. `current` is null between holds, `skip` does nothing, and `toggle` still switches all music on and off. `select` is asking for music again and changes the mode to `own`.
+- **Keys.** `install({ skip, toggle })` takes `KeyboardEvent.code` values. A held key, a key with Ctrl, Alt or Meta, and a key typed into a field (through shadow roots too) do nothing.
+- **Saved.** `{ on, track, shuffle, mode, off, at, level }` under the game's `storageKey`: a reload carries on from the same place in the same track. The game's playlist is not saved; the game says it again.
+
+What changed from Churn's, each a bug there: a tab hidden during a crossfade left the outgoing track playing part-way down until the tab came back; the first-gesture listeners were removed even when the browser refused that gesture, so the music stayed off; a key left in `off` from an older track list counted toward "everything is off"; "previous" from a track out of rotation went to the wrong track; two quick picks announced both tracks. Churn keeps its own copy until it chooses to switch.
+
 ## Tests
 
-`scale` (root, octaves up and down, steps); `renderStrike` produces a finite, normalized buffer as long as its decay, and two strikes from one source never render identical samples. The engine and mixer need a real `AudioContext` and are exercised in `dev/stage.html` (click the floor). **Not yet checked by ear in Baker**; the same code is Churn's shipped sound.
+`scale` (root, octaves up and down, steps); `renderStrike` produces a finite, normalized buffer as long as its decay, and two strikes from one source never render identical samples. The radio is tested over a fake deck with fake timers (`test/radio.test.ts`, 27 tests): crossfades, the end of a track, rotation, shuffle, a refused start, levels, the three modes and every `hold` case. The engine and mixer need a real `AudioContext` and are exercised in `dev/stage.html` (click the floor). **Not yet checked by ear in Baker**; the engine and mixer are Churn's shipped sound, and the radio's `fileDeck` has not played a file yet (Ensonya drives the radio with a synthesized deck).
 
 ## Not here yet
 
-Churn's radio (crossfading music with a track manifest), UI sounds through shadow DOM (`ui-sounds.ts`), Spellbox's per-layer pan, tremolo and vibrato, and its sound studio. See `research/churn-inventory.md` and `research/spellbox-inventory.md`.
+UI sounds through shadow DOM (`ui-sounds.ts`), Spellbox's per-layer pan, tremolo and vibrato, and its sound studio. See `research/churn-inventory.md` and `research/spellbox-inventory.md`.

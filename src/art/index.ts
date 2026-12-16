@@ -16,14 +16,15 @@ export {
   capeRestless,
   capeRings,
   capeSeeds,
-  gustAt,
   pushCape,
   type CapeSpec,
   type CapeSwing,
   type CapeWearer,
   type CapeWind,
 } from './cape'
-export { GUST, GUST_GLSL, gustOf } from './wind'
+export { GUST, GUST_GLSL } from './wind'
+export { gustOf } from './gust'
+export { CLOTH_VERTEX, HEM_FOLLOW, HEM_MARGIN, HEM_STIFFNESS, hemLegsOf, hemPieces, hemSag, pushHem, type HemCloth, type HemSpec, type HemStiffness } from './hem'
 export { ACTS, actor, Cast, rgbOf, type Act, type Actor, type CastOptions, type Frame } from './cast'
 export { crowdArt, type CrowdArt, type Species } from './crowd'
 export { faceFrom, PLAIN_FACE, SHUT_EYES_BIT, type Face } from './face'

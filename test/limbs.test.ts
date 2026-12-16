@@ -2,8 +2,11 @@ import { describe, expect, test } from 'vitest'
 import { CAPE_VERTEX } from '../src/art/cape'
 import { ACTS, Cast } from '../src/art/cast'
 import { BONE, BUILD, capeFrameOf, heightsOf, type Build } from '../src/art/figure'
-import { apply, frameOf, limbsOf, transpose, type Gait, type Vec3 } from '../src/art/limbs'
+import { CLOTH_VERTEX, hemLegsOf } from '../src/art/hem'
+import { apply, frameOf, LIMB, limbsOf, transpose, type Gait, type Vec3 } from '../src/art/limbs'
 import { toonLook } from '../src/art/toon'
+import { gustOf } from '../src/art/gust'
+import { GUST_GLSL } from '../src/art/wind'
 
 /**
  * The biped's pose is written three times: the cast's vertex shader (`cast.ts`), its CPU copy
@@ -528,5 +531,84 @@ describe("the biped's pose, written three times", () => {
         }
       }
     })
+  }
+
+  // A fourth copy: the hem's part of the cloth hook rebuilds the legs too, in the hips' frame.
+  const cloth = new Cast(toonLook(), { slots: { street: { count: 1, vertices: 100 } }, vertex: CLOTH_VERTEX }).material.vertexShader
+  const HEM_LEGS = between(cloth, 'if (bone == 10 && gait.w < 0.5) {', '    vec2 ho =') + '}'
+  test("the hem's hook makes the legs limbsOf makes", () => {
+    expect(between(cloth, 'float swing = sin(gait.y) * gait.z;', 'if (bone == 9 && gait.w < 0.5) {')).toBe(POSE)
+    for (const [name, b] of Object.entries(BUILDS)) {
+      const f = frameOf(b)
+      const frame = capeFrameOf(b)
+      for (const over of CASES) {
+        for (const time of [0, 2.7]) {
+          const g = gait(over, b)
+          const cpu = limbsOf(g, f, time)
+          const machine = new Machine()
+          const scope = new Scope(null)
+          const values: Record<string, Value> = {
+            uTime: time,
+            gait: { v: [1, g.phase, g.stride, 0] },
+            arms: { v: [g.armR, g.armL, 0, 0] },
+            act: { v: [g.act, g.beat, 0, g.hip] },
+            more: { v: [1, 0, 0, 0] },
+            cloth: { v: [-1, 0, 0, 0] },
+            aBone: BONE.hem,
+            aPivot: { v: [0, 0.98, frame.legX] },
+            aPrint: { v: [0, frame.girth] },
+            aBend: { v: [0.5, 0.5] },
+            p: { v: [0, 0.6, 0.2] },
+            n: { v: [0, 0, 1] },
+          }
+          for (const [k, v] of Object.entries(values)) scope.declare(k, v)
+          machine.run(parse(HELPERS), scope)
+          machine.run(parse(`vec3 pivot = aPivot; ${POSE}`), scope)
+          for (const n of ['la', 'lb', 'sa', 'sb']) scope.declare(n, Array.from({ length: 6 }, () => ({ v: [0, 0, 0] })))
+          scope.declare('lr', new Array<number>(6).fill(0))
+          machine.run(parse(HEM_LEGS.replace(/vec3 la\[6\];\s*vec3 lb\[6\];\s*float lr\[6\];\s*vec3 sa\[6\];\s*vec3 sb\[6\];/, '')), scope)
+          const label = `${name}, ${JSON.stringify(over)} at ${time}`
+          // Thighs and shins are limbsOf's own; the feet and the legs standing straight, hemLegsOf's.
+          const { posed, standing } = hemLegsOf(cpu, g.hip)
+          expect(posed[0]).toEqual(cpu.capsules[LIMB.thighR])
+          expect(posed[4]).toEqual(cpu.capsules[LIMB.shinL])
+          for (const [legs, a, b] of [
+            [posed, 'la', 'lb'],
+            [standing, 'sa', 'sb'],
+          ] as const)
+            legs.forEach((cap, k) => {
+              for (const [mine, theirs] of [
+                [cap.a, (scope.get(a) as Vec[])[k]!.v],
+                [cap.b, (scope.get(b) as Vec[])[k]!.v],
+              ] as const)
+                for (let c = 0; c < 3; c++) expect(theirs[c]!, `${label}, ${a} ${k}`).toBeCloseTo(mine[c]!, 3)
+              expect((scope.get('lr') as number[])[k]!, `${label}, leg ${k}`).toBeCloseTo(cap.radius, 4)
+            })
+        }
+      }
+    }
+  })
+})
+
+// The wind's gusts are written twice too: `GUST_GLSL`, which grass, trees, flags, capes and hems read,
+// and `gustOf`, a cape lattice's and the labs' copy.
+test('the gust field in GLSL is gustOf', () => {
+  const machine = new Machine()
+  const scope = new Scope(null)
+  machine.run(parse(GUST_GLSL), scope)
+  for (const [x, z, time, toX, toZ] of [
+    [0, 0, 0, 1, 0],
+    [3, -7, 2.5, 0.86, 0.51],
+    [-41, 18, 13.7, -0.2, 0.9],
+    [120, 260, 301.2, 0, -3],
+    [5, 5, 1, 0, 0],
+  ] as const) {
+    const here = new Scope(scope)
+    here.declare('at', { v: [x, z] })
+    here.declare('to', { v: [toX, toZ] })
+    here.declare('time', time)
+    machine.run(parse('float g = gustOf(at, time, to);'), here)
+    // The GLSL takes its constants to 5 places.
+    expect(here.get('g') as number, `${x}, ${z} at ${time}`).toBeCloseTo(gustOf(x, z, time, toX, toZ), 4)
   }
 })

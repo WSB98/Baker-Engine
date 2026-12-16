@@ -207,6 +207,7 @@ src/
     modal.ts             renderStrike: modal synthesis of struck resonators
     engine.ts            AudioEngine: buses, limiter, room reverb, voice cap, layer rendering
     mixer.ts             Mixer<S>: a game's sound table, settings, unlock, lookahead, throttles
+    radio.ts             Radio: a game's music over decks (files or synthesis), crossfades, holds, hotkeys
   input/                 BROWSER. Actions from keys, mouse, wheel and gamepad.
     binding.ts           Binding (key, mouse, wheel, pad, padAxis), ActionMap, bindingLabel
     state.ts             InputState: the DOM-free state machine; held, latched presses, axis, stick, look, rebind
@@ -275,6 +276,18 @@ Done is decided by these, not by judgment:
 
 ## Decisions log
 
+- **2026-12-15 (`audio` gains the radio: an addition):** `radio.ts` (`Radio`, `fileDeck`, the `Deck`
+  and `Track` shapes), from Churn's radio with Spellbox's scripted triggers as `hold`, for Ensonya
+  RTS's music (its `docs/research/2026-12-15-code-music.md`). A track opens a `Deck`, so music can
+  be a file or a game's own synthesis; the radio imports `runtime` only and no package. Five bugs
+  in Churn's were fixed on the way in (`modules/audio.md`). Nothing Baker already had was changed:
+  one export line was added to `audio/index.ts`. Churn keeps its own radio until the owner moves
+  it. Gates: typecheck clean, 386 tests (18 in `test/radio.test.ts`); Churn 481, Wave Dash 173 and
+  Ensonya 638, typechecks clean. `fileDeck` has not played a real file yet.
+  Later the same day, on the owner's word, the radio gained modes (`RadioMode`, `setMode`,
+  `setPlaylist`): `auto` plays the list the game gives for its state, `own` the player's ticks,
+  `scenes` only what a hold plays. The radio was hours old and had one user, so its own shapes
+  (`RadioState`, `RadioOptions`) grew a `mode` field; 27 radio tests.
 - **2026-12-15 (a ruler's cameo: a change to `art` asked and approved by the owner, and additions):**
   Ensonya RTS's information UI (its `docs/research/2026-12-15-information-ui.md`, decision 2a).
   Changed: `ACTS` gained `scratch` and `sneeze`, appended so every stored index keeps its act, with

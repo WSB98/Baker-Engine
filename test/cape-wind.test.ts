@@ -3,7 +3,8 @@ import { CAPE_MOTION, CAPE_STILL, capeMotion, capePieces, capeSeeds, pushCape, t
 import { actor, type Actor } from '../src/art/cast'
 import { BUILD, capeFrameOf, type Ring } from '../src/art/figure'
 import { frameOf, limbsOf, type Vec3 } from '../src/art/limbs'
-import { GUST, gustOf } from '../src/art/wind'
+import { gustOf } from '../src/art/gust'
+import { GUST } from '../src/art/wind'
 import { Capes } from '../src/world/capes'
 
 /**

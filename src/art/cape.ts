@@ -1,8 +1,9 @@
-import { BufferAttribute } from 'three'
+import { BufferAttribute, type BufferGeometry } from 'three'
 import { BONE, deform, HAND, JOINT, loft, type Build, type CapeFrame, type FigurePiece, type Rgb, type Ring, type Role } from './figure'
 import { apply, LIMB, transpose, type Limbs, type Vec3 } from './limbs'
 import type { Hook } from './toon'
-import { GUST_GLSL, gustOf } from './wind'
+import { gustOf } from './gust'
+import { GUST_GLSL } from './wind'
 
 /**
  * Capes: cloth hung from a person's shoulders down their back, on its own bone (`BONE.cape`) so the
@@ -67,8 +68,18 @@ export function capePieces(spec: CapeSpec): FigurePiece[] {
   })
   outside.setAttribute('uv', new BufferAttribute(uv, 2))
   const pieces: FigurePiece[] = [{ geometry: outside, bone: BONE.cape, colour: spec.colour, ...(spec.shown ? { shown: spec.shown } : {}) }]
-  const lining = spec.lining !== undefined ? spec.lining : typeof spec.colour === 'string' ? spec.colour : shade(spec.colour)
+  const lining = liningOf(spec)
   if (lining === null) return pieces
+  pieces.push({ geometry: insideOf(outside), bone: BONE.cape, colour: lining, ...(spec.shown ? { shown: spec.shown } : {}) })
+  return pieces
+}
+
+/** A lining's colour (`CapeSpec.lining`): the outside's by default, a shade darker if that is a colour of its own. */
+export const liningOf = (spec: { readonly colour: Role | Rgb; readonly lining?: Role | Rgb | null }): Role | Rgb | null =>
+  spec.lining !== undefined ? spec.lining : typeof spec.colour === 'string' ? spec.colour : shade(spec.colour)
+
+/** The same surface wound the other way, its normals turned in: drawn from the other side. */
+export function insideOf(outside: BufferGeometry): BufferGeometry {
   const inside = outside.clone()
   const index = inside.index!
   for (let i = 0; i < index.count; i += 3) {
@@ -78,8 +89,7 @@ export function capePieces(spec: CapeSpec): FigurePiece[] {
   }
   const normal = inside.attributes.normal!
   for (let i = 0; i < normal.count; i++) normal.setXYZ(i, -normal.getX(i), -normal.getY(i), -normal.getZ(i))
-  pieces.push({ geometry: inside, bone: BONE.cape, colour: lining, ...(spec.shown ? { shown: spec.shown } : {}) })
-  return pieces
+  return inside
 }
 
 /** Points across and down a cape's lattice (`physics/cloth.ts`, which `art` may not import). */
@@ -161,14 +171,14 @@ export const CAPE_MARGIN = 0.04
  * exactly, as its triangles follow it, so it needs little: a cape's edge hangs 1 cm off a forearm at
  * rest, and the full margin swung it 6 cm out at the hem on a figure standing still.
  */
-const SWING_MARGIN = 0.01
+export const SWING_MARGIN = 0.01
 /** The body's middle line seen from above (z, metres): a cape is pushed straight out from it. */
 export const CAPE_AXIS_Z = -0.02
 /** Limb radii at a girth of 1, metres: `limbs.ts`'s, so the push and the lab's count agree. */
 const UPPER = 0.05
 const FIST = 0.05
-const THIGH = 0.085
-const SHIN = 0.058
+export const THIGH = 0.085
+export const SHIN = 0.058
 /** The torso's half-breadth at the shoulders and its half-depth at a build of 1, for the back. */
 const BACK_X = 0.178
 const BACK_Z = 0.126
@@ -307,12 +317,6 @@ export interface CapeWearer {
  * to 1 a gale, gustiness 0 steady (a still stage) to 1 squally.
  */
 export type CapeWind = readonly [number, number, number, number]
-
-/**
- * The gusts at a place and time: the ground cover's (`ground-cover.ts`). About -1.5 to 1.5. Capes
- * read the shared field instead (`gustOf`, `wind.ts`).
- */
-export const gustAt = (x: number, z: number, time: number): number => Math.sin(time * 1.7 + x * 9 + z * 7) + 0.5 * Math.sin(time * 3.9 + x * 23 - z * 17)
 
 /** The wind's push on `a`'s cape now (1 a gale's steady push), its gust read `lag` seconds early: `metre` is world units a metre. */
 export function capePush(a: Pick<CapeWearer, 'x' | 'z'>, time: number, wind: CapeWind, metre: number, lag: number): number {
@@ -481,14 +485,16 @@ export const CAPE_VERTEX: Hook = {
   }
   // The angle a column hanging from H down t must swing out (toward d, about the line through H along
   // e) to pass outside a capsule from a to b of radius r: at each of ${SWING_SAMPLES} points along it, the column
-  // must stand r out from it. Columns round the body from a point swing as much, then less.
-  float capeSwing(vec3 H, vec3 t, vec3 d, vec3 a, vec3 b, float r) {
+  // must stand r out from it. Columns round the body from a point swing as much, then less. With
+  // spread, each column stands that share further out than the limb's far side, so the flat faces
+  // between columns clear it too (a hem's, hem.ts; a cape's is 0).
+  float capeSwing(vec3 H, vec3 t, vec3 d, vec3 a, vec3 b, float r, float spread) {
     float angle = 0.0;
     for (int i = 0; i < ${SWING_SAMPLES}; i++) {
       vec3 at = mix(a, b, float(i) / ${f(SWING_SAMPLES - 1)});
       float s = dot(at - H, t);
       if (s < ${f(SWING_NEAR[0])}) continue;
-      float need = dot(at - (H + t * s), d) + r;
+      float need = dot(at - (H + t * s), d) + r + (at.x * d.x + (at.z - ${f(CAPE_AXIS_Z)}) * d.z + r) * spread;
       if (need <= 0.0) continue;
       vec2 from = vec2(at.x, at.z - ${f(CAPE_AXIS_Z)});
       float far = max(length(from), 1e-5);
@@ -643,7 +649,7 @@ export const CAPE_VERTEX: Hook = {
       // start at the elbows. Once it swings, a local cape has no row near them but its hem's. They come
       // in over a little swing, not at once, so a light gusty wind does not snap the edges.
       float arms = simulated ? 1.0 : smoothstep(${f(SWING_ARMS[0])}, ${f(SWING_ARMS[1])}, length(motion.xy + motion.zw) + abs(yaw));
-      for (int k = 0; k < 8; k++) angle = max(angle, (k == 0 || k == 2 ? arms : 1.0) * capeSwing(H, t, d, ca[k], cb[k], cr[k] + ${f(SWING_MARGIN)}));
+      for (int k = 0; k < 8; k++) angle = max(angle, (k == 0 || k == 2 ? arms : 1.0) * capeSwing(H, t, d, ca[k], cb[k], cr[k] + ${f(SWING_MARGIN)}, 0.0));
       float cs = cos(angle), sn = sin(angle);
       vec3 r = q - H;
       float a = dot(r, d), b = r.y;
@@ -670,10 +676,11 @@ export const CAPE_VERTEX: Hook = {
   }`,
 }
 
-const dot = (x: readonly number[], y: readonly number[]) => x[0]! * y[0]! + x[1]! * y[1]! + x[2]! * y[2]!
+// The CPU twin's helpers, shared with the hems' (`hem.ts`); not in the layer's index.
+export const dot = (x: readonly number[], y: readonly number[]) => x[0]! * y[0]! + x[1]! * y[1]! + x[2]! * y[2]!
 
 /** How far along `d` a point must move to leave a capsule: `capeExit` in `CAPE_VERTEX`. */
-function exitCapsule(q: Vec3, d: Vec3, a: Vec3, b: Vec3, r: number): number {
+export function exitCapsule(q: Vec3, d: Vec3, a: Vec3, b: Vec3, r: number): number {
   const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]] as const
   const len2 = Math.max(dot(ab, ab), 1e-8)
   const h = Math.min(1, Math.max(0, dot([q[0] - a[0], q[1] - a[1], q[2] - a[2]], ab) / len2))
@@ -697,21 +704,21 @@ function exitBack(q: Vec3, d: Vec3, rx: number, rz: number): number {
   return (-b + Math.sqrt(Math.max(0, b * b - 4 * a * c))) / (2 * a)
 }
 
-const smoothstep = (a: number, b: number, v: number) => {
+export const smoothstep = (a: number, b: number, v: number) => {
   const t = Math.min(1, Math.max(0, (v - a) / (b - a)))
   return t * t * (3 - 2 * t)
 }
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
 
 /** `capeSwing` in `CAPE_VERTEX`. */
-function swingFor(H: Vec3, t: Vec3, d: Vec3, a: Vec3, b: Vec3, r: number): number {
+export function swingFor(H: Vec3, t: Vec3, d: Vec3, a: Vec3, b: Vec3, r: number, spread = 0): number {
   let angle = 0
   for (let i = 0; i < SWING_SAMPLES; i++) {
     const k = i / (SWING_SAMPLES - 1)
     const at = [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]
     const s = dot([at[0]! - H[0], at[1]! - H[1], at[2]! - H[2]], t)
     if (s < SWING_NEAR[0]) continue
-    const need = dot([at[0]! - H[0] - t[0] * s, at[1]! - H[1] - t[1] * s, at[2]! - H[2] - t[2] * s], d) + r
+    const need = dot([at[0]! - H[0] - t[0] * s, at[1]! - H[1] - t[1] * s, at[2]! - H[2] - t[2] * s], d) + r + (at[0]! * d[0] + (at[2]! - CAPE_AXIS_Z) * d[2] + r) * spread
     if (need <= 0) continue
     const fx = at[0]!
     const fz = at[2]! - CAPE_AXIS_Z
@@ -723,9 +730,9 @@ function swingFor(H: Vec3, t: Vec3, d: Vec3, a: Vec3, b: Vec3, r: number): numbe
   return angle
 }
 
-const cross = (a: readonly number[], b: readonly number[]): Vec3 => [a[1]! * b[2]! - a[2]! * b[1]!, a[2]! * b[0]! - a[0]! * b[2]!, a[0]! * b[1]! - a[1]! * b[0]!]
+export const cross = (a: readonly number[], b: readonly number[]): Vec3 => [a[1]! * b[2]! - a[2]! * b[1]!, a[2]! * b[0]! - a[0]! * b[2]!, a[0]! * b[1]! - a[1]! * b[0]!]
 /** `v` turned by `angle` about the unit axis `k` (Rodrigues). */
-const turn = (v: readonly number[], k: Vec3, angle: number): Vec3 => {
+export const turn = (v: readonly number[], k: Vec3, angle: number): Vec3 => {
   const c = Math.cos(angle)
   const s = Math.sin(angle)
   const kv = cross(k, v)
@@ -733,7 +740,7 @@ const turn = (v: readonly number[], k: Vec3, angle: number): Vec3 => {
   return [v[0]! * c + kv[0] * s + k[0] * along, v[1]! * c + kv[1] * s + k[1] * along, v[2]! * c + kv[2] * s + k[2] * along]
 }
 /** The outward direction from the body's middle line through a point, and the ring's tangent there. */
-const outward = (q: Vec3): { d: Vec3; e: Vec3 } => {
+export const outward = (q: Vec3): { d: Vec3; e: Vec3 } => {
   const out = Math.hypot(q[0], q[2] - CAPE_AXIS_Z) || 1e-5
   const d: Vec3 = [q[0] / out, 0, (q[2] - CAPE_AXIS_Z) / out]
   return { d, e: [-d[2], 0, d[0]] }
