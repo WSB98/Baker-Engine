@@ -259,8 +259,8 @@ function actPose(g: Gait, time: number): ActPose {
     const arm = 0.6 * crumple + 0.25 * struck
     Object.assign(p, {
       knees: 1.2 * crumple + (0.15 + 0.7 * up) * down, legs: 0.35 * up * down, bend: 0.25 * crumple - 0.12 * struck,
-      raiseR: arm + down * mix(0.05, 2.5, outR), elbowR: 0.3 + down * mix(0, -0.05, outR), inR: down * mix(0.1, -0.45, outR),
-      raiseL: arm + down * mix(2.5, 0.05, outR), elbowL: 0.3 + down * mix(-0.05, 0, outR), inL: down * mix(-0.45, 0.1, outR),
+      raiseR: arm + down * mix(0.05, 2.7, outR), elbowR: 0.3 + down * mix(-0.3, 0.14, outR), inR: down * mix(0.1, -0.45, outR),
+      raiseL: arm + down * mix(2.7, 0.05, outR), elbowL: 0.3 + down * mix(0.14, -0.3, outR), inL: down * mix(-0.45, 0.1, outR),
       free: 0,
     })
   } else if (what === 17 || what === 18) {

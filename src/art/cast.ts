@@ -184,6 +184,17 @@ const poseOf = (hook: string) => /* glsl */ `
   mat3 R = mat3(1.0);
   mat3 T = mat3(1.0);
   int bone = int(aBone + 0.5);
+  // A pole drawn two ways (FigurePiece.stance): its rest stance's bend share rides in aBend.y as 2
+  // more, its levelled stance (held, so all of it turns with the forearm) as 4. The levelled one is
+  // drawn in the fighting acts (thrust, fall, guard, reel), the rest one in every other.
+  float share = aBend.y;
+  float stance = 0.0;
+  if (aBend.y > 1.5) {
+    stance = aBend.y > 3.5 ? 2.0 : 1.0;
+    share = stance > 1.5 ? 1.0 : aBend.y - 2.0;
+  }
+  int acting = int(act.x + 0.5);
+  float fighting = gait.w < 0.5 && (acting == 13 || acting == 16 || acting == 17 || acting == 18) ? 1.0 : 0.0;
   float sink = 0.0;
   // The bend at the limb's knee or elbow, radians: positive takes what is below it back.
   float flex = 0.0;
@@ -342,8 +353,11 @@ const poseOf = (hook: string) => /* glsl */ `
       float down = smoothstep(0.5, 1.0, k);
       knees = 1.2 * crumple + (0.15 + 0.7 * up) * down; legs = 0.35 * up * down; sink = 0.3 * crumple;
       bend = 0.25 * crumple - 0.12 * struck;
-      raiseR = 0.6 * crumple + 0.25 * struck + down * mix(0.05, 2.5, outR); elbowR = 0.3 + down * mix(0.0, -0.05, outR); inR = down * mix(0.1, -0.45, outR);
-      raiseL = 0.6 * crumple + 0.25 * struck + down * mix(2.5, 0.05, outR); elbowL = 0.3 + down * mix(-0.05, 0.0, outR); inL = down * mix(-0.45, 0.1, outR);
+      // Lying on the back, an arm whose upper arm and forearm come to a half turn (2.7 and 0.44) lies
+      // flat beyond the head, and one straight down the side (0.05, its elbow straightened) flat along
+      // it: what is in the hand lies on the ground with it.
+      raiseR = 0.6 * crumple + 0.25 * struck + down * mix(0.05, 2.7, outR); elbowR = 0.3 + down * mix(-0.3, 0.14, outR); inR = down * mix(0.1, -0.45, outR);
+      raiseL = 0.6 * crumple + 0.25 * struck + down * mix(2.7, 0.05, outR); elbowL = 0.3 + down * mix(0.14, -0.3, outR); inL = down * mix(-0.45, 0.1, outR);
       nod = 0.2 * crumple - 0.15 * down - 0.35 * struck; yaw += mix(-0.5, 0.5, outR) * down;
       lie = 1.5707963 * smoothstep(0.15, 0.85, k); free = 0.0;
     } else if (what == 17 || what == 18) {
@@ -422,9 +436,9 @@ const poseOf = (hook: string) => /* glsl */ `
     else if (bone == 6) R = rotY(0.3 * sin(uTime * 0.8 + act.y + gait.y * 0.5));
     else if (bone == 7 || bone == 8) R = rotZ((bone == 7 ? 1.0 : -1.0) * 0.08 * sin(uTime * 0.7 + act.y));
   }
-  if (aBend.y > 0.0 && flex != 0.0) {
+  if (share > 0.0 && flex != 0.0) {
     vec3 joint = vec3(0.0, aBend.x, aBend.z);
-    mat3 F = rotX(flex * aBend.y);
+    mat3 F = rotX(flex * share);
     p = F * (p - joint) + joint;
     n = F * n;
   }
@@ -445,6 +459,7 @@ const poseOf = (hook: string) => /* glsl */ `
     p.y += 0.14 * lie / 1.5707963;
   }
   if (aShow > 0.5 && (int(act.z + 0.5) & int(aShow + 0.5)) == 0) p = vec3(0.0);
+  if (stance > 0.5 && abs(stance - 1.0 - fighting) > 0.5) p = vec3(0.0);
   float c = cos(place.w), s = sin(place.w);
   mat3 H = mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c);
   p = place.xyz + H * (p * gait.x);

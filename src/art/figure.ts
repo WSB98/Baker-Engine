@@ -112,6 +112,13 @@ export interface FigurePiece {
   readonly bend?: number | readonly [height: number, depth: number]
   /** Held in the hand: all of it turns with the forearm, however far it reaches above the elbow (a haft, a shield). */
   readonly held?: boolean
+  /**
+   * A pole drawn two ways, as two pieces: `rest` as it is carried (upright beside the body, say), drawn
+   * in every act but the fighting ones (thrust, fall, guard, reel); `levelled`, built along the hanging
+   * forearm with its point down, held, so the raised forearm of a fighting act carries its point
+   * forward, drawn only in those acts. A spear's point would go back over the shoulder otherwise.
+   */
+  readonly stance?: 'rest' | 'levelled'
   /** Faceted: each face shaded flat, as a carved face is. Default smooth. */
   readonly flat?: boolean
   /** Shown only while the figure's `show` mask has this bit (a load picked up, a drawn blade). 0 is always. */
@@ -632,7 +639,9 @@ export function template(pieces: readonly FigurePiece[]): Template {
         t.bend[(v + i) * 3 + 1] = uv.getY(i)
       } else if (joint !== undefined) {
         t.bend[(v + i) * 3] = joint
-        t.bend[(v + i) * 3 + 1] = piece.held ? 1 : smooth(joint + BEND_BAND, joint - BEND_BAND, pos.getY(i))
+        // A pole's stance rides on its share (the cast's shader reads it back): levelled 4, rest 2 more.
+        const share = piece.held || piece.stance === 'levelled' ? 1 : smooth(joint + BEND_BAND, joint - BEND_BAND, pos.getY(i))
+        t.bend[(v + i) * 3 + 1] = piece.stance === 'levelled' ? 4 : piece.stance === 'rest' ? share + 2 : share
         t.bend[(v + i) * 3 + 2] = depth
       }
       t.role[v + i] = role
