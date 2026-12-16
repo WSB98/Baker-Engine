@@ -171,11 +171,29 @@ describe('Crowd', () => {
     for (const g of gives) for (const v of g) expect(Math.abs(v.side)).toBeLessThanOrEqual(0.2 + 1e-12)
   })
 
-  test('a stall starts the crowd afresh at now, with no give', () => {
+  test('a stall skips the steps missed, and each walker carries its give over it: nobody jumps', () => {
     const crowd = new Crowd(SCALE)
     const walkers = [new Walker(1, { x: 0, z: 0, heading: 0, pace: 1.5 }), new Walker(2, { x: 0, z: 12, heading: Math.PI, pace: 1.5 })]
     for (let f = 0; f <= 180; f++) crowd.advance(f / 60, walkers, sample, OPEN)
+    const before = { ...crowd.giveAt(walkers[0]!, 3, { side: 0, turn: 0, delay: 0, pace: 1 }) }
+    expect(Math.abs(before.side)).toBeGreaterThan(0.05)
+    const tests = crowd.tests
     crowd.advance(100, walkers, sample, OPEN)
-    expect(crowd.giveAt(walkers[0]!, 100, { side: 0, turn: 0, delay: 0, pace: 1 }).delay).toBe(0)
+    // Only the steps due at 100 s run (`AHEAD` and the one before), not the 97 s missed.
+    expect(crowd.tests).toBeLessThanOrEqual(4 * Math.max(1, tests))
+    const after = crowd.giveAt(walkers[0]!, 100, { side: 0, turn: 0, delay: 0, pace: 1 })
+    expect(Math.abs(after.side - before.side)).toBeLessThan(SCALE.slide * (4 / 30))
+    expect(Math.abs(after.delay - before.delay)).toBeLessThan(4 / 30)
+  })
+
+  test('a walker away from the list for a while comes back with the give it had', () => {
+    const crowd = new Crowd(SCALE)
+    const a = new Walker(1, { x: 0, z: 0, heading: 0, pace: 1.5 })
+    const b = new Walker(2, { x: 0, z: 12, heading: Math.PI, pace: 1.5 })
+    for (let f = 0; f <= 180; f++) crowd.advance(f / 60, [a, b], sample, OPEN)
+    const side = crowd.giveAt(a, 3, { side: 0, turn: 0, delay: 0, pace: 1 }).side
+    for (let f = 181; f <= 300; f++) crowd.advance(f / 60, [b], sample, OPEN)
+    crowd.advance(301 / 60, [a, b], sample, OPEN)
+    expect(crowd.giveAt(a, 301 / 60, { side: 0, turn: 0, delay: 0, pace: 1 }).side).toBeCloseTo(side, 1)
   })
 })

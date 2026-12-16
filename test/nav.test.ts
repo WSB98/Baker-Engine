@@ -58,6 +58,81 @@ describe('Route', () => {
   test('an ellipse loop is about its perimeter long', () => {
     expect(ellipseLoop(0, 0, 10, 10, 64).length).toBeCloseTo(2 * Math.PI * 10, 0)
   })
+
+  // A right angle, a slant, a short leg and a turn straight back, open and as a loop.
+  const zigzag = [{ x: 0, z: 0 }, { x: 10, z: 0 }, { x: 10, z: 6 }, { x: 13, z: 9 }, { x: 13, z: 9.8 }, { x: 13, z: 4 }]
+  const off = new Route(zigzag, false, 2)
+  const on = new Route(zigzag, false, 2, true)
+  const loop = new Route(zigzag, true, 2, true)
+  const sharp = (d: number) => {
+    // The polyline by hand: where an unrounded route must be.
+    let left = d
+    for (let i = 1; i < zigzag.length; i++) {
+      const a = zigzag[i - 1]!
+      const b = zigzag[i]!
+      const leg = Math.hypot(b.x - a.x, b.z - a.z)
+      if (left <= leg) return { x: a.x + ((b.x - a.x) * left) / leg, z: a.z + ((b.z - a.z) * left) / leg }
+      left -= leg
+    }
+    return zigzag[zigzag.length - 1]!
+  }
+
+  /** Two headings apart, the short way round (a heading may come a whole turn on from its leg's). */
+  const apart = (a: number, b: number) => Math.atan2(Math.sin(a - b), Math.cos(a - b))
+
+  test('unrounded, the default, keeps to the sharp polyline', () => {
+    for (let d = 0; d <= off.length; d += 0.05) {
+      const p = off.at(d)
+      expect(p.x).toBeCloseTo(sharp(d).x, 9)
+      expect(p.z).toBeCloseTo(sharp(d).z, 9)
+      expect(new Route(zigzag, false, 2, false).at(d)).toEqual(p)
+    }
+  })
+
+  test('rounded, it keeps to the legs away from corners and cuts a right angle by 0.35 of its span', () => {
+    expect(on.length).toBe(off.length)
+    expect(on.at(5)).toEqual(off.at(5))
+    expect(on.at(0)).toEqual(off.at(0))
+    expect(on.at(on.length)).toEqual(off.at(on.length))
+    // The right angle at (10, 0), 10 along: its middle is inside the point by 2·√2/4.
+    const mid = on.at(10)
+    expect(Math.hypot(mid.x - 10, mid.z)).toBeCloseTo((2 * Math.SQRT2) / 4, 9)
+    expect(mid.heading).toBeCloseTo(Math.PI / 4, 9)
+  })
+
+  test('a check rounds only the corners it allows, given the curve the corner would take', () => {
+    const asked: string[] = []
+    const some = new Route(zigzag, false, 2, (from, at, to) => {
+      const near = (v: number) => (Math.abs(v) < 1e-9 ? 0 : v).toFixed(2)
+      asked.push(`${near(from.x)},${near(from.z)} ${at.x},${at.z} ${near(to.x)},${near(to.z)}`)
+      return at.x === 10 && at.z === 0
+    })
+    expect(asked).toHaveLength(zigzag.length - 2)
+    expect(asked[0]).toBe('8.00,0.00 10,0 10.00,2.00')
+    expect(some.at(10)).toEqual(on.at(10))
+    // The slant at (10, 6), 16 along, is left sharp.
+    expect(some.at(16)).toEqual(off.at(16))
+  })
+
+  test('rounded, place and heading run on unbroken and the heading is the way it moves', () => {
+    // The turn straight back (0.4 either side of 21.04 along) eases its heading on the spot, as do
+    // the loop's corners past 120 degrees.
+    const back = 10 + 6 + Math.hypot(3, 3) + 0.8
+    for (const route of [on, loop]) {
+      const step = 0.002
+      let last = route.at(0)
+      for (let d = step; d <= route.length; d += step) {
+        const p = route.at(d)
+        expect(Number.isFinite(p.heading)).toBe(true)
+        const moved = Math.hypot(p.x - last.x, p.z - last.z)
+        expect(moved).toBeLessThanOrEqual(step * 1.0001)
+        expect(Math.abs(apart(p.heading, last.heading))).toBeLessThan(0.05)
+        // Facing where it goes.
+        if (route === on && Math.abs(d - back) > 0.4 + step) expect(Math.abs(apart(Math.atan2(p.x - last.x, p.z - last.z), p.heading))).toBeLessThan(0.01)
+        last = p
+      }
+    }
+  })
 })
 
 describe('hopPose', () => {

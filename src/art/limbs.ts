@@ -212,40 +212,78 @@ function actPose(g: Gait, time: number): ActPose {
     const snap = smoothstep(0.6, 0.66, k) * (1 - smoothstep(0.72, 1, k))
     Object.assign(p, { bend: -0.05 * build + 0.16 * snap, raiseR: 0.9 * snap, elbowR: 1.7 * snap, inR: 0.45 * snap, elbowL: 0.12, free: 0 })
   } else if (what === 13) {
-    const k = fract(b * 0.8)
+    // The crouch's sink (the hips lowered so the feet stay planted) comes after the limbs, as in the shader.
+    const s = b * (0.72 + 0.18 * fract(g.beat * 0.618))
+    const k = fract(s)
+    const aim = fract((s - k) * 0.618 + g.beat * 0.37)
     const draw = smoothstep(0, 0.55, k) * (1 - smoothstep(0.55, 0.65, k))
     const drive = smoothstep(0.55, 0.65, k) * (1 - smoothstep(0.8, 1, k))
-    Object.assign(p, { raiseR: 0.35 - 0.45 * draw + 1.15 * drive, elbowR: 0.9 + 0.7 * draw - 0.8 * drive, inR: 0.15, raiseL: 0.5, elbowL: 0.95, inL: 0.3, bend: 0.04 - 0.04 * draw + 0.14 * drive, free: 0 })
+    const crouch = 0.25 + 0.3 * drive
+    Object.assign(p, {
+      raiseR: 0.35 - 0.45 * draw + (0.95 + 0.4 * aim) * drive, elbowR: 0.9 + 0.7 * draw - 0.8 * drive, inR: 0.15,
+      raiseL: 0.5 + 0.2 * drive, elbowL: 0.95 - 0.2 * drive, inL: 0.3,
+      legs: 0.5 * crouch, knees: crouch, bend: 0.06 - 0.06 * draw + 0.18 * drive, free: 0,
+    })
   } else if (what === 14) {
     const k = fract(b * 0.6)
-    const draw = smoothstep(0.1, 0.5, k) * (1 - smoothstep(0.75, 0.8, k))
+    const reach = smoothstep(0, 0.08, k) * (1 - smoothstep(0.12, 0.22, k))
+    const draw = smoothstep(0.25, 0.55, k) * (1 - smoothstep(0.75, 0.8, k))
     const loose = smoothstep(0.75, 0.8, k) * (1 - smoothstep(0.85, 1, k))
-    Object.assign(p, { raiseL: 1.5, elbowL: 0.05, inL: 0.2, raiseR: 1.45 - 0.25 * loose, elbowR: 0.3 + 2 * draw + 1.6 * loose, inR: 0.3, free: 0 })
+    Object.assign(p, {
+      raiseL: 1.5 - 0.15 * loose, elbowL: 0.05, inL: 0.2,
+      raiseR: 1.45 - 1.75 * reach - 0.25 * loose, elbowR: 0.3 + 0.4 * reach + 2 * draw + 1.6 * loose, inR: 0.3 - 0.6 * reach,
+      legs: 0.1, knees: 0.2, bend: -0.02, lean: -0.03, free: 0,
+    })
   } else if (what === 15) {
     const k = fract(b * 0.7)
-    const gather = smoothstep(0, 0.4, k) * (1 - smoothstep(0.55, 0.65, k))
-    const thrown = smoothstep(0.6, 0.7, k) * (1 - smoothstep(0.85, 1, k))
-    const raise = 0.3 + 0.4 * gather + 1.05 * thrown
-    const elbow = 0.4 + 0.9 * gather - 0.35 * thrown
-    const turnIn = 0.5 * gather + 0.05 * thrown
-    Object.assign(p, { raiseR: raise, raiseL: raise, elbowR: elbow, elbowL: elbow, inR: turnIn, inL: turnIn, bend: -0.04 * gather + 0.1 * thrown, free: 0 })
+    const gather = smoothstep(0, 0.3, k) * (1 - smoothstep(0.35, 0.5, k))
+    const lift = smoothstep(0.35, 0.5, k) * (1 - smoothstep(0.58, 0.64, k))
+    const thrown = smoothstep(0.6, 0.68, k) * (1 - smoothstep(0.85, 1, k))
+    const crouch = 0.3 * gather
+    const raise = 0.3 + 0.4 * gather + 1.1 * lift + 1.1 * thrown
+    const elbow = 0.4 + 0.9 * gather + 0.9 * lift - 0.35 * thrown
+    const turnIn = 0.5 * gather + 0.3 * lift - 0.25 * thrown
+    Object.assign(p, {
+      raiseR: raise, raiseL: raise, elbowR: elbow, elbowL: elbow, inR: turnIn, inL: turnIn,
+      legs: 0.5 * crouch, knees: crouch, bend: 0.05 * gather - 0.1 * lift + 0.14 * thrown, free: 0,
+    })
   } else if (what === 16) {
     // The figure's turn over onto its back and the hips' sink come after the limbs, as in the shader.
     const k = Math.min(1, Math.max(0, b / 0.9))
-    const crumple = smoothstep(0, 0.35, k) * (1 - smoothstep(0.5, 1, k))
+    const v = fract(g.beat * 0.618)
+    const outR = v < 0.5 ? 0 : 1
+    const up = fract(v * 2)
+    const struck = smoothstep(0, 0.08, k) * (1 - smoothstep(0.08, 0.3, k))
+    const crumple = smoothstep(0.05, 0.35, k) * (1 - smoothstep(0.5, 1, k))
     const down = smoothstep(0.5, 1, k)
-    const raise = 0.6 * crumple - 0.1 * down
-    Object.assign(p, { knees: 1.2 * crumple + 0.15 * down, bend: 0.25 * crumple, raiseR: raise, raiseL: raise, elbowR: 0.3, elbowL: 0.3, inR: -0.25 * down, inL: -0.25 * down, free: 0 })
-  } else if (what === 17) {
-    Object.assign(p, { raiseL: 0.75, elbowL: 1.2, inL: 0.45, raiseR: 0.55, elbowR: 1, inR: 0.1, bend: 0.12 + 0.015 * Math.sin(b * 1.3), free: 0 })
-  } else if (what === 18) {
-    const k = Math.min(1, Math.max(0, b / 0.62))
-    const hit = smoothstep(0, 0.2, k) * (1 - smoothstep(0.2, 1, k))
+    const arm = 0.6 * crumple + 0.25 * struck
     Object.assign(p, {
-      raiseL: 0.75 - 0.3 * hit, elbowL: 1.2 - 0.5 * hit, inL: 0.45 - 0.35 * hit,
-      raiseR: 0.55 + 0.3 * hit, elbowR: 1 - 0.4 * hit, inR: 0.1 - 0.3 * hit,
-      bend: 0.12 - 0.25 * hit, knees: 0.3 * hit, free: 0,
+      knees: 1.2 * crumple + (0.15 + 0.7 * up) * down, legs: 0.35 * up * down, bend: 0.25 * crumple - 0.12 * struck,
+      raiseR: arm + down * mix(0.05, 2.5, outR), elbowR: 0.3 + down * mix(0, -0.05, outR), inR: down * mix(0.1, -0.45, outR),
+      raiseL: arm + down * mix(2.5, 0.05, outR), elbowL: 0.3 + down * mix(-0.05, 0, outR), inL: down * mix(-0.45, 0.1, outR),
+      free: 0,
     })
+  } else if (what === 17 || what === 18) {
+    const r = 0.85 + 0.3 * fract(g.beat * 0.618)
+    const f = fract(b * 0.33 * r + 0.5)
+    const feint = smoothstep(0, 0.06, f) * (1 - smoothstep(0.06, 0.16, f))
+    const crouch = 0.3 + 0.05 * Math.sin(b * 2.4 * r)
+    Object.assign(p, {
+      raiseL: 0.75, elbowL: 1.2, inL: 0.45, raiseR: 0.55 + 0.45 * feint, elbowR: 1 - 0.5 * feint, inR: 0.1,
+      legs: 0.5 * crouch, knees: crouch, bend: 0.12 + 0.015 * Math.sin(b * 1.3) + 0.06 * feint, lean: 0.04 * Math.sin(b * 0.9 * r), free: 0,
+    })
+    if (what === 18) {
+      const k = Math.min(1, Math.max(0, b / 0.62))
+      const hit = smoothstep(0, 0.2, k) * (1 - smoothstep(0.2, 1, k))
+      p.raiseL -= 0.3 * hit
+      p.elbowL -= 0.5 * hit
+      p.inL -= 0.35 * hit
+      p.raiseR += 0.3 * hit
+      p.elbowR -= 0.4 * hit
+      p.inR -= 0.3 * hit
+      p.bend -= 0.25 * hit
+      p.knees += 0.3 * hit
+    }
   }
   return p
 }

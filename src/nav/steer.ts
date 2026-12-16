@@ -57,7 +57,7 @@ export interface SteerScale {
 const RING = 4
 /** Steps run ahead of now. */
 const AHEAD = 2
-/** More than this many steps behind (a stall, a hidden tab), the crowd starts afresh at now. */
+/** More than this many steps behind (a stall, a hidden tab), the crowd skips to now, each walker keeping its give. */
 const MOST_BEHIND = 8
 /**
  * Under these a give is no give: snapped to zero, so the closed form is drawn exactly. Aside, a share
@@ -143,9 +143,10 @@ export class Steerer {
     this.keep(k)
   }
 
-  /** Holds the give it had through steps up to `k` it missed (it was not in the crowd's list). */
+  /** Holds the give it had through steps up to `k` it missed (not in the crowd's list, or a stall). */
   catchUpTo(k: number): void {
-    for (let i = this.last + 1; i <= k; i++) this.keep(i)
+    // Only the last `RING` are kept: hours away write four.
+    for (let i = Math.max(this.last + 1, k - RING + 1); i <= k; i++) this.keep(i)
   }
 
   /** Records the give stepped at `k`. */
@@ -184,8 +185,9 @@ export class Crowd {
 
   /**
    * Runs the steps due by clock time `now` (and `AHEAD` more) for `walkers`. A walker new to the
-   * list starts with no give; one missing from it keeps the give it had. Call it from the game's
-   * fixed step; calling it again at the same `now` runs nothing.
+   * list starts with no give; one missing from it, or the whole crowd over a stall, keeps the give it
+   * had, and the steps after work it off, so nobody jumps. Call it from the game's fixed step;
+   * calling it again at the same `now` runs nothing.
    */
   advance(now: number, walkers: readonly Steerer[], sample: Sample, room: Room): void {
     const { step } = this.scale
@@ -193,7 +195,8 @@ export class Crowd {
     this.tests = 0
     if (this.last < 0 || target - this.last > MOST_BEHIND || target < this.last - RING) this.last = target - AHEAD - 1
     for (const w of walkers) {
-      if (w.last < 0 || w.last < this.last - RING + 1 || w.last > this.last) w.reset(this.last)
+      // Given a step after the crowd's: the clock went back, and that give is for a time not yet come.
+      if (w.last < 0 || w.last > this.last) w.reset(this.last)
       else w.catchUpTo(this.last)
     }
     while (this.last < target) this.stepOnce(++this.last, walkers, sample, room)

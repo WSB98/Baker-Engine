@@ -74,6 +74,29 @@ describe("a battle's acts (Ensonya's step 6, 2026-12-15)", () => {
     })
   })
 
+  test('each thrust is high or low, and the fallen lie in more than one way (2026-12-17)', () => {
+    const at = (act: number, beat: number, t: number) => actPoseOf({ phase: 0, stride: 0, armR: 0, armL: 0, turn: 0, act, beat, hip: 0.86 }, t)
+    // One fighter's thrusts over 8 s: the arm's height at each drive, to 0.05 rad.
+    const thrust = ACTS.indexOf('thrust')
+    const peaks: number[] = []
+    let last = 0
+    for (let t = 0; t <= 8; t += 0.01) {
+      const r = at(thrust, 2.3, t).raiseR
+      if (r < last && last > 1.1 && !peaks.some((p) => Math.abs(p - last) < 0.05)) peaks.push(last)
+      last = r
+    }
+    expect(peaks.length).toBeGreaterThanOrEqual(3)
+    // Lying, by the moment each fell: an arm flung out to either side, knees drawn up or the legs out.
+    const fall = ACTS.indexOf('fall')
+    const ways = new Set<string>()
+    for (let i = 0; i < 12; i++) {
+      const beat = -3.1 * i
+      const p = at(fall, beat, 2 - beat)
+      ways.add(`${p.inR < 0 ? 'right' : 'left'} out, ${p.knees > 0.5 ? 'knees up' : 'legs out'}`)
+    }
+    expect(ways.size).toBeGreaterThanOrEqual(3)
+  })
+
   test('the fallen crumple, then lie still: from 0.9 s on the pose no longer moves', () => {
     const fall = ACTS.indexOf('fall')
     const at = (t: number) => actPoseOf({ phase: 0, stride: 0, armR: 0, armL: 0, turn: 0, act: fall, beat: -5, hip: 0.86 }, t)

@@ -315,11 +315,35 @@ Done is decided by these, not by judgment:
   times it). Nothing Baker had changed: two lines in `nav/index.ts`. Tests: `test/steer.test.ts`
   (13: alone exact, head on, crossing, overtaking, two ways meeting at a slant, someone standing,
   following with no room, a wait at most `delay`, who waits by rank, the same at 60 and 150 frames
-  a second, smooth frame to frame, walls held, a stall starting afresh). Gates (2026-12-16 05:38 to 05:41,
+  a second, smooth frame to frame, walls held, a stall starting afresh; since, a stall keeps the
+  give, below). Gates (2026-12-16 05:38 to 05:41,
   every tree as it stood): Baker typecheck clean, 42 files 435 tests; Ensonya typecheck clean, 80
   files 1068 tests; Churn typecheck clean, 32 files 481 tests; Wave Dash typecheck clean, 22 files
   173 tests. In Ensonya's build the steering sits in the townsfolk's own chunk, not the first
   download.
+
+- **2026-12-16 (`Crowd`: a stall keeps each walker's give).** A review of the night's first build
+  found `Crowd.advance` reset every walker's give to 0 after a stall of 8 steps (a shader compiling
+  is enough), so someone held back jumped up to 3.6 m, and a walker missing from the list for 4
+  steps reset too. Now the crowd skips the missed steps and every walker keeps the give it had,
+  which the next steps work off; only a walker new to the crowd (or one given a step after the
+  crowd's, the clock gone back) starts at 0. `catchUpTo` writes at most the ring's four steps
+  however long the gap. Tests: a stall carries the give over; a walker back after 2 s keeps its
+  side. Only Ensonya uses `Crowd`.
+
+- **2026-12-16 (`Route` gains `round`: an option on an existing export, default off).** A route's
+  heading turned across `corner` either side of each point while its position kept to the sharp
+  polyline, so a walker turned early and slid sideways round every corner (Ensonya's crowd lab: a
+  body 12.8 degrees off the way it moved at the 95th percentile at its busiest street). `round` puts
+  the position on a quadratic curve over the same span, with the corner's point as its control, and
+  the heading on the curve's direction (eased on the spot past a 120 degree turn, where the curve
+  turns right back). It may be a check given each corner's curve, so a game rounds only those off its
+  walls (Ensonya's street paths are pulled straight past wall ends, and the curve inside one cut 5 cm
+  into the wall: its soak test). Off, `at` is unchanged to the bit (`test/nav.test.ts`), so Churn,
+  Wave Dash and every other `Route` keep their sharp corners; Ensonya's walkers turn it on (12.8 to
+  4.5 degrees). The distance `at` takes still counts along the legs, so a steady mover goes round a
+  little slower (0.71 of its pace at a right angle's middle). Asked first by the lead on the night of
+  2026-12-16 and listed for the owner's morning.
 
 - **2026-12-16 (`nav` roads: gates and widened roads, two optional fields on existing types):** for
   Ensonya RTS, whose places' streets now meet the trails at their gates (its

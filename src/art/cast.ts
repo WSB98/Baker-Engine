@@ -287,54 +287,88 @@ const poseOf = (hook: string) => /* glsl */ `
       raiseR = 0.9 * snap; elbowR = 1.7 * snap; inR = 0.45 * snap;
       elbowL = 0.12; free = 0.0;
     } else if (what == 13) {
-      // Drawn back over half a second (the elbow folded, the hand at the hip), driven out straight in
-      // a tenth, and back; the off arm holds a shield or the haft before the body.
-      float k = fract(b * 0.8);
+      // Drawn back (the elbow folded, the hand at the hip), driven out straight with a lunge, and back.
+      // Each figure at its own pace (1.1 to 1.4 s a thrust) and each thrust high or low, stepping by the
+      // golden ratio, so a rank never thrusts as one; the off arm brings its shield or the haft forward
+      // with the blow. A crouch: the thighs forward by half the knees' bend and the hips
+      // lowered by as much as that shortens the legs, so the feet stay planted.
+      float r = 0.72 + 0.18 * fract(act.y * 0.618), s = b * r, k = fract(s);
+      float aim = fract((s - k) * 0.618 + act.y * 0.37);
       float draw = smoothstep(0.0, 0.55, k) * (1.0 - smoothstep(0.55, 0.65, k));
       float drive = smoothstep(0.55, 0.65, k) * (1.0 - smoothstep(0.8, 1.0, k));
-      raiseR = 0.35 - 0.45 * draw + 1.15 * drive; elbowR = 0.9 + 0.7 * draw - 0.8 * drive; inR = 0.15;
-      raiseL = 0.5; elbowL = 0.95; inL = 0.3;
-      bend = 0.04 - 0.04 * draw + 0.14 * drive; nod = 0.12; free = 0.0;
+      float crouch = 0.25 + 0.3 * drive;
+      raiseR = 0.35 - 0.45 * draw + (0.95 + 0.4 * aim) * drive; elbowR = 0.9 + 0.7 * draw - 0.8 * drive; inR = 0.15;
+      raiseL = 0.5 + 0.2 * drive; elbowL = 0.95 - 0.2 * drive; inL = 0.3;
+      legs = 0.5 * crouch; knees = crouch; sink = act.w * (1.0 - cos(0.5 * crouch));
+      bend = 0.06 - 0.06 * draw + 0.18 * drive; nod = 0.12 - 0.08 * drive; free = 0.0;
     } else if (what == 14) {
-      // The bow arm out level; the string hand drawn from the bow to the cheek, held, loosed back past it.
+      // Each shot (1.7 s): the string hand back to the quiver at the hip for an arrow and up to the bow
+      // to nock it; drawn to the cheek and held; loosed back past it, the bow arm dipping after the
+      // shot. Knees a little bent, the weight back.
       float k = fract(b * 0.6);
-      float draw = smoothstep(0.1, 0.5, k) * (1.0 - smoothstep(0.75, 0.8, k));
+      float reach = smoothstep(0.0, 0.08, k) * (1.0 - smoothstep(0.12, 0.22, k));
+      float draw = smoothstep(0.25, 0.55, k) * (1.0 - smoothstep(0.75, 0.8, k));
       float loose = smoothstep(0.75, 0.8, k) * (1.0 - smoothstep(0.85, 1.0, k));
-      raiseL = 1.5; elbowL = 0.05; inL = 0.2;
-      raiseR = 1.45 - 0.25 * loose; elbowR = 0.3 + 2.0 * draw + 1.6 * loose; inR = 0.3;
-      yaw += 0.15; nod = -0.05; free = 0.0;
+      raiseL = 1.5 - 0.15 * loose; elbowL = 0.05; inL = 0.2;
+      raiseR = 1.45 - 1.75 * reach - 0.25 * loose; elbowR = 0.3 + 0.4 * reach + 2.0 * draw + 1.6 * loose; inR = 0.3 - 0.6 * reach;
+      legs = 0.1; knees = 0.2; sink = act.w * (1.0 - cos(0.1));
+      yaw += 0.15; nod = -0.05 + 0.1 * reach; bend = -0.02; lean = -0.03; free = 0.0;
     } else if (what == 15) {
-      // Hands gathered before the chest, then thrown out forward, open, and down again.
+      // Each casting (1.4 s): the hands gathered before the chest, the head bowed and the knees bent;
+      // raised to the face as the body straightens and leans back; thrown out forward and apart, open,
+      // the body following; then down again.
       float k = fract(b * 0.7);
-      float gather = smoothstep(0.0, 0.4, k) * (1.0 - smoothstep(0.55, 0.65, k));
-      float thrown = smoothstep(0.6, 0.7, k) * (1.0 - smoothstep(0.85, 1.0, k));
-      raiseR = 0.3 + 0.4 * gather + 1.05 * thrown; raiseL = raiseR;
-      elbowR = 0.4 + 0.9 * gather - 0.35 * thrown; elbowL = elbowR;
-      inR = 0.5 * gather + 0.05 * thrown; inL = inR;
-      nod = 0.15 * gather - 0.1 * thrown; bend = -0.04 * gather + 0.1 * thrown; free = 0.0;
+      float gather = smoothstep(0.0, 0.3, k) * (1.0 - smoothstep(0.35, 0.5, k));
+      float lift = smoothstep(0.35, 0.5, k) * (1.0 - smoothstep(0.58, 0.64, k));
+      float thrown = smoothstep(0.6, 0.68, k) * (1.0 - smoothstep(0.85, 1.0, k));
+      float crouch = 0.3 * gather;
+      raiseR = 0.3 + 0.4 * gather + 1.1 * lift + 1.1 * thrown; raiseL = raiseR;
+      elbowR = 0.4 + 0.9 * gather + 0.9 * lift - 0.35 * thrown; elbowL = elbowR;
+      inR = 0.5 * gather + 0.3 * lift - 0.25 * thrown; inL = inR;
+      legs = 0.5 * crouch; knees = crouch; sink = act.w * (1.0 - cos(0.5 * crouch));
+      nod = 0.25 * gather - 0.2 * lift - 0.05 * thrown; bend = 0.05 * gather - 0.1 * lift + 0.14 * thrown; free = 0.0;
     } else if (what == 16) {
-      // From the moment it falls (b = 0): the knees give and the body doubles over, then it goes over
-      // backward and lies on the ground, arms out, the head to one side. It never stands again.
+      // From the moment it falls (b = 0): struck back, the head snapping back; the knees give and the
+      // body doubles over; then it goes over backward and lies on the ground. Lying, by the figure (its
+      // beat, the moment it fell): one arm flung back over the head onto the ground and angled out (the
+      // shoulder has no swing out to the side, so a raise past straight up is how an arm lies out), the
+      // other along the body, the head turned to the flung arm's side, the knees drawn up or the legs
+      // out. It never stands again.
       float k = clamp(b / 0.9, 0.0, 1.0);
-      float crumple = smoothstep(0.0, 0.35, k) * (1.0 - smoothstep(0.5, 1.0, k));
+      float v = fract(act.y * 0.618);
+      float outR = v < 0.5 ? 0.0 : 1.0, up = fract(v * 2.0);
+      float struck = smoothstep(0.0, 0.08, k) * (1.0 - smoothstep(0.08, 0.3, k));
+      float crumple = smoothstep(0.05, 0.35, k) * (1.0 - smoothstep(0.5, 1.0, k));
       float down = smoothstep(0.5, 1.0, k);
-      knees = 1.2 * crumple + 0.15 * down; sink = 0.3 * crumple; bend = 0.25 * crumple;
-      raiseR = 0.6 * crumple - 0.1 * down; raiseL = raiseR; elbowR = 0.3; elbowL = 0.3;
-      inR = -0.25 * down; inL = inR; nod = 0.2 * crumple - 0.15 * down; yaw += 0.5 * down;
+      knees = 1.2 * crumple + (0.15 + 0.7 * up) * down; legs = 0.35 * up * down; sink = 0.3 * crumple;
+      bend = 0.25 * crumple - 0.12 * struck;
+      raiseR = 0.6 * crumple + 0.25 * struck + down * mix(0.05, 2.5, outR); elbowR = 0.3 + down * mix(0.0, -0.05, outR); inR = down * mix(0.1, -0.45, outR);
+      raiseL = 0.6 * crumple + 0.25 * struck + down * mix(2.5, 0.05, outR); elbowL = 0.3 + down * mix(-0.05, 0.0, outR); inL = down * mix(-0.45, 0.1, outR);
+      nod = 0.2 * crumple - 0.15 * down - 0.35 * struck; yaw += mix(-0.5, 0.5, outR) * down;
       lie = 1.5707963 * smoothstep(0.15, 0.85, k); free = 0.0;
-    } else if (what == 17) {
-      // Ready: the off arm across the body, the weapon arm low and forward, leaning in, watching.
+    } else if (what == 17 || what == 18) {
+      // Ready: the off arm across the body, the weapon arm low and forward, crouched (as the thrust's)
+      // and leaning in, up on the feet, the weight moving side to side, watching; now and then (every
+      // 2.6 to 3.4 s by the figure) a feint with the weapon.
+      float r = 0.85 + 0.3 * fract(act.y * 0.618);
+      float f = fract(b * 0.33 * r + 0.5);
+      float feint = smoothstep(0.0, 0.06, f) * (1.0 - smoothstep(0.06, 0.16, f));
+      float crouch = 0.3 + 0.05 * sin(b * 2.4 * r);
       raiseL = 0.75; elbowL = 1.2; inL = 0.45;
-      raiseR = 0.55; elbowR = 1.0; inR = 0.1;
-      bend = 0.12 + 0.015 * sin(b * 1.3); nod = 0.05; yaw += 0.15 * sin(b * 0.35); free = 0.0;
-    } else if (what == 18) {
-      // Struck (from b = 0): jolted back in an eighth of a second, the head snapping back, the guard
-      // thrown open and the knees giving a little; then back into the guard over half a second.
-      float k = clamp(b / 0.62, 0.0, 1.0);
-      float hit = smoothstep(0.0, 0.2, k) * (1.0 - smoothstep(0.2, 1.0, k));
-      raiseL = 0.75 - 0.3 * hit; elbowL = 1.2 - 0.5 * hit; inL = 0.45 - 0.35 * hit;
-      raiseR = 0.55 + 0.3 * hit; elbowR = 1.0 - 0.4 * hit; inR = 0.1 - 0.3 * hit;
-      bend = 0.12 - 0.25 * hit; nod = 0.05 - 0.4 * hit; knees = 0.3 * hit; free = 0.0;
+      raiseR = 0.55 + 0.45 * feint; elbowR = 1.0 - 0.5 * feint; inR = 0.1;
+      legs = 0.5 * crouch; knees = crouch; sink = act.w * (1.0 - cos(0.5 * crouch));
+      bend = 0.12 + 0.015 * sin(b * 1.3) + 0.06 * feint; lean = 0.04 * sin(b * 0.9 * r);
+      nod = 0.05; yaw += 0.15 * sin(b * 0.35); free = 0.0;
+      if (what == 18) {
+        // Struck (from b = 0): jolted back in an eighth of a second, the head snapping back, the guard
+        // thrown open and the knees giving a little; then back into the guard over half a second. The
+        // feint's clock starts half a cycle on, so none comes with the blow.
+        float k = clamp(b / 0.62, 0.0, 1.0);
+        float hit = smoothstep(0.0, 0.2, k) * (1.0 - smoothstep(0.2, 1.0, k));
+        raiseL -= 0.3 * hit; elbowL -= 0.5 * hit; inL -= 0.35 * hit;
+        raiseR += 0.3 * hit; elbowR -= 0.4 * hit; inR -= 0.3 * hit;
+        bend -= 0.25 * hit; nod -= 0.4 * hit; knees += 0.3 * hit;
+      }
     }
     // Walking, the arms bend a little at the elbow, more as each comes forward.
     float walk = gait.z * free;

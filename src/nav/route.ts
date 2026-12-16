@@ -16,6 +16,14 @@ export interface RoutePoint {
  * The path itself has corners, but the heading doesn't snap at them: it turns across `corner` units
  * either side of each one (less where a leg is short), so a walker, a duck or a towed banner swings
  * round instead of jumping to the next leg's direction.
+ *
+ * With `round`, the position rounds the corner too, over the same span: a curve from `corner` before
+ * the point to `corner` after it, cutting inside the point by up to 0.35 `corner` (at a right angle),
+ * and the heading is the curve's own direction, so a body faces the way it moves all round. Without
+ * it the position keeps to the sharp polyline while the heading swings early, and a body slides
+ * sideways across the span. The distance `at` takes still counts along the legs, so a mover at a
+ * steady pace goes round a little slower than it walks (0.71 of it at a right angle's middle), and
+ * the corner is the same for any frame.
  */
 export class Route {
   readonly length: number
@@ -24,6 +32,8 @@ export class Route {
   /** Each leg's heading, and how far either side of each point its turn spreads. */
   private readonly headings: Float64Array
   private readonly turns: Float64Array
+  /** Whether the corner at the start of each leg is rounded (`round`). */
+  private readonly rounds: Uint8Array
 
   constructor(
     readonly points: readonly Point2[],
@@ -31,6 +41,12 @@ export class Route {
     readonly closed = false,
     /** How far either side of a corner its turn spreads, in the route's units. Default 1 (a metre, in a park). */
     corner = 1,
+    /**
+     * Round the position over each corner's span as well as the heading: every corner, or those a
+     * check allows, given the curve's start, the corner's point (the curve's control) and its end (a
+     * game keeps a curve off its walls). Default off: the sharp polyline.
+     */
+    round: boolean | ((from: Point2, at: Point2, to: Point2) => boolean) = false,
   ) {
     if (points.length < 2) throw new Error('A route needs at least two points')
     const ring = closed ? [...points, points[0]!] : points
@@ -50,6 +66,18 @@ export class Route {
       const prev = i > 0 ? i - 1 : closed ? legs - 1 : -1
       this.turns[i] = prev < 0 ? 0 : Math.min(corner, leg(prev) / 2, leg(i) / 2)
     }
+    this.rounds = new Uint8Array(legs)
+    if (round === false) return
+    for (let i = 0; i < legs; i++) {
+      const r = this.turns[i]!
+      if (r <= 0) continue
+      const at = ring[i]!
+      const from = this.headings[(i - 1 + legs) % legs]!
+      const to = this.headings[i]!
+      const start = { x: at.x - r * Math.sin(from), z: at.z - r * Math.cos(from) }
+      const end = { x: at.x + r * Math.sin(to), z: at.z + r * Math.cos(to) }
+      this.rounds[i] = round === true || round(start, at, end) ? 1 : 0
+    }
   }
 
   /** Where the route is `d` along it. Written into `out` when given, so a mover sampled every frame allocates nothing. */
@@ -62,10 +90,61 @@ export class Route {
     const b = ring[i]!
     const span = this.marks[i]! - this.marks[i - 1]!
     const k = span > 0 ? (s - this.marks[i - 1]!) / span : 0
+    const into = s - this.marks[i - 1]!
+    const left = this.marks[i]! - s
+    if (this.rounded(i - 1, into, left, out)) return out
     out.x = a.x + (b.x - a.x) * k
     out.z = a.z + (b.z - a.z) * k
-    out.heading = this.heading(i - 1, s - this.marks[i - 1]!, this.marks[i]! - s)
+    out.heading = this.heading(i - 1, into, left)
     return out
+  }
+
+  /**
+   * Within a corner's span of leg `leg`, writes the rounded place and heading and says so. The curve
+   * is a quadratic one with the corner's point as its control: it leaves the leg before along its line
+   * and joins the next along its line, so place and heading run on into the straight unbroken.
+   */
+  private rounded(leg: number, into: number, left: number, out: { x: number; z: number; heading: number }): boolean {
+    const legs = this.headings.length
+    const start = this.turns[leg]!
+    const next = (leg + 1) % legs
+    const end = leg + 1 < legs || this.closed ? this.turns[next]! : 0
+    let at: Point2
+    let from: number
+    let to: number
+    let r: number
+    let u: number
+    if (into < start) {
+      if (!this.rounds[leg]) return false
+      at = this.ring[leg]!
+      from = this.headings[(leg - 1 + legs) % legs]!
+      to = this.headings[leg]!
+      r = start
+      u = (into + start) / (2 * start)
+    } else if (left < end) {
+      if (!this.rounds[next]) return false
+      at = this.ring[leg + 1]!
+      from = this.headings[leg]!
+      to = this.headings[next]!
+      r = end
+      u = (end - left) / (2 * end)
+    } else return false
+    const ix = Math.sin(from)
+    const iz = Math.cos(from)
+    const ox = Math.sin(to)
+    const oz = Math.cos(to)
+    // From `at - r·in` through control `at` to `at + r·out`, written about `at`.
+    const v = 1 - u
+    out.x = at.x + r * (u * u * ox - v * v * ix)
+    out.z = at.z + r * (u * u * oz - v * v * iz)
+    // The curve's direction. Past a turn of 120 degrees it swings faster than a body can at the curve's
+    // middle (all at once, turning right back), where the mover is nearly still (half its pace or less):
+    // there it turns on the spot, as without `round`.
+    const tx = v * ix + u * ox
+    const tz = v * iz + u * oz
+    const sharp = Math.abs(nearestAngle(from, to) - from) > SHARP
+    out.heading = sharp ? turn(from, to, u) : nearestAngle(from, Math.atan2(tx, tz))
+    return true
   }
 
   /** Leg `leg`'s heading `into` units along it (`left` before its end), turned toward its neighbours near a corner. */
@@ -85,6 +164,9 @@ export class Route {
     return own
   }
 }
+
+/** A rounded corner's turn past which its heading eases instead of following the curve (radians). */
+const SHARP = (2 * Math.PI) / 3
 
 /** Partway (0 to 1, eased) round the short way from one heading to another. */
 const turn = (from: number, to: number, k: number): number => from + (nearestAngle(from, to) - from) * smoothstep(k)
