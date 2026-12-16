@@ -276,6 +276,17 @@ Done is decided by these, not by judgment:
 
 ## Decisions log
 
+- **2026-12-15 (`Cast` gives its fragment hook the show bits: a change, approved by the owner):**
+  the cast's vertex stage passes two flat varyings to the fragment stage: `vFigureShow`, the
+  figure's `Actor.show` (row 3's z, already read for the pieces), and `vPieceShow`, the vertex's
+  own `aShow` (the bit its piece is shown under, 0 for always). A game's `CastOptions.fragment` can
+  then tell what a figure carries and which piece a pixel is on. Ensonya RTS keeps a figure under an
+  open umbrella dry while the canopy takes the rain (its
+  `docs/research/2026-12-15-weather-and-life.md`, section 3.3); the piece's bit is needed because
+  no rest-pose height parts the canopy from the head across builds. No new attribute, texel or
+  draw; a hook that leaves them unread compiles them away, so Churn's and Wave Dash's figures draw
+  as before.
+
 - **2026-12-15 (`audio` gains the radio: an addition):** `radio.ts` (`Radio`, `fileDeck`, the `Deck`
   and `Track` shapes), from Churn's radio with Spellbox's scripted triggers as `hold`, for Ensonya
   RTS's music (its `docs/research/2026-12-15-code-music.md`). A track opens a `Deck`, so music can
@@ -287,7 +298,9 @@ Done is decided by these, not by judgment:
   Later the same day, on the owner's word, the radio gained modes (`RadioMode`, `setMode`,
   `setPlaylist`): `auto` plays the list the game gives for its state, `own` the player's ticks,
   `scenes` only what a hold plays. The radio was hours old and had one user, so its own shapes
-  (`RadioState`, `RadioOptions`) grew a `mode` field; 27 radio tests.
+  (`RadioState`, `RadioOptions`) grew a `mode` field; 27 radio tests. Then `RadioState.seen`, when
+  Ensonya added two battle songs: without it a reserved track added after a player's first visit
+  landed in their own rotation, since their save had never ticked it out. 30 radio tests.
 - **2026-12-15 (a ruler's cameo: a change to `art` asked and approved by the owner, and additions):**
   Ensonya RTS's information UI (its `docs/research/2026-12-15-information-ui.md`, decision 2a).
   Changed: `ACTS` gained `scratch` and `sneeze`, appended so every stored index keeps its act, with

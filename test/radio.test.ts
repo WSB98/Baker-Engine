@@ -215,6 +215,35 @@ describe('Radio', () => {
   })
 })
 
+describe('Radio saves', () => {
+  const store = new Map<string, string>()
+  beforeEach(() => {
+    store.clear()
+    vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) })
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  test('a reserved track the game adds later starts out of a saved rotation, and one the player ticked in stays in', () => {
+    store.set('test-radio', JSON.stringify({ off: [], seen: ['a', 'battle'] }))
+    const { radio } = radioOf(['a', 'battle', 'siege', 'tune'], { reserved: ['battle', 'siege'] })
+    expect(['a', 'battle', 'siege', 'tune'].map((k) => radio.inRotation(k))).toEqual([true, true, false, true])
+    expect(radio.state.seen).toEqual(['a', 'battle', 'siege', 'tune'])
+  })
+
+  test('a save from before tracks were remembered knows its reserved tracks by what it has out', () => {
+    store.set('test-radio', JSON.stringify({ off: ['battle'] }))
+    const { radio } = radioOf(['a', 'battle', 'siege'], { reserved: ['battle', 'siege'] })
+    expect(radio.state.off).toEqual(['battle', 'siege'])
+  })
+
+  test('a new player starts with every reserved track out, and nothing written until they change something', () => {
+    const { radio } = radioOf(['a', 'battle'], { reserved: ['battle'] })
+    expect(radio.state.off).toEqual(['battle'])
+    vi.advanceTimersByTime(5000)
+    expect(store.size).toBe(0)
+  })
+})
+
 describe('Radio modes', () => {
   test("auto plays the game's playlist, whatever the player ticked, and does not cut a track short when it changes", async () => {
     const { radio, decks } = radioOf(['day', 'night', 'battle'], { reserved: ['battle'], mode: 'auto' })

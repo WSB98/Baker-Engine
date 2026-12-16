@@ -55,6 +55,11 @@ export interface RadioState {
   readonly mode: RadioMode
   /** Tracks the player took out of their own rotation. */
   readonly off: readonly string[]
+  /**
+   * Every track this save has known. A reserved track the game adds later is new to it, so it
+   * starts out of rotation as it would for a new player, not in it because it was never ticked out.
+   */
+  readonly seen: readonly string[]
   /** Where the player's track was, seconds, so a reload carries on from there. */
   readonly at: number
   /** The music's level, 0..1. */
@@ -149,12 +154,15 @@ export class Radio {
     this.tracks = options.tracks
     this.random = options.random ?? Math.random
     const known = (key: unknown): key is string => typeof key === 'string' && this.tracks.some((t) => t.key === key)
+    const reserved = (options.reserved ?? []).filter(known)
+    const keys = this.tracks.map((t) => t.key)
     const defaults: RadioState = {
       on: true,
       track: null,
       shuffle: options.shuffle ?? false,
       mode: options.mode ?? 'own',
-      off: (options.reserved ?? []).filter(known),
+      off: reserved,
+      seen: keys,
       at: 0,
       level: options.level ?? 0.5,
     }
@@ -167,10 +175,18 @@ export class Radio {
         // Only tracks that still exist: a key left from an older track list once counted toward
         // "everything is off" and blocked taking a real track out (Churn).
         off: Array.isArray(s.off) ? s.off.filter(known) : undefined,
+        // A save from before `seen` was kept: it knew its reserved tracks only if it still has them out.
+        seen: Array.isArray(s.seen)
+          ? s.seen.filter((k): k is string => typeof k === 'string')
+          : Array.isArray(s.off)
+            ? keys.filter((k) => !reserved.includes(k) || (s.off as unknown[]).includes(k))
+            : undefined,
         at: typeof s.at === 'number' && s.at >= 0 ? s.at : undefined,
         level: pick.level(s.level),
       }),
     )
+    const fresh = reserved.filter((k) => !this.state.seen.includes(k))
+    if (fresh.length || keys.some((k) => !this.state.seen.includes(k))) this.stored.set({ off: [...new Set([...this.state.off, ...fresh])], seen: keys })
   }
 
   /**

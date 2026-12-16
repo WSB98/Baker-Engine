@@ -124,6 +124,8 @@ const HEAD = /* glsl */ `
   varying vec2 vPrint;
   varying float vCrest;
   flat varying float vFigureFade;
+  flat varying float vFigureShow;
+  flat varying float vPieceShow;
   mat3 rotX(float a) { float c = cos(a), s = sin(a); return mat3(1.0, 0.0, 0.0, 0.0, c, s, 0.0, -s, c); }
   mat3 rotY(float a) { float c = cos(a), s = sin(a); return mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c); }
   mat3 rotZ(float a) { float c = cos(a), s = sin(a); return mat3(c, s, 0.0, -s, c, 0.0, 0.0, 0.0, 1.0); }`
@@ -160,6 +162,8 @@ const poseOf = (hook: string) => /* glsl */ `
   vec4 more = texelFetch(uRows, ivec2(4, id), 0);
   vec4 cloth = texelFetch(uRows, ivec2(5, id), 0);
   vFigureFade = more.x;
+  vFigureShow = act.z;
+  vPieceShow = aShow;
   vec3 pivot = aPivot;
   float swing = sin(gait.y) * gait.z;
   mat3 R = mat3(1.0);
@@ -328,6 +332,10 @@ const PRINT_HEAD = /* glsl */ `
   varying vec2 vPrint;
   varying float vCrest;
   flat varying float vFigureFade;
+  // For a game's fragment hook: the figure's show bits (\`Actor.show\`), and the bit its piece is shown
+  // under (\`FigurePiece.shown\`, 0 for always), so what a figure carries can change how the rest looks.
+  flat varying float vFigureShow;
+  flat varying float vPieceShow;
   ${FIGURE_FADE_GLSL}`
 
 /**
@@ -357,7 +365,11 @@ export interface CastOptions {
    * `legs`, `knees`, and `cloth` (`Actor.cloth`). A cape's motion (`cape.ts`).
    */
   readonly vertex?: Hook
-  /** More to splice into the fragment stage (a game's lighting), and its uniforms (both stages'). */
+  /**
+   * More to splice into the fragment stage (a game's lighting), and its uniforms (both stages'). It can
+   * read `vFigureShow`, the figure's show bits (`Actor.show`), and `vPieceShow`, the bit its piece is
+   * shown under (`FigurePiece.shown`, 0 for always), both as floats.
+   */
   readonly fragment?: Hook
   readonly uniforms?: Readonly<Record<string, IUniform>>
   /**
