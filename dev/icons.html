@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Baker Engine: icons</title>
+    <style>
+      html, body { margin: 0; background: #1b1a18; color: #ece6d8; font: 13px/1.4 system-ui, sans-serif; }
+      header { position: sticky; top: 0; z-index: 1; display: flex; gap: 12px; align-items: center; padding: 12px 16px; background: #24221f; border-bottom: 1px solid #3a3631; }
+      header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+      #q { flex: 0 1 320px; font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid #4a453e; background: #151412; color: inherit; }
+      #count { color: #a39c8e; font-variant-numeric: tabular-nums; }
+      main { display: grid; grid-template-columns: 1fr 300px; gap: 16px; padding: 16px; }
+      #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; align-content: start; }
+      #grid button { display: grid; justify-items: center; gap: 6px; padding: 10px 4px 6px; border-radius: 8px; border: 1px solid #34312c; background: #24221f; color: #ece6d8; font: 11px/1.2 system-ui, sans-serif; cursor: pointer; overflow: hidden; }
+      #grid button:hover, #grid button[aria-pressed='true'] { border-color: #d9a441; color: #f2c46a; }
+      #grid button span { max-width: 100%; overflow-wrap: anywhere; color: #a39c8e; }
+      #grid button small { color: #7d776c; font-variant-numeric: tabular-nums; }
+      #more { grid-column: 1 / -1; font: inherit; padding: 8px; border-radius: 6px; border: 1px solid #4a453e; background: #24221f; color: inherit; cursor: pointer; }
+      aside { position: sticky; top: 72px; align-self: start; padding: 14px; border-radius: 10px; background: #24221f; border: 1px solid #3a3631; }
+      aside .big { color: #f2c46a; display: grid; place-items: center; padding: 8px 0 12px; }
+      aside dl { display: grid; grid-template-columns: 72px 1fr; gap: 4px 8px; margin: 0; }
+      aside dt { color: #a39c8e; }
+      aside dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+      aside a { color: #8fb3ff; }
+      aside p { color: #a39c8e; margin: 12px 0 0; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Icons</h1>
+      <input id="q" type="search" placeholder="Search: words in author/name, e.g. lorc crown" autocomplete="off" />
+      <span id="count">loading the pack</span>
+    </header>
+    <main>
+      <div id="grid"></div>
+      <aside id="detail"><p>Pick an icon to see its id, author, license and what it costs.</p></aside>
+    </main>
+    <script type="module" src="./icons.ts"></script>
+  </body>
+</html>

@@ -110,6 +110,7 @@ Arrows point from a layer to the layers that may use it. Each layer may import e
 | `scenes` | no (browser) | world, art, nav, physics, render, runtime, math, kernel | `three` | [modules/scenes.md](./modules/scenes.md) |
 | `fx` | no (browser) | render, runtime, math | `three` | [modules/fx.md](./modules/fx.md) |
 | `terrain` | yes | (none) | (none) | [modules/terrain.md](./modules/terrain.md) |
+| `icons` | yes, but `lit.ts` | (none) | `lit` (`lit.ts` only) | [modules/icons.md](./modules/icons.md) |
 
 **Pure** means: no DOM, no timers, no `Math.random`, no `Date`, no `performance`. A pure layer runs unchanged in a Worker, a Durable Object, Node and Vitest.
 
@@ -218,10 +219,17 @@ src/
     binding.ts           Binding (key, mouse, wheel, pad, padAxis), ActionMap, bindingLabel
     state.ts             InputState: the DOM-free state machine; held, latched presses, axis, stick, look, rebind
     input.ts             Input: InputState wired to the page; pointer lock, gamepad polling, isTextEntry
+  icons/                 PURE but lit.ts. Game icons (game-icons.net, CC BY 3.0) as path data; a game extracts its own.
+    icon.ts              IconId, IconSet, iconPath, iconSvg: an icon is one path on the 512 grid
+    authors.ts           ICON_AUTHORS (license per author), LEFT_OUT, creditsOf, creditLine
+    pack.ts              packIcons, unpackIcons, pathOfSvg, findIcons, idsIn: the packed set's format
+    lit.ts               baker-engine/icons/lit: iconTemplate, iconPathTemplate
+    game-icons.pack.gz   all 4,168 icons, 2.74 MB; read by tools/icons.ts and dev/icons.html, never by a game
 dev/                     dev pages that exercise layers in a real browser (index.html links them)
 test/                    Vitest: architecture, kernel (with the tally fixture game), math, dtrig, pixel, runtime, render, post,
                          audio, input, physics, collision, nav, world, loops
 tools/shot.ts            headless Chrome driver: steps, evals, screenshots
+tools/icons.ts           the icon set: pack and verify from a download, find, extract a game's picks
 tools/png.ts             PNG read and write, and image comparison, for visual regression (baker-engine/tools/png)
 ```
 
@@ -281,6 +289,18 @@ Done is decided by these, not by judgment:
 4. **A consumer still passes its own gates** when an engine change affects it (M1 onward): Churn's typecheck, tests and `npm run sim`.
 
 ## Decisions log
+
+- **2026-12-16 (`icons`, a new layer: an addition).** game-icons.net's library (4,168 icons, CC BY
+  3.0, two authors CC0) packed as one gzipped text file of path data, `src/icons/game-icons.pack.gz`
+  (2.74 MB), with a small pure API (`iconPath`, `iconSvg`, credits) and Lit templates on their own
+  subpath, `baker-engine/icons/lit`. A game never imports the pack: `tools/icons.ts extract` copies
+  the icons quoted in the game's own table into a module of its own, with their credits, so the game
+  ships only what it uses (a median icon is 616 bytes gzipped). Extracted from Wave Dash's
+  `tools/icons.ts` (the same copy step, its picks in the script) and Spellbox's catalog browser (now
+  `dev/icons.html`); its first user is Ensonya RTS. The folder `various-artists` (2 icons) is left
+  out: it names no author, so CC BY attribution would be impossible. No dependency added: gzip is
+  read by Node's `zlib` and the browser's `DecompressionStream`. Tests: `test/icons.test.ts`; the
+  whole set verified against the download byte for byte (`tools/icons.ts verify`).
 
 - **2026-12-16 (`art` a creature's head bends at its neck's end: a change to `art`, under the owner's
   answer for the night, agreed with Ensonya's art stream).** `FigurePiece.bend` may be

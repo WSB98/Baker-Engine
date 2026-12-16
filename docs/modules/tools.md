@@ -30,6 +30,7 @@ Each dev page exercises engine layers in a real browser, with URL presets so any
 | Page | Exercises |
 |---|---|
 | `dev/stage.html` | Stage, InstancedLayer (both modes), picking, the frozen clock, audio mixer. Presets `view=top`, `zoom`, `freeze`, `still`, `seed`, `capture`. See `modules/render.md`. |
+| `dev/icons.html` | The icon set: the whole pack unpacked in the browser, searched by words in `author/name`, each icon's author, license and bytes. Presets `q`, `id`. See `modules/icons.md`. |
 
 Conventions, carried from Churn:
 - Every page takes `?capture`, which makes the Stage keep its drawing buffer and mirror each frame into an `<img>`, because headless Chrome does not composite WebGL canvases into screenshots.

@@ -5,7 +5,9 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "types": ["node"]
+    "types": ["node"],
+    // tools/icons.ts loads src/icons/ files directly in Node, which needs the extension.
+    "allowImportingTsExtensions": true
   },
   "include": ["test", "tools", "vite.config.ts"]
 }

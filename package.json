@@ -21,6 +21,8 @@
     "./scenes": "./src/scenes/index.ts",
     "./fx": "./src/fx/index.ts",
     "./terrain": "./src/terrain/index.ts",
+    "./icons": "./src/icons/index.ts",
+    "./icons/lit": "./src/icons/lit.ts",
     "./tools/png": "./tools/png.ts"
   },
   "sideEffects": false,
@@ -30,7 +32,8 @@
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tsconfig.pure.json && tsc --noEmit -p tsconfig.node.json",
     "test": "vitest run",
     "test:watch": "vitest",
-    "shot": "node tools/shot.ts"
+    "shot": "node tools/shot.ts",
+    "icons": "node tools/icons.ts"
   },
   "peerDependencies": {
     "lit": "^3.3.3",
