@@ -294,6 +294,13 @@ Done is decided by these, not by judgment:
 
 ## Decisions log
 
+- **2026-12-17 (a walkway with a width: an addition).** Ensonya's humpback bridge is 4.3 m wide,
+  but a `Walkway` was its line, one cell wide, so its walkers went single file and met head on.
+  `Walkway` gains an optional `width`: the grid lays every cell whose middle lies within half of it
+  of the line as the walkway's too (`walkgrid.ts` `cellsAcross`), at the deck's height square across;
+  a route still crosses it end to end. Unset, nothing changes. Churn and Wave Dash use no walkways;
+  their gates were run (481 and 173 passed). `docs/modules/nav.md`; test in `test/walkgrid.test.ts`.
+
 - **2026-12-17 (wakes that bend with the course: two additions).** Ensonya RTS's ships drew their
   wakes as three straight lines turned about the hull, so a turning ship swung the whole wake round
   with it. Added: `physics/wake.ts` (`WakeTrail`, a ring of where the bow has been; `cuspOf` and

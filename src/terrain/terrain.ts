@@ -134,6 +134,15 @@ export type Stamp =
    * side, or switchbacks, climbs evenly however the ground under it lies.
    */
   | { readonly kind: 'ramp'; readonly path: readonly (readonly [number, number])[]; readonly width: number; readonly bank: number; readonly ends?: readonly [number, number] }
+  /**
+   * A road's bed, cut and filled: the land along a path, level across `width` and easing into the land
+   * over `bank`, at the land's own height along it (as the stamps before left it) wherever that is
+   * gentle enough, and eased where it is steeper than `most` (rise over run) by moving earth from the
+   * high side to the low, so a spur is cut and the neck beside it filled with what came out. Its two
+   * ends stay at the land's height, so the road meets the land; where they lie further apart in
+   * height than `most` allows, it runs at an even grade between them.
+   */
+  | { readonly kind: 'grade'; readonly path: readonly (readonly [number, number])[]; readonly width: number; readonly bank: number; readonly most: number }
 
 export interface TerrainSpec {
   /** The area covered, world units, centered on the origin. */
@@ -516,18 +525,42 @@ function ramp(t: { heights: Float32Array; nx: number; nz: number; spacing: numbe
   if (s.path.length < 2) return
   const core = Math.max(s.width / 2, spacing * 0.5)
   const reach = core + s.bank
-  // Distance along the path to each point.
-  const at = [0]
-  for (let k = 1; k < s.path.length; k++) {
-    const dx = s.path[k]![0] - s.path[k - 1]![0]
-    const dz = s.path[k]![1] - s.path[k - 1]![1]
-    at.push(at[k - 1]! + Math.sqrt(dx * dx + dz * dz))
-  }
+  const at = distancesAlong(s.path)
   const length = at[at.length - 1]!
   const ground = (p: readonly [number, number]) => bilinear(heights, nx, nz, (p[0] - x0) / spacing, (p[1] - z0) / spacing)
   const [from, to] = s.ends ?? [ground(s.path[0]!), ground(s.path[s.path.length - 1]!)]
-  const xs = s.path.map((p) => p[0])
-  const zs = s.path.map((p) => p[1])
+  nearPath(t, s.path, at, reach, (k, best, along) => {
+    const way = length > 0 ? from + ((to - from) * along) / length : from
+    heights[k] = heights[k]! + (way - heights[k]!) * (1 - smoothstep(core, reach, best)) * land[k]!
+  })
+}
+
+/** Distance along a path to each of its points. */
+function distancesAlong(path: readonly (readonly [number, number])[]): number[] {
+  const at = [0]
+  for (let k = 1; k < path.length; k++) {
+    const dx = path[k]![0] - path[k - 1]![0]
+    const dz = path[k]![1] - path[k - 1]![1]
+    at.push(at[k - 1]! + Math.sqrt(dx * dx + dz * dz))
+  }
+  return at
+}
+
+/**
+ * Calls `visit` with every sample within `reach` of a path (`at`, its distances along, from
+ * `distancesAlong`): the sample's index, its distance from the path, and how far along the path its
+ * nearest point lies. Where two legs pass near each other, the nearer holds the sample.
+ */
+function nearPath(
+  t: { nx: number; nz: number; spacing: number; x0: number; z0: number },
+  path: readonly (readonly [number, number])[],
+  at: readonly number[],
+  reach: number,
+  visit: (k: number, best: number, along: number) => void,
+): void {
+  const { nx, nz, spacing, x0, z0 } = t
+  const xs = path.map((p) => p[0])
+  const zs = path.map((p) => p[1])
   const i0 = Math.max(0, Math.floor((Math.min(...xs) - reach - x0) / spacing))
   const i1 = Math.min(nx - 1, Math.ceil((Math.max(...xs) + reach - x0) / spacing))
   const j0 = Math.max(0, Math.floor((Math.min(...zs) - reach - z0) / spacing))
@@ -539,9 +572,9 @@ function ramp(t: { heights: Float32Array; nx: number; nz: number; spacing: numbe
       // The nearest point of the path, and how far along it lies.
       let best = Infinity
       let along = 0
-      for (let k = 0; k + 1 < s.path.length; k++) {
-        const [ax, az] = s.path[k]!
-        const [bx, bz] = s.path[k + 1]!
+      for (let k = 0; k + 1 < path.length; k++) {
+        const [ax, az] = path[k]!
+        const [bx, bz] = path[k + 1]!
         const dx = bx - ax
         const dz = bz - az
         const l = dx * dx + dz * dz
@@ -553,11 +586,67 @@ function ramp(t: { heights: Float32Array; nx: number; nz: number; spacing: numbe
         if (d < best) [best, along] = [d, at[k]! + u * (at[k + 1]! - at[k]!)]
       }
       if (best > reach) continue
-      const k = j * nx + i
-      const way = length > 0 ? from + ((to - from) * along) / length : from
-      heights[k] = heights[k]! + (way - heights[k]!) * (1 - smoothstep(core, reach, best)) * land[k]!
+      visit(j * nx + i, best, along)
     }
   }
+}
+
+/**
+ * A road's bed (`Stamp` grade): the land's profile along the path, read every half sample, eased
+ * until no step of it is steeper than `most` by moving earth from the higher of the two points to
+ * the lower, half each, as thermal erosion does (so what a spur loses fills the neck beside it); the
+ * two ends are held and their neighbours take the whole move. The bed then draws every sample near
+ * the path to its height at the nearest point along it, as a ramp's does.
+ */
+function grade(t: { heights: Float32Array; nx: number; nz: number; spacing: number; x0: number; z0: number }, s: Extract<Stamp, { kind: 'grade' }>, land: Float32Array): void {
+  const { nx, nz, spacing, x0, z0, heights } = t
+  if (s.path.length < 2) return
+  const core = Math.max(s.width / 2, spacing * 0.5)
+  const reach = core + s.bank
+  const at = distancesAlong(s.path)
+  const length = at[at.length - 1]!
+  if (length <= 0) return
+  // The profile, at points along the path no more than half a sample apart.
+  const n = Math.max(2, Math.ceil(length / (spacing * 0.5)) + 1)
+  const run = length / (n - 1)
+  const bed = new Float64Array(n)
+  let leg = 0
+  for (let q = 0; q < n; q++) {
+    const d = q * run
+    while (leg < at.length - 2 && at[leg + 1]! < d) leg++
+    const span = at[leg + 1]! - at[leg]!
+    const u = span > 0 ? Math.min(1, (d - at[leg]!) / span) : 0
+    const [ax, az] = s.path[leg]!
+    const [bx, bz] = s.path[leg + 1]!
+    bed[q] = bilinear(heights, nx, nz, (ax + (bx - ax) * u - x0) / spacing, (az + (bz - az) * u - z0) / spacing)
+  }
+  // No grade gentler than the ends' own can join them: then the bed runs evenly between them.
+  const most = Math.max(s.most, Math.abs(bed[n - 1]! - bed[0]!) / length) * run
+  // Each pass eases every step too steep; a few hundred settle a road's worth of points to well under
+  // a millimetre of the limit, and the cap only guards a path thousands of points long.
+  for (let pass = 0; pass < 20 * n; pass++) {
+    let worst = 0
+    for (let q = 0; q + 1 < n; q++) {
+      const rise = bed[q + 1]! - bed[q]!
+      const over = Math.abs(rise) - most
+      if (over <= 0) continue
+      worst = Math.max(worst, over)
+      const move = Math.sign(rise) * over
+      if (q === 0) bed[q + 1] = bed[q + 1]! - move
+      else if (q + 1 === n - 1) bed[q] = bed[q]! + move
+      else {
+        bed[q] = bed[q]! + move / 2
+        bed[q + 1] = bed[q + 1]! - move / 2
+      }
+    }
+    if (worst < 1e-5) break
+  }
+  nearPath(t, s.path, at, reach, (k, best, along) => {
+    const f = Math.min(n - 1, along / run)
+    const q = Math.min(n - 2, Math.floor(f))
+    const way = bed[q]! + (bed[q + 1]! - bed[q]!) * (f - q)
+    heights[k] = heights[k]! + (way - heights[k]!) * (1 - smoothstep(core, reach, best)) * land[k]!
+  })
 }
 
 /**
@@ -908,6 +997,7 @@ export function generateTerrain(spec: TerrainSpec): Terrain {
     if (s.kind === 'carve') carve(grid, s, level, wet)
     else if (s.kind === 'scar' || s.kind === 'rim') pathStamp(grid, s, land, seed, digs)
     else if (s.kind === 'ramp') ramp(grid, s, land)
+    else if (s.kind === 'grade') grade(grid, s, land)
     else applyStamp(grid, s, land, seed, digs)
   }
   if (spec.erosion) {

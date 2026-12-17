@@ -82,6 +82,39 @@ describe('roads', () => {
     for (const [, y, z] of over.points) if (z > 14.6 && z < 15.4) expect(y).toBeCloseTo(bridge.y)
   })
 
+  test('with banks, a bridge spans a cut valley from top to top, and the road no longer drops to the water', () => {
+    // Land 0.63 up and a river 1 wide at z 15 in a valley cut 0.6 either side of it, its banks climbing
+    // from the water at a grade of 1, under the roads' cliff of 1.1.
+    const nx = 201
+    const nz = 101
+    const spacing = 0.3
+    const heights = new Float32Array(nx * nz)
+    for (let j = 0; j < nz; j++) {
+      const d = Math.abs(j * spacing - 15)
+      for (let i = 0; i < nx; i++) heights[j * nx + i] = d <= 0.5 ? -0.4 : Math.min(0.63, 0.03 + (d - 0.5))
+    }
+    const land: HeightField = { nx, nz, spacing, x0: 0, z0: 0, heights, seaLevel: 0 }
+    const heightAt = heightOf(land)
+    const sites = SITES.slice(0, 2)
+    /** The bridge, and the lowest the route over it goes in the valley. */
+    const crossing = (spec: RoadSpec) => {
+      const { bridges, routes } = roadNetwork(land, sites, spec, heightAt)
+      expect(bridges).toHaveLength(1)
+      let lowest = Infinity
+      for (const { points } of routes) for (const [, y, z] of points) if (Math.abs(z - 15) < 0.8) lowest = Math.min(lowest, y)
+      return { bridge: bridges[0]!, lowest }
+    }
+    const plain = crossing(SPEC)
+    const banked = crossing({ ...SPEC, banks: { reach: 0.8, grade: 0.5 } })
+    const length = (b: typeof plain.bridge) => Math.hypot(b.to[0] - b.from[0], b.to[1] - b.from[1])
+    expect(length(banked.bridge)).toBeGreaterThan(length(plain.bridge) + 0.4)
+    // Plain, the road goes down one bank to a deck near the water and up the other; banked, the deck
+    // stands up the banks and the road's lowest point over the valley is the deck.
+    expect(plain.lowest).toBeLessThan(0.2)
+    expect(banked.bridge.y).toBeGreaterThan(plain.bridge.y + 0.25)
+    expect(banked.lowest).toBeGreaterThan(banked.bridge.y - 0.1)
+  })
+
   test('deep water stops a road: no bridge, and nothing reaches across', () => {
     const { roads, bridges } = roadNetwork(landWith(-3), SITES, SPEC, heightOf(landWith(-3)))
     expect(bridges).toHaveLength(0)

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { distanceInside, fbm, generateTerrain, gradient, heightAt, ridged, terraced, type Rain, type Recipe, type TerrainSpec } from '../src/terrain'
+import { distanceInside, fbm, generateTerrain, gradient, heightAt, ridged, terraced, type Rain, type Recipe, type Stamp, type TerrainSpec } from '../src/terrain'
 // Moved from Ensonya RTS with the layer (2026-12-13); its first game's canon land is pinned there.
 
 const SEA = 0
@@ -274,6 +274,69 @@ describe('terrain', () => {
       expect(heightAt(cut, -6, -4)).toBeCloseTo(0.5, 1)
       expect(heightAt(cut, 0, -4)).toBeCloseTo(1.1, 1)
       expect(heightAt(cut, 6, -4)).toBeCloseTo(1.7, 1)
+    })
+
+    test('builds the land it built before its walk along the path was shared with road beds (2026-12-17)', () => {
+      // Heights read from the code before the change. Checked then: both builds equal sample for sample
+      // on these two and a straight ramp with ends.
+      const plateau = { kind: 'plateau' as const, x: 0, z: 0, radius: 4, edge: 2, raise: 2.5 }
+      const path = Array.from({ length: 13 }, (_, k): [number, number] => {
+        const a = -Math.PI / 2 + (k / 12) * Math.PI
+        const r = 7 - (k / 12) * 4
+        return [r * Math.cos(a), r * Math.sin(a)]
+      })
+      const wound = generateTerrain(spec({ stamps: [plateau, { kind: 'ramp', path, width: 0.8, bank: 0.6 }] }))
+      const before = [0.464025, 0.738768, 1.002792, 1.259481, 1.496472, 1.720069, 1.932189, 2.128045, 2.318911, 2.494168, 2.653756, 2.800862, 2.937378]
+      path.forEach(([x, z], k) => expect(heightAt(wound, x, z)).toBeCloseTo(before[k]!, 5))
+      const legs = generateTerrain(spec({ stamps: [{ kind: 'ramp', path: [[-12, 5], [-2, 6], [10, 2], [14, -8]], width: 0.5, bank: 1, ends: [0.2, 2.4] }] }))
+      const at: [number, number, number][] = [[-7, 5.5, 0.530298], [-2, 6, 0.860597], [4, 4, 1.276322], [10, 2, 1.692046], [12, -3, 2.046023], [14, -8, 2.4]]
+      for (const [x, z, y] of at) expect(heightAt(legs, x, z)).toBeCloseTo(y, 5)
+    })
+  })
+
+  describe('road beds', () => {
+    // Level land 0.5 up, a spur heaped across the road's line and a neck dug across it beyond.
+    const level = (stamps: readonly Stamp[]) => generateTerrain(spec({ recipes: [WATER, FLAT], classAt: () => 1, stamps }))
+    const spur = { kind: 'rim' as const, path: [[-2, -2], [-2, 6]] as [number, number][], width: 0.4, bank: 1, height: 1 }
+    const neck = { kind: 'scar' as const, path: [[2, -2], [2, 6]] as [number, number][], width: 0.2, bank: 0.8, depth: 0.6 }
+    const path: [number, number][] = [[-7, 2], [7, 2]]
+
+    test('cuts a spur and fills the neck beside it, until no stretch is steeper than its most', () => {
+      const bare = level([spur, neck])
+      const bed = level([spur, neck, { kind: 'grade', path, width: 0.6, bank: 0.6, most: 0.15 }])
+      expect(heightAt(bare, -2, 2) - heightAt(bare, 2, 2)).toBeGreaterThan(1.2)
+      expect(heightAt(bed, -2, 2)).toBeLessThan(heightAt(bare, -2, 2) - 0.3)
+      expect(heightAt(bed, 2, 2)).toBeGreaterThan(heightAt(bare, 2, 2) + 0.3)
+      // Steps of a sample along it, at most the limit and what samples 0.5 apart can't draw.
+      for (let x = -7; x < 7; x += 0.5) expect(Math.abs(heightAt(bed, x + 0.5, 2) - heightAt(bed, x, 2)) / 0.5).toBeLessThan(0.2)
+      // Its ends stay on the land, and level across.
+      expect(heightAt(bed, -7, 2)).toBeCloseTo(heightAt(bare, -7, 2), 2)
+      expect(heightAt(bed, 7, 2)).toBeCloseTo(heightAt(bare, 7, 2), 2)
+      expect(Math.abs(heightAt(bed, 1, 2.2) - heightAt(bed, 1, 1.8))).toBeLessThan(0.02)
+      // What came off the spur went into the neck: along the road the earth moved nets out to little.
+      let moved = 0
+      let net = 0
+      for (let x = -7; x <= 7; x += 0.25) {
+        const d = heightAt(bed, x, 2) - heightAt(bare, x, 2)
+        moved += Math.abs(d)
+        net += d
+      }
+      expect(Math.abs(net)).toBeLessThan(0.1 * moved)
+    })
+
+    test('leaves gentle ground as it lies', () => {
+      const bare = level([spur])
+      const bed = level([spur, { kind: 'grade', path: [[3, -2], [3, 6]], width: 0.6, bank: 0.6, most: 0.2 }])
+      for (let z = -2; z <= 6; z += 0.5) expect(heightAt(bed, 3, z)).toBeCloseTo(heightAt(bare, 3, z), 3)
+    })
+
+    test('runs evenly between ends further apart in height than its most allows', () => {
+      const bare = level([spur])
+      const up: [number, number][] = [[-5, 2], [-2, 2]]
+      const bed = level([spur, { kind: 'grade', path: up, width: 0.6, bank: 0.6, most: 0.05 }])
+      const foot = heightAt(bare, -5, 2)
+      const top = heightAt(bare, -2, 2)
+      for (let x = -5; x <= -2; x += 0.5) expect(heightAt(bed, x, 2)).toBeCloseTo(foot + ((top - foot) * (x + 5)) / 3, 1)
     })
   })
 

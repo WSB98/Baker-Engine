@@ -53,6 +53,15 @@ slopeAt(land, x, z)                                    // rise over run
   sets them), by distance along the path, so a road wound round a plateau or up switchbacks climbs
   evenly. The nearer leg holds a sample where two pass close. Ensonya's first user: the climbs to
   its plateaus and hill places.
+- **Road beds** (added 2026-12-17): `grade`, a road's bed cut and filled along a path, level across
+  `width` and easing into the land over `bank`. Unlike a ramp it keeps the land's own profile along
+  the path wherever that is no steeper than `most` (rise over run); where it is steeper, earth moves
+  from the higher point to the lower, half each, as thermal erosion does, until no step is too
+  steep. So a spur is cut and the neck beside it filled with what came out, and on a test road over a
+  spur 1 high and a neck 0.6 deep the earth moved nets out to under a tenth of what moved. Its ends
+  stay at the land's height; where they are further apart in height than `most` allows, it runs at
+  an even grade between them. Ensonya's first user: the neck on the road from the Temple of the
+  Dawn to the Mire.
 - **Rain in squares:** `Rain.tile` (samples a side) lets the rain fall square by square, each
   square's droplets started from its own samples and run on their own copy of the land before the
   rain, their cuts and fans then added together. An edit to the land then changes the rain's work

@@ -41,6 +41,18 @@ export interface WalkScale {
   readonly greed: number
   /** The most cells one search takes off its heap before it gives up. */
   readonly budget: number
+  /**
+   * What a step's grade adds to its cost (added 2026-12-17): a step costs its length times
+   * `1 + climb * grade²`, so a search goes round by a gentler way where there is one and still
+   * climbs where there is none; a step along a walkway costs its length alone. Unset, every walkable
+   * step costs its length alone.
+   */
+  readonly climb?: number
+  /**
+   * The steepest grade a route is pulled straight across (added 2026-12-17): with `climb`, a pulled
+   * line would otherwise cut back across the slope the search went round. Unset, `steep`.
+   */
+  readonly gentle?: number
 }
 
 /** Triangles as plain arrays: x, y, z a vertex, and three indices a triangle (or none: every three vertices). */
@@ -208,7 +220,9 @@ export class WalkGrid {
 
   /**
    * The walkable path from one point to another, pulled straight, or null when none joins them. A
-   * walkway is crossed end to end along its own line: its cells are a deck's width only in name.
+   * walkway the route crosses, on at one end and off at the other, is crossed end to end along its own
+   * line: its cells are a deck's width only in name. One it only touches, on and off by the same end
+   * (a route along the top of a stair over its top cell), is ground.
    */
   path(from: Point2, to: Point2): Point2[] | null {
     const a = this.cellAt(from.x, from.z)
@@ -226,20 +240,34 @@ export class WalkGrid {
         if (k < cells.length - 1) run.push(this.centre(cells[k]!))
         continue
       }
-      // Onto the deck at the end nearer the walker, off it at the other, past the last of its cells the
-      // route takes: a route may step beside the deck onto cells its planks floor and back.
-      const near = Math.hypot(w.from[0] - start.x, w.from[2] - start.z) <= Math.hypot(w.to[0] - start.x, w.to[2] - start.z)
+      // Onto the deck at the end nearer the walker's last step before it (the cell the search came from,
+      // not where the route or the last deck began: a stair's foot can be nearer the start of a route
+      // that reaches the stair from its top), off it at the other, past the last of its cells the route
+      // takes: a route may step beside the deck onto cells its planks floor and back.
+      const before = this.centre(cells[k - 1]!)
+      const nearFrom = (p: Point2) => Math.hypot(w.from[0] - p.x, w.from[2] - p.z) <= Math.hypot(w.to[0] - p.x, w.to[2] - p.z)
+      const near = nearFrom(before)
+      let leave = k
+      for (let j = cells.length - 1; j > k; j--) {
+        if (this.laid.get(cells[j]!) === w) {
+          leave = j
+          break
+        }
+      }
+      // Off by the end nearer the walker's first step after it (a behaviour fix the owner approved on
+      // 2026-12-17): where that is the end they came on by, the route only crossed the deck's end, and
+      // taking it end to end sent a walker down a whole stair and back up through what stood beside it.
+      const after = leave + 1 < cells.length ? this.centre(cells[leave + 1]!) : to
+      if (nearFrom(after) === near) {
+        if (k < cells.length - 1) run.push(this.centre(cells[k]!))
+        continue
+      }
       const [on, off] = near ? [w.from, w.to] : [w.to, w.from]
       const onto = { x: on[0], z: on[2] }
       out.push(...this.pulled(start, run, onto), onto)
       start = { x: off[0], z: off[2] }
       run = []
-      for (let j = cells.length - 1; j > k; j--) {
-        if (this.laid.get(cells[j]!) === w) {
-          k = j
-          break
-        }
-      }
+      k = leave
     }
     out.push(...this.pulled(start, run, to), to)
     return out
@@ -294,14 +322,26 @@ export class WalkGrid {
         nextJ += spanJ
       }
       const c = j * n + i
-      if (!this.open[c] || !this.joins(last, c, cell)) return false
+      if (!this.open[c] || !this.joins(last, c, cell, this.scale.gentle)) return false
       last = c
     }
     return true
   }
 
-  private joins(a: number, b: number, run: number): boolean {
-    return Math.abs(this.floor[a]! - this.floor[b]!) <= this.scale.steep * run
+  private joins(a: number, b: number, run: number, steepest = this.scale.steep): boolean {
+    return Math.abs(this.floor[a]! - this.floor[b]!) <= Math.min(steepest, this.scale.steep) * run
+  }
+
+  /**
+   * A step's cost over its length: 1 on the level, more the steeper it climbs when `climb` is set. A
+   * step along a walkway is 1 however it climbs: a stair or a bridge is built to be walked, and priced
+   * as ground, a stair at a grade of 0.76 cost more than the bare bank beside it at 0.7.
+   */
+  private price(a: number, b: number, run: number): number {
+    const climb = this.scale.climb
+    if (!climb || (this.laid.has(a) && this.laid.has(b))) return 1
+    const grade = (this.floor[a]! - this.floor[b]!) / run
+    return 1 + climb * grade * grade
   }
 
   /** A search's working arrays, kept between searches; a cell's cost counts only when its stamp is this search's. */
@@ -366,7 +406,7 @@ export class WalkGrid {
           if (dx && dz && (!open[cz * n + i] || !open[j * n + ci])) continue
           const step = dx && dz ? SQRT2 : 1
           if (!this.joins(c, next, step * this.cell)) continue
-          const g = cost[c]! + step
+          const g = cost[c]! + step * this.price(c, next, step * this.cell)
           if (g < costOf(next)) {
             cost[next] = g
             stamps[next] = stamp
@@ -427,7 +467,12 @@ function heightOn(w: Walkway, x: number, z: number): number {
   return w.from[1] + (w.to[1] - w.from[1]) * t - sagAt(t, w.sag)
 }
 
-/** The cells a walkway crosses, from end to end, each sharing a side with the last: areas join by sides. */
+/**
+ * The cells a walkway crosses, from end to end, each sharing a side with the last: areas join by sides.
+ * Where two samples step a cell across both ways, the corner cell between them is the one the line
+ * crosses into first (a behaviour fix the owner approved, 2026-12-17: it was always the one beside the
+ * last on its row, which left a slanted stair's own line passing through a shut cell it never laid).
+ */
 function cellsAlong(s: WalkGrid, w: Walkway): number[] {
   const [ax, , az] = w.from
   const [bx, , bz] = w.to
@@ -437,9 +482,40 @@ function cellsAlong(s: WalkGrid, w: Walkway): number[] {
   for (let k = 0; k <= steps; k++) {
     const c = s.cellAt(ax + ((bx - ax) * k) / steps, az + ((bz - az) * k) / steps)
     if (c < 0 || c === last) continue
-    if (last >= 0 && last % s.n !== c % s.n && Math.floor(last / s.n) !== Math.floor(c / s.n)) out.push(Math.floor(c / s.n) * s.n + (last % s.n))
+    const [i0, j0, i1, j1] = [last % s.n, Math.floor(last / s.n), c % s.n, Math.floor(c / s.n)]
+    if (last >= 0 && i0 !== i1 && j0 !== j1) {
+      // Where along the line it reaches the boundary between the two columns, and between the two rows.
+      const across = (s.x0 + Math.max(i0, i1) * s.cell - ax) / (bx - ax)
+      const along = (s.x0 + Math.max(j0, j1) * s.cell - az) / (bz - az)
+      out.push(across < along ? j0 * s.n + i1 : j1 * s.n + i0)
+    }
     out.push(c)
     last = c
+  }
+  return out
+}
+
+/** The cells whose middles lie within `width / 2` of a walkway's line, between its ends: a wide deck's. */
+function cellsAcross(s: WalkGrid, w: Walkway, width: number): number[] {
+  const [ax, , az] = w.from
+  const [bx, , bz] = w.to
+  const dx = bx - ax
+  const dz = bz - az
+  const span = dx * dx + dz * dz
+  const half = width / 2
+  const out: number[] = []
+  if (span === 0) return out
+  const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - half - s.x0) / s.cell))
+  const i1 = Math.min(s.n - 1, Math.floor((Math.max(ax, bx) + half - s.x0) / s.cell))
+  const j0 = Math.max(0, Math.floor((Math.min(az, bz) - half - s.x0) / s.cell))
+  const j1 = Math.min(s.n - 1, Math.floor((Math.max(az, bz) + half - s.x0) / s.cell))
+  for (let j = j0; j <= j1; j++) {
+    for (let i = i0; i <= i1; i++) {
+      const { x, z } = s.centre(j * s.n + i)
+      const t = ((x - ax) * dx + (z - az) * dz) / span
+      if (t < 0 || t > 1) continue
+      if (Math.abs((x - ax) * dz - (z - az) * dx) / Math.sqrt(span) <= half) out.push(j * s.n + i)
+    }
   }
   return out
 }
@@ -577,7 +653,7 @@ export function walkGridOf(triangles: Triangles, ground: WalkGround, o: WalkGrid
   // floored well above it is something else standing there, and kept.
   const laid = new Uint8Array(n * n)
   for (const w of walkways) {
-    for (const c of cellsAlong(s, w)) {
+    for (const c of w.width ? [...new Set([...cellsAlong(s, w), ...cellsAcross(s, w, w.width)])] : cellsAlong(s, w)) {
       const { x, z } = s.centre(c)
       const deck = heightOn(w, x, z)
       if (floor[c]! - deck > steep * s.cell) continue

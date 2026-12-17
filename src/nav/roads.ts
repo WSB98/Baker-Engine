@@ -62,6 +62,14 @@ export interface RoadSpec {
   /** A bridge's deck: at least this far over the sea, and this much over its higher bank. */
   readonly deck: number
   readonly deckLift: number
+  /**
+   * Bridges from the banks' tops (added 2026-12-17). Left out, a bridge starts where the road meets
+   * the water, so a road in a cut river valley drops down its bank to the deck and climbs out again.
+   * Given, each end moves back up its bank while the ground climbs away from the water steeper than
+   * `grade`, at most `reach` along the road, and no higher than the other bank's top (a deck is
+   * level), so the deck spans from top to top; only where the whole deck stays within `longestBridge`.
+   */
+  readonly banks?: { readonly reach: number; readonly grade: number }
 }
 
 export interface Road {
@@ -265,7 +273,10 @@ export function roadNetwork(
       if (way.length * spec.sample > spec.shortestRoute) routes.push({ points: way })
       way = []
     }
-    for (const point of resample(line, spec.sample)) {
+    const points = resample(line, spec.sample)
+    const banked = spec.banks ? banksOf(points, heightAt, sea + spec.shore, spec.banks, spec.longestBridge) : null
+    for (let k = 0; k < points.length; k++) {
+      const point = points[k]!
       const [x, z] = point
       if (sites.some((s) => !s.gates?.length && Math.hypot(x - s.x, z - s.z) < s.reach)) {
         flush()
@@ -274,7 +285,7 @@ export function roadNetwork(
         continue
       }
       const h = heightAt(x, z)
-      if (h < sea + spec.shore) {
+      if (h < sea + spec.shore || banked?.[k]) {
         wet.push(point)
         continue
       }
@@ -297,6 +308,55 @@ export function roadNetwork(
     endRoute()
   }
   return { roads, bridges, routes }
+}
+
+/**
+ * Which dry points of a road a bridge carries as well as its water (`RoadSpec.banks`): either side of
+ * each stretch of water, the points up the bank while the ground climbs away from the water steeper
+ * than `grade`, at most `reach` from the water's edge. A stretch keeps its banks only if the deck from
+ * the top of one to the top of the other stays within `longest`.
+ */
+function banksOf(
+  points: readonly (readonly [number, number])[],
+  heightAt: (x: number, z: number) => number,
+  land: number,
+  banks: NonNullable<RoadSpec['banks']>,
+  longest: number,
+): Uint8Array {
+  const n = points.length
+  const h = points.map(([x, z]) => heightAt(x, z))
+  const dry = h.map((y) => y >= land)
+  const out = new Uint8Array(n)
+  const apart = (a: number, b: number) => Math.hypot(points[a]![0] - points[b]![0], points[a]![1] - points[b]![1])
+  /** The bank's top: the point up from the water's edge at `edge`, walking away by `dir`, where the ground stops climbing steeply. */
+  const top = (edge: number, dir: 1 | -1) => {
+    let k = edge
+    for (;;) {
+      const next = k + dir
+      if (next < 0 || next >= n || !dry[next] || apart(edge, next) > banks.reach) return k
+      if ((h[next]! - h[k]!) / apart(k, next) <= banks.grade) return k
+      k = next
+    }
+  }
+  for (let a = 0; a < n; a++) {
+    if (dry[a]) continue
+    let b = a
+    while (b + 1 < n && !dry[b + 1]) b++
+    // Water at either end of the road has no far bank: the road stops at its shore.
+    if (a > 0 && b < n - 1) {
+      let from = top(a - 1, -1)
+      let to = top(b + 1, 1)
+      // A deck is level: neither bank is carried above the other's top, or the deck would end in a drop
+      // where it meets the lower one. The rest of the higher bank stays road.
+      const level = Math.min(h[from]!, h[to]!)
+      while (from < a - 1 && h[from]! > level) from++
+      while (to > b + 1 && h[to]! > level) to--
+      // The deck runs from top to top; the points between are carried.
+      if (apart(from, to) <= longest) for (let k = from + 1; k < to; k++) out[k] = 1
+    }
+    a = b
+  }
+  return out
 }
 
 /**
