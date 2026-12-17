@@ -29,7 +29,7 @@ A song is text patterns on a grid of steps. `meter: { beats: 4, steps: 4 }` is 4
 | `-` | a rest |
 | `_` | the note before goes on through this step |
 | `:4` | lasts 4 steps: `5:4`, `-:8`, `1+5:16` |
-| `!` and `?` | an accent or a ghost, last of all: `1:2!`. A palm mute on `chug`, the open shout on `chant` |
+| `!` and `?` | an accent or a ghost, last of all: `1:2!`. A palm mute on `chug`, the open shout on `chant`, an open "ah" and a hum on `choir` |
 | `\|` | a bar line; every bar between two must count exactly a bar's steps |
 
 A pattern shorter than its section goes round until the section is full, so one bar of bass is an ostinato. A drum pattern is one character a step: `x` a hit, `X` an accent, `o` a ghost, `-` nothing. A harmony is one chord a bar by the degree of its root (`1 6 4 5`); `5M` or `2m` forces major or minor; `1:2` lasts two bars and `4:0.5 5:0.5` share one.
@@ -60,8 +60,9 @@ A part: `octave` (where degree 1 sits; 4 holds middle C), `level`, `pan`, `hall`
 | `flute` | breath and a sine | a lone call, a quiet tune | 0.7 |
 | `strings` | a bowed section | pads, stabs with `attack: 0.01` | 0.6 |
 | `horn`, `braam` | brass, and low brass in a blast | calls; `braam` on long low notes | 0.7, 0.6 |
-| `choir` | voices on a vowel | pads; one note with `attack: 0.08` is a lone voice (level 0.3) | 0.6 |
-| `chant` | a crowd's shout | short notes low down, `1+5` for more men, `!` for "ha" | 0.7 |
+| `trombone` | a marching band's low brass, which blares | slow tunes in long notes; `5,>1` slides; `1+5` for a section; an octave down it is the tuba | 0.8 |
+| `choir` | a choir with no words: two singers on each note of a chord, four on a line | pads; a line of single notes with `attack: 0.08` is sung legato (level 0.3); `?` hums, `!` opens to "ah"; `thin` is one soloist with vibrato | 0.6 |
+| `chant` | a crowd's shout, five men a note | short notes low down, `1+5` for more men, `!` for "ha" | 0.7 |
 | `bell`, `keys` | a bell, a dark electric piano | sparks, chords, hocket | 0.4, 0.5 |
 | `organ` | a tonewheel organ, turning speaker | held chords under a band, a fast solo | 0.6 |
 | `lead` | a lead guitar, full sustain | tunes and solos; `4>5` bends, long notes feed back | 0.8 |
@@ -76,12 +77,15 @@ A part: `octave` (where degree 1 sits; 4 holds middle C), `level`, `pan`, `hall`
 
 Guitar writing. A riff is `chug` on the low strings (octave 2): accented power chords with palm-muted single notes between them, as `1+5:2! 1? 1? 3+7:2 1? 1?`. A solo is `lead` (octave 4, up to 5 at its peak) made of four things in turn: a run of fast notes, a bend held long (`4>5:8`), a phrase repeated with its ending changed, and a rest. The rest matters most. Give the lead `echo: 0.3` and `hall: 0.2`, and let the organ or the rhythm guitar hold the chord under it.
 
+Voice writing. `choir` and `chant` have no words, so write what a voice does without them. A pad is a chord of two or three notes held for a bar or more: its singers drift apart and its vowel opens a little while it is held, which a short note has no time for. A tune is a line of single notes with `attack: 0.08`: a note that begins within 0.14 s of the last one's end (the default `gate`, on notes shorter than 1.7 s) is sung on from it with a slide and no new breath, and a rest, or a `gate` under about 0.75, starts a new syllable, so phrase with rests where a singer would breathe. A ghost (`?`) is close to a hum, a plain note lies between "oh" and "ah", an accent (`!`) is an open "ah": use them as the shape of a phrase, not for loudness alone. `thin` makes the line one soloist with vibrato. Every note is as loud to the ear as its neighbours and 3 dB louder an octave up, so a level set from one phrase holds for the rest. `chant` is for shouts of under about half a second on a chord's root and fifth, an octave or two below the tune; it holds its pitch for as long as it is held and falls off it only as it lets go. Neither can talk: a part on one pitch in the rhythm of speech reads as a machine, and goes to an instrument that slides.
+
 ## The drums
 
 | Drum | What it is |
 | --- | --- |
 | `kick`, `stomp` | a kick; a heavier, slower one |
 | `snare`, `slam` | a snare; a big one in a big room |
+| `field` | a drumline's snare: dry, high, taps far under accents, so rolls and ghost notes (`o`) read |
 | `hat`, `open`, `ride`, `crash` | closed and open hats, a ride for long solos, a crash |
 | `tom`, `floor` | a tom; a floor tom for rolls and tribal patterns |
 | `war`, `taiko`, `ka` | war drums, and the sticks on the rim between hits |
@@ -103,7 +107,7 @@ The parts marked `ducks` dip under `kick`, `taiko`, `stomp`, `impact` and `blip`
 - **A finished note leaves the graph.** Every note and drum hit is built into a gate of its own (`gated` in `kit.ts`), which shuts 0.25 s after the note's last source stops and is unplugged the next time a note is made. Every source's `stop` goes through `until`, which is how the kit knows when that is; `test/music.test.ts` holds the rule. Without it a finished note is still rendered: Chrome puts a chain to sleep once its source has stopped only where every node has one input, and most voices mix several sources into one node (a chord, two detuned waves, a pick's noise beside an oscillator). Those notes stayed, silent and worked on, until the garbage collector took their nodes. Measured in an offline render: 2,000 finished notes of one oscillator each cost 0 to 1 ms for every 2 s of sound, and the same notes with two oscillators into one gain cost 450 to 800 ms, for as long as the render ran. With every note over, 150 notes of the `lead` cost 0.47 s for every 2 s of sound, and 16 of the 24 voices probed did the same on a smaller scale; a live deck playing a guitar piece ran the audio thread out of time 60 s in and lost 63 s of sound to dropouts by its end (Ensonya RTS, 2026-12-16; its `docs/research/2026-12-15-code-music.md`, section 15). The gate shuts before the unplugging so that when the unplugging happens changes no sample.
 - **The deck watches the audio thread.** A thread that cannot keep up plays crackle, and its clock loses time against the wall clock. A deck that sees 0.1 s go missing within 2 s moves its next notes to fresh wiring at the next bar line, at most once in 8 s; the old wiring rings out for 4 s past its last note and is then unplugged, so nothing is cut. It is a fail-safe for whatever might build up in a run's wiring: with finished notes leaving the graph, nothing known does.
 - **A limiter, not a compressor.** The mix is left alone below about -3 dBFS and held under full scale above it. The browser's limiter adds a gain of its own that it does not report, 1.4 dB at these settings, which the trim after it (0.85) takes back: a quiet 1 kHz sine put on the bus came out 0.03 dB down, so a stem's level on its strip is the level it lands in the mix at. The 30 Hz filter before the limiter lifts what is just above it (1.1 dB at 60 Hz). The drum kit sits at 0.36 of its own level in the mix: at full level it measured 15 dB over a lead and clipped.
-- **Seeded.** The hall, the noise and the small looseness in each note's time and loudness come from `math`'s `stream`, so a render is the same every time and can be measured.
+- **Seeded, and the same to the ear, not to the bit.** The hall, the noise and the small looseness in each note's time and loudness come from `math`'s `stream`, so the arrangement and everything the kit hands the audio clock are the same every time, and a render can be measured: two renders of one song agree in peak and mean to 0.0001 dB. Their samples are not the same bit for bit in Chromium, and a test must not compare them that way. Where three or more sounding connections meet at one node, the browser adds them in an order that changes from one context to the next (it keeps a node's connections in a set ordered by where they sit in memory: `HashSet<AudioNodeOutput*>` in `audio_summing_junction.h`), and adding floats in another order moves the last bit. Measured with plain Web Audio and none of this module (Chrome 156, Windows, 2026-12-16): two oscillators into one gain rendered the same 8 times of 8; three gave 3 different renders and five gave 6, the largest difference 0.00000006; three or five added two at a time through a chain of gains rendered the same 8 times of 8. In the kit a `tom`, `hat` or `hiss` (one source) and a `kick` (two) repeat exactly, and a `stomp` or `slam` (three) and a `clank` (five) do not. The mix's filters and limiter carry the difference on: over three whole songs the largest was 0.00014 of full scale (77 dB under it) and its mean 97 to 102 dB under. A render also depends, in its last bits, on how it is fed once the hall is in the path: one part fed 0.25 s at a time, 0.5 s at a time and all at once gave three renders (largest difference 0.000005), each the same every time, and the same one render without the hall. Not fixed: every voice with three sources, every strip and the mix would have to add in pairs, which is more nodes for a difference nobody can hear. Ensonya RTS's `docs/research/2026-12-15-code-music.md`, section 20, has the measurements.
 - **An offline render is fed a stretch at a time** (`schedule(until)`): all at once a song is tens of thousands of nodes from its first sample and the render takes minutes.
 
 ## Tests
@@ -117,4 +121,5 @@ The parts marked `ducks` dip under `kick`, `taiko`, `stomp`, `impact` and `blip`
 - A tempo that changes inside a section (an accelerando is written as short sections, each a little faster).
 - Triplets on a grid of four (choose `steps: 6` or `steps: 12` for that section).
 - More than one reverb and one echo for a song.
+- A consonant other than the shout's "h". `choir` and `chant` were rebuilt on 2026-12-16 from measurements alone (formants that move, pitches that are not steady, singers that do not start together, a level even across pitches); nobody who built them has heard them.
 - The voices have been measured for level and never heard by their author: whether `lead` reads as a guitar and `chant` as a crowd is the owner's to say, and each is a few numbers in `kit.ts`.

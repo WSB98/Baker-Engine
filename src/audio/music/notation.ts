@@ -63,10 +63,14 @@ export type Voice =
   | 'lead' | 'chug' | 'pick' | 'organ'
   // A crowd's shout, a wooden bar, and the sound chip's other two tricks: a pulse whose width moves, and its triangle.
   | 'chant' | 'marimba' | 'pwm' | 'tri'
+  // A marching band's low brass: it blares, and slides between two notes (`5,>1`).
+  | 'trombone'
 export const DRUMS = [
   'kick', 'war', 'snare', 'hat', 'open', 'tamb', 'frame', 'tom', 'crash', 'impact', 'taiko', 'ka', 'stomp', 'slam', 'clank', 'hiss',
   // Hands and wood, a rock kit's ride and floor tom, a crowd's clap, and the sound chip's kick and snare.
   'conga', 'tumba', 'bongo', 'shaker', 'log', 'clave', 'cowbell', 'clap', 'ride', 'floor', 'blip', 'crunch',
+  // A drumline's snare.
+  'field',
 ] as const
 export type Drum = (typeof DRUMS)[number]
 
@@ -90,7 +94,7 @@ export interface Part {
   readonly ducks?: boolean
   /** Attack, seconds, for the voices that have one to choose (`strings`, `horn`). */
   readonly attack?: number
-  /** One oscillator a note where the voice would use two (`pulse`, `strings`): a busy accompaniment at half the cost. */
+  /** One oscillator a note where the voice would use two (`pulse`, `strings`): a busy accompaniment at half the cost. On `choir`, one soloist with vibrato where it would be a section. */
   readonly thin?: boolean
   /**
    * How far the voice's filter is open, 0 shut to 1 wide, at a section's first step and after its

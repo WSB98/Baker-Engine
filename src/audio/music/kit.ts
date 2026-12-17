@@ -31,18 +31,69 @@ export interface Kit {
   drive(amount: number): AudioNode
 }
 
+type Formants = readonly [number, number, number]
 /**
- * A choir's vowel, between "oh" and "ah": the three bands of the mouth a sung vowel is heard by
- * (its formants), as centre Hz, sharpness and share.
+ * The vowels a choir with no words sings, each as the mouth's first three resonances (its
+ * formants), Hz: a closed "oo", a rounded "oh" and an open "ah", for men (`low`: the mean of a
+ * bass and a tenor) and for women (`high`: of an alto and a soprano), whose mouths are smaller
+ * and ring higher. From the table of sung vowels in the Csound manual, appendix D.
  */
-const VOWEL = [[520, 4, 1], [950, 5, 0.5], [2500, 6, 0.16]] as const
-/** A shout's two vowels, as VOWEL: "ho" from a rounded mouth, and "ha" from an open one for the accents. */
-const SHOUT = {
-  ho: [[430, 5, 1], [800, 6, 0.45], [2600, 6, 0.12]],
-  ha: [[740, 5, 0.7], [1150, 6, 0.42], [2700, 6, 0.14]],
-} as const
+const VOWELS: Readonly<Record<'low' | 'high', Readonly<Record<'oo' | 'oh' | 'ah', Formants>>>> = {
+  low: { oo: [350, 600, 2550], oh: [400, 775, 2500], ah: [625, 1060, 2450] },
+  high: { oo: [325, 700, 2615], oh: [450, 800, 2830], ah: [800, 1150, 2850] },
+}
+/** How wide each of the three resonances is, Hz. The table's widths (60 to 120) are one trained singer's; a section's mouths differ, so these are a little wider. */
+const WIDTHS: Formants = [85, 105, 150]
+/**
+ * How far each resonance stands over the buzz around it, dB, for a closed vowel and an open one:
+ * the second and third are weak in "oo" and strong in "ah". With these a held chord of plain
+ * notes measures, for each Hz against its first formant, 8 dB down at the second formant, 26 dB
+ * at 2 to 2.5 kHz and 39 at 5 kHz: a soft, dark choir, with no bright edge to it.
+ */
+const LIFTS: readonly [Formants, Formants] = [[16, 7, 3], [16, 12, 7]]
+/**
+ * A shout's two vowels, men's: "ho" from a rounded mouth, and "ha" from an open one for the
+ * accents. A shouting jaw drops, which lifts the first resonance over the same vowel sung
+ * (Lienard and Di Benedetto, 1999), and a throat pressed that hard loses more, so they are wider.
+ */
+const SHOUT: Readonly<Record<'ho' | 'ha', Formants>> = { ho: [480, 820, 2550], ha: [780, 1180, 2650] }
+const SHOUT_WIDTHS: Formants = [110, 130, 190]
+const SHOUT_LIFTS: Readonly<Record<'ho' | 'ha', Formants>> = { ho: [15, 9, 6], ha: [15, 12, 8] }
+/** What a shout keeps of its buzz: all of it under this, Hz. A sung note keeps less the softer it is (`choir`). */
+const SHOUT_EDGE = 5500
+/** That low-pass's `Q`, dB: -3 has no peak of its own at the cutoff. */
+const EDGE_Q = -3
+/** The two voices' levels, set so the songs written for the kit's first choir and chant measure as they did (Ensonya RTS, 2026-12-16). */
+const CHOIR_LEVEL = 0.86
+const CHANT_LEVEL = 0.2
+/**
+ * A voice is louder the higher it sings: this many dB an octave, level at A3 (MIDI 57). The
+ * kit's first choir and chant rose about as much from C2 to C5, between peaks and holes of
+ * 10 dB where a harmonic met a formant or missed one; the rise is kept and the holes are not.
+ */
+const CLIMB = 3
 /** A crowd is nobody quite in tune: cents each voice of a shout sits off the note. */
 const CROWD = [-31, -12, 0, 9, 24] as const
+/** The same for a choir's singers: four on a line sung in unison, the outer two of them on each note of a chord. A section's pitches lie 20 to 30 cents apart (Ternstrom, 2003). */
+const SECTION = [-11, 12, 4, -5] as const
+/** Where the men's voices end and the women's begin, as MIDI notes: G3 and under is all men, G4 and over all women, a mix between. */
+const REGISTER = [55, 67] as const
+/**
+ * A line's next note is sung on from the last, with no new breath, when it begins within `gap`
+ * seconds of the last one's end (and within `share` of that note's length, so a staccato line is
+ * still separate syllables). The pitch then slides there over about three times `slide` seconds,
+ * and the note before is faded in `fade`.
+ */
+const LEGATO = { gap: 0.14, share: 0.3, early: 0.05, slide: 0.022, fade: 0.04 } as const
+/** The unsteadiness every singer's pitch has, as one loop of this many seconds that each takes from a different place at a different speed. */
+const WANDER_SECONDS = 4
+/**
+ * What the loop is made of, as bands of sines by cycles a loop (so it joins its own start):
+ * [first, last, step, share, tilt]. A slow drift under 2.5 Hz, most of it at its low end; a
+ * flutter from 4 to 12 Hz, where Klatt's synthesizer put its three (4.7, 7.1 and 12.7 Hz); and
+ * from 14 to 40 Hz the jitter that makes one cycle of a throat a little longer than the next.
+ */
+const WANDER_BANDS = [[1, 10, 1, 1, 0.5], [16, 48, 2, 0.45, 0], [56, 160, 4, 0.6, 0]] as const
 /** A marimba's bar is cut so its second mode is two octaves up, which is why it sings where an anvil clanks: [ratio, share, life in seconds]. */
 const MARIMBA_MODES = [[1, 1, 0.45], [4, 0.28, 0.12], [10, 0.07, 0.04]] as const
 /** A struck bar of metal's first modes, as ratios of its lowest, with each one's share and life, seconds: uneven, so it clanks and does not ring a note. */
@@ -66,6 +117,12 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
   for (let i = 0; i < white.length; i++) white[i] = rand() * 2 - 1
   const waves = { thin: pulseWave(ctx, 0.125), reed: pulseWave(ctx, 0.25), square: pulseWave(ctx, 0.5), organ: drawbars(ctx) }
   const strings = new Map<string, { readonly buffer: AudioBuffer; readonly rate: number }>()
+  /** The singers' own chances (who starts late, who is flat), apart from `rand`: a song's other instruments sound the same with or without its voices. */
+  const crowd = stream(seed + 53)
+  /** Made when the first voice sings: a song with none never pays for it. */
+  let drift: AudioBuffer | null = null
+  /** The last note each sung line gave, so the next can be sung on from it (`LEGATO`). */
+  const sung = new WeakMap<Part, { readonly midi: number; readonly end: number; readonly d: number; readonly out: GainNode }>()
 
   /**
    * The notes still plugged in, each behind a gate of its own, and when each is over. A note
@@ -103,7 +160,7 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
     last = 0
     build(gate)
     if (last === 0) return
-    // Shut before it is unplugged, so when `tidy` gets to it changes no sample: a render is the same however it is fed.
+    // Shut before it is unplugged, so when `tidy` gets to it cuts nothing off. (A render's last bits still move with how it is fed: `docs/modules/music.md`, "Seeded".)
     const over = last + RING
     gate.gain.setValueAtTime(0, over)
     gate.connect(dest)
@@ -189,6 +246,57 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
     for (const target of targets) depth.connect(target)
     lfo.start(t + after)
     lfo.stop(until(end))
+  }
+
+  /**
+   * A throat is never steady: `cents` of slow drift on one oscillator's pitch, with a flutter and
+   * a jitter on top in proportion (`WANDER_BANDS`). It is what a machine's note lacks, and with
+   * several singers it is the whole of a section's sound: voices that drift apart and together
+   * with no pattern, where two oscillators a fixed few cents apart beat like a clock.
+   */
+  const wander = (target: AudioParam, t: number, stop: number, cents: number): void => {
+    drift ??= wanderLoop(ctx, crowd)
+    const source = ctx.createBufferSource()
+    source.buffer = drift
+    source.loop = true
+    // No two alike: each starts somewhere else in the loop and takes it at a speed of their own.
+    source.playbackRate.value = 0.8 + crowd() * 0.4
+    source.connect(level(cents)).connect(target)
+    source.start(t, crowd() * (WANDER_SECONDS - 0.01))
+    source.stop(until(stop))
+  }
+
+  /**
+   * A mouth: three resonances one after another, each a peak that stands `lifts` dB over the
+   * buzz passing through and rings as a formant `widths` Hz wide does. Three band-passes side by
+   * side, the kit's first mouth, pass the three bands and nothing else: no body under the first
+   * formant, a hole between each two, the sound of a vowel with no voice in it. A peak leaves
+   * the throat's own spectrum where it is and raises the formants out of it. `from` is the shape
+   * the note begins in, `to` the vowel it opens to with a time constant of `opens` seconds from
+   * `at` on; at `end` it starts to close toward `shut` again. Returns where the buzz goes in and
+   * the sound comes out.
+   */
+  const mouth = (
+    widths: Formants,
+    lifts: Formants,
+    at: number,
+    end: number,
+    opens: number,
+    shapes: { readonly from: Formants; readonly to: Formants; readonly later?: Formants; readonly shut: Formants },
+  ): { readonly into: AudioNode; readonly out: AudioNode } => {
+    const nodes = shapes.to.map((f, i) => {
+      const node = peaking(shapes.from[i]!, sharpness(f, widths[i]!, lifts[i]!), lifts[i]!)
+      // A mouth moves slowly: the filter is worked out once a block, not once a sample.
+      node.frequency.automationRate = 'k-rate'
+      node.frequency.setValueAtTime(shapes.from[i]!, at)
+      node.frequency.setTargetAtTime(f, at, opens)
+      // Held, a sung vowel goes on opening a little.
+      if (shapes.later) node.frequency.setTargetAtTime(shapes.later[i]!, at + opens * 4 + 0.3, 0.7)
+      node.frequency.setTargetAtTime(shapes.shut[i]!, end, 0.14)
+      return node
+    })
+    nodes[0]!.connect(nodes[1]!).connect(nodes[2]!)
+    return { into: nodes[0]!, out: nodes[2]! }
   }
 
   const noise = (t: number, seconds: number): AudioBufferSourceNode => {
@@ -406,6 +514,49 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
         detunes.push(osc.detune)
       }
       vibrato(detunes, t, stop, 6, 5, 0.3)
+    },
+
+    /**
+     * Trombones: low brass that blares. Two saws for each note, and a square an octave under them,
+     * pressed through a soft clip, behind a filter that opens past its mark as the note speaks and
+     * settles back, further the louder the note. Every note is smeared up into from a quarter tone
+     * under it, as a slide finds its place. Written `5,>1` it slides from its first note to its
+     * last over the first part of the note: the section's sweep. A chord is a section in harmony.
+     */
+    trombone(part, dest, t, note) {
+      const attack = part.attack ?? 0.05
+      const pitches = note.arp ? [note.pitches[0]!] : note.pitches
+      const slide = note.arp ? hz(note.pitches.at(-1)!) / hz(note.pitches[0]!) : 1
+      const out = quiet()
+      const stop = shape(out.gain, t, attack, (note.vel * 0.42) / Math.sqrt(pitches.length), 0.85, 0.3, t + note.d, 0.14)
+      const tone = filter('lowpass', 200, 1.4)
+      const open = 380 + note.vel * note.vel * 2200
+      tone.frequency.setValueAtTime(200, t)
+      tone.frequency.linearRampToValueAtTime(open * 1.5, t + attack + 0.04)
+      tone.frequency.setTargetAtTime(open * 0.75, t + attack + 0.04, 0.2)
+      const bell = drive(2)
+      bell.connect(tone).connect(out).connect(dest)
+      // A slide takes a third of a second, or half the note if that is shorter.
+      const arrive = t + Math.min(0.32, note.d * 0.5)
+      const detunes: AudioParam[] = []
+      for (const midi of pitches) {
+        const f = hz(midi)
+        for (const [type, octave, cents, share] of [['sawtooth', 1, -6, 0.45], ['sawtooth', 1, 5, 0.45], ['square', 0.5, 0, 0.2]] as const) {
+          // Under a tuba's note the octave below is felt as a flutter, not heard as a pitch.
+          if (f * octave < 45) continue
+          const osc = ctx.createOscillator()
+          osc.type = type
+          osc.frequency.setValueAtTime(f * octave, t)
+          if (slide !== 1) osc.frequency.exponentialRampToValueAtTime(f * octave * slide, arrive)
+          osc.detune.setValueAtTime(cents - 50, t)
+          osc.detune.linearRampToValueAtTime(cents, t + 0.07)
+          osc.connect(level(share / pitches.length)).connect(bell)
+          osc.start(t)
+          osc.stop(until(stop))
+          detunes.push(osc.detune)
+        }
+      }
+      vibrato(detunes, t, stop, 5, 4.6, 0.45)
     },
 
     /** A small bell by FM: a modulator at an uneven ratio whose depth falls away, so the strike is bright and the tail pure. */
@@ -659,38 +810,125 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
     },
 
     /**
-     * Voices on a vowel: two saws a little apart for each note, as a throat's buzz, through the
-     * three bands a mouth shapes it with, a breath of air, and a slow shared vibrato. Slow to come
-     * in as a pad; with a short `attack` and one note, a lone voice far off.
+     * A choir with no words. Every singer is a throat's buzz (a saw) with a pitch that is never
+     * steady (`wander`), tuned a little off the others, starting a little after them and
+     * reaching the note from just under it. They stand in two groups, left and right, each
+     * singing through a mouth of its own size (`mouth`): closed as the note begins, opening to
+     * the vowel, opening a little more while it is held and closing as it dies. A quiet note
+     * (`?`) is nearer a hum, "oo"; a plain one lies between "oh" and "ah"; an accent (`!`) is an
+     * open "ah". The louder the note the brighter the buzz, and there is breath in it, loudest as
+     * the note starts, shaped by the same mouths and chopped at the pitch as a throat chops it.
+     *
+     * Two singers for each note of a chord; four on a line of single notes, which is sung
+     * legato: a note that follows the last one closely is slid to with the mouth already open
+     * (`LEGATO`), and only a note after a rest starts a new syllable. Low notes are men and high
+     * ones women (`REGISTER`). A note is as loud to the ear as its neighbours, whatever harmonics
+     * its pitch puts on the formants (`heard`), and a little louder the higher it is (`CLIMB`).
+     * With `thin` it is one singer in the middle, with a soloist's vibrato. Slow to come in as a
+     * pad (`attack`).
      */
     choir(part, dest, t, note) {
       const attack = part.attack ?? 0.3
-      const out = quiet()
-      // The mouth's bands pass little of the buzz, so its level is well over what an open voice takes.
-      const stop = shape(out.gain, t, attack, (note.vel * 2) / Math.sqrt(note.pitches.length), 0.9, 0.5, t + note.d, 0.5)
+      const end = t + note.d
+      const count = note.pitches.length
+      const solo = part.thin === true
+      const each = solo ? 1 : count === 1 ? 4 : 2
+      const before = count === 1 ? sung.get(part) : undefined
+      const gap = before ? t - before.end : Infinity
+      const joined = before !== undefined && gap > -LEGATO.early && gap < Math.min(LEGATO.gap, before.d * LEGATO.share)
+      // The note before gives way as this one takes over.
+      if (joined) before.out.gain.setTargetAtTime(0, t, LEGATO.fade)
+      const out = level(1)
       out.connect(dest)
-      const throat = level(1 / note.pitches.length)
-      for (const [f, q, share] of VOWEL) throat.connect(filter('bandpass', f, q)).connect(level(share)).connect(out)
+      if (count === 1) sung.set(part, { midi: note.pitches[0]!, end, d: note.d, out })
+
+      const high = (note.pitches.reduce((sum, midi) => sum + midi, 0) / count - REGISTER[0]) / (REGISTER[1] - REGISTER[0])
+      const open = (note.vel - 0.45) / 0.5
+      const top = hz(Math.max(...note.pitches))
+      const opens = 0.02 + attack * 0.15
+      // How much of the buzz's edge is let through: more the harder it is sung, less as the note starts and as it dies.
+      const bright = opening(note.vel, 1200, 6000)
+      const edge = filter('lowpass', bright, EDGE_Q)
+      edge.frequency.automationRate = 'k-rate'
+      edge.frequency.setValueAtTime(joined ? bright : bright * 0.5, t)
+      edge.frequency.setTargetAtTime(bright, t, 0.02 + attack / 2)
+      edge.frequency.setTargetAtTime(bright * 0.4, end, 0.15)
+      edge.connect(out)
+      const groups = (solo ? [[0, 1]] : [[-0.45, 0.965], [0.45, 1.04]]).map(([pan, size], g) => {
+        // No two groups, and no two notes, on quite the same vowel.
+        const lean = open + (crowd() - 0.5) * 0.14
+        const to = vowelAt(lean, high, size!, top)
+        const later = note.d > 0.9 ? vowelAt(lean + 0.12, high, size!, top) : null
+        const lifts = between(LIFTS[0], LIFTS[1], Math.max(0, Math.min(1, lean)))
+        const mouthed = mouth(WIDTHS, lifts, t + g * 0.012, end, opens, {
+          from: joined ? to : vowelAt(0, high, size!, top),
+          to,
+          ...(later ? { later } : {}),
+          shut: vowelAt(lean - 0.5, high, size!, top),
+        })
+        const side = ctx.createStereoPanner()
+        side.pan.value = pan!
+        mouthed.out.connect(side).connect(edge)
+        // The note is evened out by the shape it spends its length in: halfway to where a held one drifts.
+        return { into: mouthed.into, held: later ? vowelAt(lean + 0.06, high, size!, top) : to, lifts }
+      })
+
+      // A chord is quieter the more notes it has, 6 dB for two and 9.5 for three, as the kit's first choir was: the levels of every song with a choir pad were set against that.
+      const loud = (note.vel * CHOIR_LEVEL) / (count * Math.sqrt(count * each))
+      // Nobody in a section starts together: within 25 to 45 ms of each other, closer when the line is being sung on.
+      const spread = joined ? 0.008 : Math.min(0.045, 0.015 + attack * 0.12)
+      const slide = joined && Math.abs(before.midi - note.pitches[0]!) <= 12 ? hz(before.midi) : 0
       const detunes: AudioParam[] = []
-      for (const midi of note.pitches) {
-        for (const cents of [-8, 7]) {
+      const throats: OscillatorNode[] = []
+      let stop = 0
+      let even = 0
+      note.pitches.forEach((midi, p) => {
+        const f = hz(midi)
+        for (let s = 0; s < each; s++) {
+          const group = groups[(p + s) % groups.length]!
+          const at = throats.length ? t + crowd() * spread : t
+          const cents = solo ? 0 : SECTION[s]! + (crowd() - 0.5) * 6
+          const share = climb(midi) / Math.sqrt(heard(f, group.held, WIDTHS, group.lifts, bright))
+          even += share / (count * each)
           const osc = ctx.createOscillator()
           osc.type = 'sawtooth'
-          osc.frequency.setValueAtTime(hz(midi), t)
-          osc.detune.value = cents
-          osc.connect(throat)
-          osc.start(t)
-          osc.stop(until(stop))
+          if (slide) {
+            osc.frequency.setValueAtTime(slide, at)
+            osc.frequency.setTargetAtTime(f, at, LEGATO.slide)
+          } else osc.frequency.setValueAtTime(f, at)
+          // A note after a breath is reached from a little under it.
+          osc.detune.setValueAtTime(joined ? cents : cents - 20 - crowd() * 50, at)
+          osc.detune.setTargetAtTime(cents, at, 0.03 + crowd() * 0.03)
+          const g = quiet()
+          const over = shape(g.gain, at, joined ? Math.min(attack, 0.05) : attack * (0.75 + crowd() * 0.5), loud * share, 0.9, 0.5, end, 0.5)
+          wander(osc.detune, at, over, solo ? 5 : 7)
+          osc.connect(g).connect(group.into)
+          osc.start(at)
+          osc.stop(until(over))
           detunes.push(osc.detune)
+          throats.push(osc)
+          stop = Math.max(stop, over)
         }
-      }
-      vibrato(detunes, t, stop, 9, 4.8, 0.4)
+      })
+      // A soloist's vibrato comes a moment into a note, and is already there in one sung on from the last.
+      if (solo) vibrato(detunes, t, stop, 26, 5.2 + crowd() * 0.6, joined ? 0.04 : 0.28)
+
+      // The breath: a little under the note for as long as it is held, and a puff in front of a syllable that starts quickly.
       const air = quiet()
-      shape(air.gain, t, attack, note.vel * 0.015, 0.8, 0.4, t + note.d, 0.4)
+      const held = note.vel * CHOIR_LEVEL * even * 0.1
+      const puffed = t + Math.max(0.02, attack * 0.6)
+      air.gain.setValueAtTime(0, t)
+      air.gain.linearRampToValueAtTime(joined ? held : held * (attack < 0.15 ? 3 : 1.2), puffed)
+      air.gain.setTargetAtTime(held, puffed, 0.04)
+      air.gain.setTargetAtTime(0, end, 0.12)
+      // Air passes only while the throat is open, once a cycle, which is what makes it part of the voice and not a hiss beside it.
+      const chop = level(0.5)
+      throats[0]!.connect(level(0.5)).connect(chop.gain)
       noise(t, stop - t)
-        .connect(filter('highpass', 3200))
+        .connect(filter('highpass', 900))
+        .connect(chop)
         .connect(air)
-        .connect(dest)
+      for (const group of groups) air.connect(group.into)
     },
 
     /**
@@ -924,37 +1162,72 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
     },
 
     /**
-     * A crowd shouting on a note: five voices a note, none quite in tune, each scooping up to the
-     * pitch and falling off it at the end as a shout does, pressed hard (a clip on the throat's
-     * buzz) and shaped by a mouth: "ho", or on an accent (`!`) an open "ha". Short notes are a war
-     * chant; a fifth (`1+5`) or an octave is a bigger crowd. Sits best an octave or two under a tune.
+     * A crowd shouting on a note: five men a note in two groups, left and right, none quite in
+     * tune and none quite together, each with an unsteady pitch (`wander`), scooping up to the
+     * note and dropping off it only as the shout lets go, so a long shout holds its pitch. Each
+     * group's throats are pressed hard together (a clip, which also brightens the shout as it
+     * swells and softens it as it dies) and shaped by a mouth that snaps open from an "h" of
+     * breath: "ho", or on an accent (`!`) an open "ha". Short notes are a war chant; a fifth
+     * (`1+5`) or an octave is a bigger crowd. Sits best an octave or two under a tune.
      */
     chant(part, dest, t, note) {
       const end = t + note.d
-      const out = quiet()
-      const stop = shape(out.gain, t, part.attack ?? 0.03, (note.vel * 1.3) / Math.sqrt(note.pitches.length), 0.8, 0.2, end, 0.1)
-      out.connect(dest)
-      const throat = drive(3)
-      for (const [f, q, share] of note.vel >= 0.95 ? SHOUT.ha : SHOUT.ho) throat.connect(filter('bandpass', f, q)).connect(level(share)).connect(out)
-      const into = level(0.5 / note.pitches.length)
-      into.connect(throat)
-      for (const midi of note.pitches) {
+      const count = note.pitches.length
+      // An accent is played at 0.93 or over (the player's looseness takes up to 7% off it), and a plain note under 0.86.
+      const to = note.vel >= 0.9 ? SHOUT.ha : SHOUT.ho
+      const top = hz(Math.max(...note.pitches))
+      const lifts = note.vel >= 0.9 ? SHOUT_LIFTS.ha : SHOUT_LIFTS.ho
+      const out = level((note.vel * CHANT_LEVEL) / Math.sqrt(count))
+      const edge = filter('lowpass', SHOUT_EDGE, EDGE_Q)
+      edge.connect(out).connect(dest)
+      const groups = ([[-0.4, 0.96], [0.4, 1.05]] as const).map(([pan, size]) => {
+        const vowel = sized(to, size, top)
+        const mouthed = mouth(SHOUT_WIDTHS, lifts, t, end - 0.02, 0.015, {
+          from: [vowel[0] * 0.7, vowel[1] * 0.9, vowel[2]],
+          to: vowel,
+          // The mouth closes on the end of a shout: "ho" ends as "hou".
+          shut: [vowel[0] * 0.75, vowel[1] * 0.85, vowel[2]],
+        })
+        const throat = drive(3)
+        const into = level(0.8 / count)
+        into.connect(throat).connect(mouthed.into)
+        const side = ctx.createStereoPanner()
+        side.pan.value = pan
+        // As loud to the ear whatever the notes, but for the rise with pitch: the mean over the chord's.
+        const even = 1 / Math.sqrt(note.pitches.reduce((sum, midi) => sum + heard(hz(midi), vowel, SHOUT_WIDTHS, lifts, SHOUT_EDGE) / climb(midi) ** 2, 0) / count)
+        mouthed.out.connect(level(even)).connect(side).connect(edge)
+        return { into, mouth: mouthed.into }
+      })
+      // A crowd is looser than a choir, but a short shout must still land on its beat.
+      const spread = Math.min(0.04, note.d * 0.2)
+      let stop = 0
+      note.pitches.forEach((midi, p) => {
         const f = hz(midi)
-        for (const cents of CROWD) {
-          const at = t + rand() * 0.012
+        CROWD.forEach((cents, k) => {
+          const at = p + k === 0 ? t : t + crowd() * spread
           const osc = ctx.createOscillator()
           osc.type = 'sawtooth'
-          osc.detune.value = cents
-          osc.frequency.setValueAtTime(f * 0.93, at)
-          osc.frequency.linearRampToValueAtTime(f, at + 0.04)
-          osc.frequency.setTargetAtTime(f * 0.89, Math.max(at + 0.08, t + note.d * 0.6), 0.12)
-          osc.connect(into)
+          osc.detune.value = cents + (crowd() - 0.5) * 12
+          osc.frequency.setValueAtTime(f * (0.9 + crowd() * 0.05), at)
+          osc.frequency.linearRampToValueAtTime(f, at + 0.03 + crowd() * 0.03)
+          // The drop comes with the release, not before it: at any length the held part of a shout is on its note.
+          osc.frequency.setTargetAtTime(f * (0.86 + crowd() * 0.06), Math.max(at + 0.09, end - 0.04), 0.1)
+          const g = quiet()
+          const over = shape(g.gain, at, (part.attack ?? 0.03) * (0.8 + crowd() * 0.5), 1, 0.7, 0.15, end, 0.1)
+          wander(osc.detune, at, over, 12)
+          osc.connect(g).connect(groups[(p + k) % 2]!.into)
           osc.start(at)
-          osc.stop(until(stop))
-        }
-      }
-      // The breath in front of the vowel.
-      burst(out, t, 'bandpass', 1800, 0.8, note.vel * 0.05, 0.03)
+          osc.stop(until(over))
+          stop = Math.max(stop, over)
+        })
+      })
+      // The "h": breath through the same mouths, in front of the vowel.
+      const breath = quiet()
+      const gone = strike(breath.gain, t, 0.35, 0.05, 0.004)
+      noise(t, gone - t)
+        .connect(filter('highpass', 600))
+        .connect(breath)
+      for (const group of groups) breath.connect(group.mouth)
     },
 
     /** A marimba: a wooden bar under a soft mallet, round and short. Chords are rolled; an arpeggio is spread across the note. */
@@ -1192,6 +1465,23 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
       source.playbackRate.value = 0.2
       source.connect(filter('highpass', 500)).connect(g).connect(dest)
     },
+    /**
+     * A field drum, the marching snare: a head tuned high, a hard stick's crack and a short buzz of
+     * wires, dry enough that a roll is heard as strokes. A tap is far under an accent (a ghost is
+     * 11 dB down, where the other drums' is 7), only the hardest hits have the rim in them, and no
+     * two strokes are tuned quite alike, so a roll is hands and not a machine. It is short, so it
+     * is struck harder than the kit's snare to be as loud: measured, a drumline's bar at the first
+     * levels sat 5.6 dB under the bars with brass in them.
+     */
+    field(dest, t, vel) {
+      const hit = vel ** 1.6
+      const tune = 1 + (rand() - 0.5) * 0.05
+      thump(dest, t, 340 * tune, 255 * tune, 0.02, hit * 0.5, 0.07)
+      burst(dest, t, 'bandpass', 4200 * tune, 1.2, hit * 0.75, 0.014)
+      burst(dest, t, 'highpass', 2000, 0.7, hit * 0.55, 0.09)
+      const rim = Math.max(0, vel - 0.85)
+      if (rim > 0) thump(dest, t, 620, 560, 0.01, rim * 1.4, 0.035)
+    },
   }
 
   return {
@@ -1199,6 +1489,85 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
     hit: (drum, dest, t, vel) => gated(dest, (gate) => HITS[drum](gate, t, vel)),
     drive,
   }
+}
+
+const between = (a: Formants, b: Formants, k: number): Formants => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]
+
+/**
+ * A vowel in a mouth of a given `size` (1 the table's; a group of smaller people rings a few
+ * percent higher). A singer whose note is over the first formant opens the jaw until the
+ * formant is back over the note, or the note would have no body: so does this, up to 1 kHz.
+ */
+const sized = (vowel: Formants, size: number, top: number): Formants => [Math.max(vowel[0] * size, Math.min(1000, top * 1.05)), vowel[1] * size, vowel[2] * size]
+
+/** The vowel `open` of the way from "oo" (0) through "oh" (0.5) to "ah" (1), in a voice `high` of the way from a man's (0) to a woman's (1). */
+function vowelAt(open: number, high: number, size: number, top: number): Formants {
+  const o = Math.max(0, Math.min(1, open)) * 2
+  const of = (who: 'low' | 'high'): Formants => (o < 1 ? between(VOWELS[who].oo, VOWELS[who].oh, o) : between(VOWELS[who].oh, VOWELS[who].ah, o - 1))
+  return sized(between(of('low'), of('high'), Math.max(0, Math.min(1, high))), size, top)
+}
+
+/** The ear's own tilt (the A curve) at `f` Hz, as a gain: 1 at 1 kHz, a twentieth at 100 Hz. */
+function earAt(f: number): number {
+  const f2 = f * f
+  return (1.2589 * (12194 ** 2 * f2 * f2)) / ((f2 + 20.6 ** 2) * Math.sqrt((f2 + 107.7 ** 2) * (f2 + 737.9 ** 2)) * (f2 + 12194 ** 2))
+}
+
+/**
+ * How loud to the ear a buzz at `f0` comes out of a mouth, as a power: a saw's harmonics, each
+ * through the three resonances and weighed by the ear's tilt. A harmonic that lands on a formant
+ * comes out many times louder than one between two, so a voice with fixed formants is uneven
+ * from note to note (the kit's first choir swung 11 dB between notes half an octave apart).
+ * A singer evens it out without thinking; here each note is divided by this.
+ */
+function heard(f0: number, formants: Formants, widths: Formants, lifts: Formants, edge: number): number {
+  const damp = 10 ** (-EDGE_Q / 10)
+  let power = 0
+  for (let k = 1; k <= 80 && k * f0 < 9000; k++) {
+    const f = k * f0
+    const e2 = (f / edge) ** 2
+    // The saw's harmonic, through the low-pass that sets its edge.
+    let through = 1 / (k * k * ((1 - e2) ** 2 + e2 * damp))
+    for (let i = 0; i < 3; i++) {
+      // A peaking filter, as the browser makes one: its gain is `lifts` dB at the formant and nothing far from it.
+      const a = 10 ** (lifts[i]! / 40)
+      const q = sharpness(formants[i]!, widths[i]!, lifts[i]!)
+      const x2 = (f / formants[i]!) ** 2
+      through *= ((1 - x2) ** 2 + (x2 * a * a) / (q * q)) / ((1 - x2) ** 2 + x2 / (a * a * q * q))
+    }
+    power += through * earAt(f) ** 2
+  }
+  return power
+}
+
+/**
+ * The `Q` that makes a peaking filter `lift` dB tall ring as a formant `width` Hz wide does. The
+ * filter's own resonance is its `Q` times the square root of its gain, so a taller peak of the
+ * same `Q` rings longer.
+ */
+const sharpness = (f: number, width: number, lift: number): number => f / (width * 10 ** (lift / 40))
+
+/** How much louder a voice is at a MIDI pitch than at A3, as a gain (`CLIMB`). */
+const climb = (midi: number): number => 10 ** ((((midi - 57) / 12) * CLIMB) / 20)
+
+/** The loop every singer's unsteadiness is read from (`WANDER_BANDS`): about 1 in its slow drift, to be scaled to cents. */
+function wanderLoop(ctx: BaseAudioContext, rand: () => number): AudioBuffer {
+  // Nothing in it is faster than 50 Hz, so a low rate holds it; 8 kHz is the lowest every browser must take.
+  const rate = 8000
+  const out = new Float32Array(rate * WANDER_SECONDS)
+  for (const [first, last, step, share, tilt] of WANDER_BANDS) {
+    let power = 0
+    for (let k = first; k <= last; k += step) power += k ** (-2 * tilt) / 2
+    for (let k = first; k <= last; k += step) {
+      const size = (share * k ** -tilt) / Math.sqrt(power)
+      const phase = rand() * Math.PI * 2
+      const turn = (Math.PI * 2 * k) / out.length
+      for (let i = 0; i < out.length; i++) out[i]! += size * Math.sin(turn * i + phase)
+    }
+  }
+  const buffer = ctx.createBuffer(1, out.length, rate)
+  buffer.copyToChannel(out, 0)
+  return buffer
 }
 
 /** A tanh soft clip as a wave shaper's curve, scaled so full scale in is full scale out. */

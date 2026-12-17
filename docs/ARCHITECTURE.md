@@ -214,7 +214,7 @@ src/
     radio.ts             Radio: a game's music over decks (files or synthesis), crossfades, holds, hotkeys
     music/               baker-engine/audio/music: songs as data, played by synthesis (its own subpath)
       notation.ts        Song, Part, Section; arrange: text patterns to timed notes; pure
-      kit.ts             createKit: 26 voices and 28 drums from oscillators and noise, no samples
+      kit.ts             createKit: 27 voices and 29 drums from oscillators and noise, no samples
       player.ts          createMix, liveDesk, createDeck: the mix and a radio Deck, scheduled on the audio clock
       analysis.ts        rub, tuneShape, endsOpen: numbers about a song's writing; pure
   input/                 BROWSER. Actions from keys, mouse, wheel and gamepad.
@@ -433,6 +433,19 @@ Done is decided by these, not by judgment:
   914, Churn 481 and Wave Dash 173 pass with it; in a browser, Ensonya's music lab rendered a song
   offline to the same levels as before the move (peak -1.3, mean -14.8 dBFS, no clipped sample)
   and played one live. Not verified: the voices have been measured, never heard by their author.
+
+- **2026-12-16 (`audio/music` gains a marching snare and a trombone: two additions):** for
+  Ensonya RTS's marching-band piece (its `docs/research/2026-12-15-code-music.md`, section 18).
+  `field` is a drum: a head tuned high, a stick's crack, 90 ms of wires, a ghost 11 dB under an
+  accent where the other drums' is 7, each stroke tuned a little off the last, so rolls of
+  twelve to the beat read as strokes. `trombone` is a voice: low brass whose filter opens past
+  where it settles, and which slides from the first pitch of `5,>1` to the last where `horn`
+  plays that as an arpeggio. 27 voices and 29 drums. Nothing Baker had changed: one name added
+  to each of `Voice` and `DRUMS`. Gates: typecheck clean, 452 tests in 43 files (one in
+  `test/acts.test.ts` ran past its five seconds while two other repositories' suites ran beside
+  it, and passes alone); Ensonya 1200, Churn 481 and Wave Dash 173 pass with it. Not verified:
+  measured in Ensonya's lab, never heard by their author. The same day another Ensonya session
+  began rebuilding the `choir` and `chant` voices on the owner's word; that change is its to log.
 
 - **2026-12-16 (`render/screen-reflections.ts`: an addition):** for Ensonya RTS's water, which now
   reflects what stands over it (its `docs/research/2026-12-16-water-reflections.md` and
