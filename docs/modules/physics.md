@@ -111,13 +111,25 @@ wakeStrips([{ trail, beam, hull: [halfLength, halfBeam] }], t, style, out, most)
 - **Cost** (Node 24 on the owner's desktop): 8 trails of 18 moments, 0.026 ms a frame. Doubles in a scratch array; no allocation a frame.
 - **Drawing it** is `world/wake-field.ts` (`modules/world.md`, Wake field): the strips drawn into a texture the water samples.
 
+## contact.ts: bodies with mass on the ground plane
+
+```ts
+interface Planar { x, z, vx, vz, heading, spin, invMass, invInertia }   // mutated in place; invMass 0 is a wall
+interface PlanarShape { radius, half, ahead? }                          // a capsule along the heading; half 0 is a disc
+contactOf(a, shapeA, b, shapeB, out): boolean     resolve(a, b, contact, { restitution, friction }, out?): ContactImpulse
+capsuleInertia(mass, shape)
+```
+
+One contact at a time, solved with one impulse at the point where two bodies touch, so a hit off a body's centre line turns it as well as shoving it, and friction along the touch (Coulomb, at most `friction` times the push) drags it. `contactOf` finds the closest points of two capsules' segments, the normal and the depth; `resolve` parts them by their inverse masses and applies the impulse, doing nothing to bodies already parting. It is not rigid-body physics: no stacking and no resting contact, which arcade bodies on the ground don't need. Added 2026-12-17 for the owner's play-through of Ensonya's cart race (`docs/research/2026-12-17-interaction-foundation.md`); a cart, a bale, a soldier shoving in a line and a villager stepping aside are all one of these.
+
 ## vehicle.ts: an arcade vehicle on the ground
 
 ```ts
-interface Vehicle { x, y, z, heading, speed, slip, stamina, burst, winded, drifting, boostHeld }   // mutated in place
+interface Vehicle { x, y, z, heading, speed, slip, stamina, burst, winded, drifting, boostHeld, spin, rally }   // mutated in place
 interface VehicleControls { throttle, steer, boost, drift }
 interface VehicleGround { height?(x, z), contact?(x, z, radius, out): boolean }                   // nav's RaceTrack.contact is one
-vehicleAt(x, z, heading, y?)   stepVehicle(v, controls, tuning, dt, ground?, out?): VehicleStep   collideVehicles(vs, tuning)   worldVelocity(v)
+vehicleAt(x, z, heading, y?)   stepVehicle(v, controls, tuning, dt, ground?, out?): VehicleStep   collideVehicles(vs, tuning | tunings, hits?)
+worldVelocity(v)   vehicleBody(v, tuning, out): Planar   setVehicleBody(v, body)                   // for a game's own contacts with a vehicle
 ```
 
 A kart racer's controller, on a game's fixed step: it drives on the plane and sits on the ground's height; it is not rigid-body physics. Added 2026-12-17 for Ensonya RTS's cart race. Every number is the game's (`VehicleTuning`).
@@ -126,7 +138,9 @@ A kart racer's controller, on a game's fixed step: it drives on the plane and si
 - **Turning** needs speed, full at `turnSpeed`, and eases off toward top speed by `understeer`.
 - **Boost on stamina:** a press spends `boostCost` for `boostSeconds` at `boostSpeed` and `boostAccel` times the plain ones; held, it bursts again as each ends. Stamina comes back at `staminaRecover` a second between bursts. Short of a burst's cost the vehicle is `winded`: no bursts and `windedSpeed` of its top speed until stamina is back to `rested`. A press that finds no stamina says so (`balked`).
 - **Slopes:** the ground's height pulls along the grade by `slope`. Throttle from rolling back brakes and carries on forward in the same step: stopping at 0 there left a vehicle on any rise stuck for good, the slope pulling it below 0 every step (found in Ensonya's race lab, fixed before it shipped).
-- **Walls and each other:** `contact` puts the vehicle back on the road, bounces what ran into the wall by `bounce` and scrapes `scrape` off what runs along it. `collideVehicles` parts overlapping vehicles half each and trades the closing speed (equal weights), each pair once in index order.
+- **Walls and each other** go through `contact.ts`. The body is a capsule (`half` each way along the heading from a middle `ahead` of the point, `radius` round) of `mass`. The ground's `contact` is asked at both ends of it, and each end over an edge gets one impulse from a wall of infinite mass: `bounce` of the closing speed back, `friction` along the touch. A glance pushes little, so it costs little speed, and its lever turns the vehicle along the wall; a head-on hit stops it. `collideVehicles` is capsule against capsule with each vehicle's own mass (one tuning for all or one each): a heavier one shoves a lighter one, a hit at the tail spins it, one at the middle shoves it; each pair once in index order, every meeting that closed written to `hits` for the game's reactions and sounds. `spin` (from hits) turns the frame as steering does and dies away by `spinDamp`.
+- **Recovery:** a hit closing faster than `recoverAt` gives `recoverAccel` times the acceleration, fading over `recoverSeconds`, and lets the vehicle turn with no speed meanwhile (a horse swings its cart round on the spot), so a crash costs a second or two. Ensonya's cart: a 15 degree graze keeps 95% of its speed, a 60 degree hit is back to 80% of top speed in 0.5 s, a dead-straight one in 1.2 s.
+- **Changed 2026-12-17** (the owner's leave to change Baker's racing pieces): until then a wall took `scrape` of the speed on every step of contact, so a cart leaning on a rail kept 0.88 to the power of the steps, 8% after a third of a second, and the owner found a touch of the rail stopped a cart dead; and vehicles were equal discs that traded speed along the line between them, with no spin. `scrape` is gone; `half`, `ahead`, `mass`, `friction`, `spinDamp` and the three `recover` numbers are new.
 - Directions as `nav` has them: heading 0 faces +z, turning toward +x; + `steer` and + `slip` are left.
 
 Wave Dash's runners are a different body (a box through brushes, `move.ts`); a vehicle mode there (a cart, a sled) would take this one.

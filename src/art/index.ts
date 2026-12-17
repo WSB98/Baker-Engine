@@ -28,6 +28,34 @@ export { CLOTH_VERTEX, HEM_FOLLOW, HEM_MARGIN, HEM_STIFFNESS, hemLegsOf, hemPiec
 export { ACTS, actor, Cast, rgbOf, type Act, type Actor, type CastOptions, type Frame } from './cast'
 export { crowdArt, type CrowdArt, type Species } from './crowd'
 export { faceFrom, PLAIN_FACE, SHUT_EYES_BIT, type Face } from './face'
+export { cycleOf, GAIT, GAIT_GLSL, gaitDrop, gaitElbow, gaitLean, gaitLeg, gaitSwing, runOf, sprintOf, strideFor } from './gait'
+export {
+  armFrameOf,
+  builtPoint,
+  carried,
+  HandClips,
+  handLayer,
+  Hands,
+  HANDS_GLSL,
+  HOLDS,
+  itemCode,
+  MOTIONS,
+  packHand,
+  REACH,
+  reachFor,
+  SOCKETS,
+  SWINGS,
+  type Arms,
+  type ArmsHeld,
+  type Copy,
+  type Equipment,
+  type Hand,
+  type HandEvent,
+  type Hold,
+  type Motion,
+  type Socket,
+  type Swing,
+} from './hands'
 export { GroundCover, stoneGeometry, tuftGeometry, type CoverRgb, type CoverRing, type CoverSite, type CoverSpot, type GroundCoverOptions } from './ground-cover'
 export {
   bake,
@@ -42,6 +70,7 @@ export {
   figurePieces,
   HAND,
   heightsOf,
+  ITEM_SHOW,
   JOINT,
   loft,
   ROLES,
@@ -60,7 +89,7 @@ export {
   type Role,
   type Template,
 } from './figure'
-export { actPoseOf, apply, frameOf, LIMB, limbsOf, mul, transpose, type ActPose, type Capsule, type Frame3, type Gait, type Limbs, type Mat3, type Vec3 } from './limbs'
+export { actPoseOf, apply, frameOf, handAt, LIMB, limbsOf, mul, transpose, type ActPose, type Capsule, type Frame3, type Gait, type Limbs, type Mat3, type Vec3 } from './limbs'
 export { COATS, groomPose, idlePose, PART, Rabbit, REST, type Coat, type RabbitOptions, type RabbitPose, type RabbitQuality } from './rabbit'
 export { assemble, ellipsoid, hinge, Rig, type Binding, type Piece } from './rig'
 export { field, gradient, shrinkWrap, type Field, type Prim, type V3, type WrapOptions } from './sdf'

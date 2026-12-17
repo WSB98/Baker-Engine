@@ -3,5 +3,6 @@ export { bakeFlight, sampleFlight, type Flight, type FlightOptions, type Vec3 } 
 export { boxBrush, brushContains, brushFaces, brushFromPlanes, brushVertices, prismBrush, type Brush, type Plane } from './brush'
 export { CollisionWorld, emptyTrace, TRACE_EPSILON, type Hull, type Trace } from './trace'
 export { CUSP, cuspOf, KELVIN, STRIP, wakeBuffers, wakeStrips, WakeTrail, type WakeBuffers, type WakeMoment, type WakeOptions, type WakeRow, type WakeStyle } from './wake'
-export { collideVehicles, emptyVehicleStep, stepVehicle, vehicleAt, worldVelocity, type Vehicle, type VehicleContact, type VehicleControls, type VehicleGround, type VehicleStep, type VehicleTuning } from './vehicle'
+export { capsuleInertia, contactOf, emptyContactImpulse, emptyPlanarContact, resolve, type ContactImpulse, type ContactMaterial, type Planar, type PlanarContact, type PlanarShape } from './contact'
+export { collideVehicles, emptyVehicleStep, setVehicleBody, stepVehicle, vehicleAt, vehicleBody, worldVelocity, type Vehicle, type VehicleContact, type VehicleControls, type VehicleGround, type VehicleHit, type VehicleStep, type VehicleTuning } from './vehicle'
 export { clipVelocity, emptyContacts, fits, groundTrace, MAX_CONTACTS, slideMove, stepSlideMove, type Body, type Contacts } from './move'

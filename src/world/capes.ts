@@ -135,7 +135,7 @@ export class Capes {
     const motion = capeMotion(a, time, wind, this.metre)
     const gait = capeGait(a)
     const swing: CapeSwing = { ...CAPE_STILL, gait: [motion.gait[0] - gait[0], motion.gait[1] - gait[1]], wind: motion.wind, yaw: motion.yaw, weight: motion.weight }
-    const limbs = { torso: limbsOf(a, frame, time).torso, capsules: [] }
+    const limbs = { ...limbsOf(a, frame, time), capsules: [] }
     const from = new Float32Array(rest.length)
     for (let k = 0; k < LATTICE_POINTS; k++) {
       const q: Vec3 = [rest[k * 3]!, rest[k * 3 + 1]!, rest[k * 3 + 2]!]

@@ -15,6 +15,11 @@ import { emptyPlace, emptyPoint, type RaceTrack } from './track'
  * - **The speed** (`speedProfile`) at each point is what the line's bend allows at a given sideways
  *   grip, capped at top speed, then brought down ahead of every bend by what braking can shed.
  *
+ * A field has temperament too (`RacerStyle` `nerve`, `temper`, `guard`): racers give way or hold
+ * their ground alongside, go after whoever bumped them (`bumped`), and cover a racer closing from
+ * behind. A game shows a hit's loss of control by easing and swerving the controls a racer returns
+ * (`play` `Reaction`), as it would a player's.
+ *
  * Pure and deterministic (`dtrig`, `stream`). Wave Dash's bots follow a line the same way (pursuit of
  * a point ahead by speed, a skill spread by seat): they could take `RacerStyle`'s spread and this
  * pursuit when it moves onto `nav`.
@@ -49,6 +54,15 @@ export interface RacerStyle {
   readonly keep: number
   /** How far it weaves off its line, as a share of the half width. */
   readonly weave: number
+  /**
+   * Its temperament, each 0 to 1. `nerve`: alongside another, how firmly it holds its ground (0 gives
+   * way, easing off and edging over). `temper`: after a hard bump, how long it goes after whoever
+   * bumped it, steering into them while they are near. `guard`: how hard it covers a racer closing
+   * from behind, moving across onto their line.
+   */
+  readonly nerve: number
+  readonly temper: number
+  readonly guard: number
 }
 
 /** The racer's vehicle, as far as driving it goes: `physics` `VehicleTuning` has these. */
@@ -57,6 +71,8 @@ export interface RacerCar {
   readonly boostSpeed: number
   readonly boostCost: number
   readonly radius: number
+  /** Half its length past the radius, for a long body (a capsule): when another is alongside. */
+  readonly half?: number
 }
 
 export interface RacerContext {
@@ -89,9 +105,16 @@ export function racerStyles(seed: number, count: number, paces: readonly [low: n
       look: 0.45 + rand() * 0.35,
       keep: 0.15 + rand() * 0.45,
       weave: rand() * 0.18,
+      nerve: rand(),
+      temper: rand(),
+      guard: rand(),
     }
   })
 }
+
+/** Seconds of grudge a bump of strength 1 gives a racer of full temper; and how near behind a racer is guarded against, metres in the track's units as widths. */
+const GRUDGE = 4
+const GUARD_REACH = 1.5
 
 /**
  * The racing line: an offset to the left of the centre line at every sample, within `margin` of
@@ -173,6 +196,9 @@ export class Racer {
   private stuck = 0
   private reversing = 0
   private time = 0
+  /** Who it is after, by their place in the field, and for how many more seconds. */
+  private grudgeOn = -1
+  private grudge = 0
 
   constructor(
     private readonly track: RaceTrack,
@@ -192,10 +218,25 @@ export class Racer {
     return this.place
   }
 
+  /** The racer `by` (its place in the field `drive` is given) bumped this one, `strength` 1 being hard: a racer with temper remembers. */
+  bumped(by: number, strength: number): void {
+    const seconds = GRUDGE * this.style.temper * Math.min(1, strength)
+    if (seconds > this.grudge) {
+      this.grudge = seconds
+      this.grudgeOn = by
+    }
+  }
+
+  /** Who it is after now, by their place in the field, or -1. */
+  get after(): number {
+    return this.grudge > 0 ? this.grudgeOn : -1
+  }
+
   /** Its controls for one step of `dt` seconds. `me` is in `field` too and is skipped there. */
   drive(me: RacerView, field: readonly RacerView[], context: RacerContext, dt: number, out: RacerInput = { throttle: 0, steer: 0, boost: false, drift: false }): RacerInput {
     const t = this.track
     this.time += dt
+    if (this.grudge > 0) this.grudge = Math.max(0, this.grudge - dt)
     t.nearest(me.x, me.z, this.place, this.place.index)
     const s = this.place.s
     const top = this.car.topSpeed
@@ -222,13 +263,33 @@ export class Racer {
     const k = Math.floor(target / t.step) % t.count
     const room = t.half - this.car.radius * 1.5
     let lateral = this.line[k]! + (this.style.bias + this.style.weave * dsin(this.phase + this.time * this.rate * 6.283185307179586)) * t.half
-    for (const o of field) {
+    let ease = 1
+    let chasing = false
+    for (let i = 0; i < field.length; i++) {
+      const o = field[i]!
       if (o === me || (o.x - me.x) ** 2 + (o.z - me.z) ** 2 > (ahead * 1.4) ** 2) continue
       t.nearest(o.x, o.z, this.other, this.place.index)
       const gap = t.ahead(s, this.other.s)
-      if (gap <= 0 || gap > ahead * 1.4) continue
       const across = lateral - this.other.lateral
-      if (Math.abs(across) > this.car.radius * 2.6) continue
+      // A grudge: steer into them while they are near, ahead or alongside.
+      if (i === this.after && gap > -this.car.radius * 2 && gap < ahead * 1.4) {
+        lateral = this.other.lateral
+        chasing = true
+        continue
+      }
+      // Alongside: hold the ground, or give way by how little nerve it has.
+      if (Math.abs(gap) < 2 * (this.car.radius + (this.car.half ?? 0)) && Math.abs(across) < this.car.radius * 2.6) {
+        const away = across === 0 ? 1 : Math.sign(across)
+        lateral += away * (1 - this.style.nerve) * this.car.radius
+        ease = Math.min(ease, 1 - 0.3 * (1 - this.style.nerve))
+        continue
+      }
+      // Closing from behind: cover them, by how much it guards.
+      if (gap < 0 && gap > -t.width * GUARD_REACH && o.speed > me.speed) {
+        lateral += (this.other.lateral - lateral) * this.style.guard * 0.6
+        continue
+      }
+      if (gap <= 0 || gap > ahead * 1.4 || Math.abs(across) > this.car.radius * 2.6) continue
       // Pass on the side with more road, by enough to clear it.
       const left = t.half - this.other.lateral
       const right = t.half + this.other.lateral
@@ -247,11 +308,13 @@ export class Racer {
     for (let j = 0; j <= brakeReach; j++) limit = Math.min(limit, this.speeds[(Math.floor(s / t.step) + j) % t.count]!)
     // On a straight at top speed there is nothing to hold back for: a burst runs on past it.
     const goal = limit >= top * 0.999 ? Infinity : limit * pace
-    out.throttle = speed < goal ? 1 : speed > goal * 1.08 ? -1 : 0.2
+    const throttle = speed < goal ? 1 : speed > goal * 1.08 ? -1 : 0.2
+    out.throttle = throttle > 0 ? throttle * ease : throttle
 
-    // Boost on a straight that runs on, with stamina above what it keeps (none kept on the last lap).
-    const keep = context.final ? 0 : this.style.keep
-    const straight = limit >= top * 0.97 && Math.abs(off) < 0.15
+    // Boost on a straight that runs on, with stamina above what it keeps (none kept on the last lap);
+    // and to catch whoever it is after.
+    const keep = context.final || chasing ? 0 : this.style.keep
+    const straight = (limit >= top * 0.97 && Math.abs(off) < 0.15) || chasing
     out.boost = straight && !me.winded && me.stamina - this.car.boostCost >= keep && speed > top * 0.5
     return out
   }

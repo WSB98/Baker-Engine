@@ -525,7 +525,7 @@ export const CAPE_VERTEX: Hook = {
       float s = k == 0 ? -1.0 : 1.0;
       float raise = k == 0 ? raiseR : raiseL;
       float turnIn = k == 0 ? inR : -inL;
-      mat3 A = rotY(turnIn) * rotX((k == 0 ? -swing : swing) * 0.9 * free * (1.0 - min(1.0, abs(raise))) - raise);
+      mat3 A = rotY(turnIn) * rotX((k == 0 ? -swing : swing) * 0.9 * (k == 0 ? looseR : looseL) * (1.0 - min(1.0, abs(raise))) - raise);
       mat3 F = rotX(-(k == 0 ? elbowR : elbowL));
       vec3 S = vec3(s * aPivot.x, aPivot.y, 0.0);
       float elbowY = aPivot.y + ${f(JOINT.elbow - JOINT.shoulder)} * reach;
@@ -536,14 +536,14 @@ export const CAPE_VERTEX: Hook = {
       ca[k * 2 + 1] = E; cb[k * 2 + 1] = S + A * (F * (tip - J) + J - S); cr[k * 2 + 1] = ${f(FIST)} * girth;
     }
     float tall = act.w / ${f(JOINT.hip)};
-    float c = cos(gait.y + 0.35);
     vec3 hipJ = vec3(0.0, act.w, 0.0);
     vec3 kneeJ = vec3(0.0, ${f(JOINT.knee)} * tall, 0.0);
     for (int k = 0; k < 2; k++) {
       float s = k == 0 ? -1.0 : 1.0;
-      mat3 L = rotX((k == 0 ? swing : -swing) - legs);
-      float u = max(0.0, k == 0 ? -c : c);
-      mat3 K = rotX(knees + 1.8 * gait.z * u * sqrt(u));
+      // Each leg as the pose has it (gait.ts): its thigh's swing forward and its knee's bend.
+      vec3 g = k == 0 ? legR : legL;
+      mat3 L = rotX(-g.x - legs);
+      mat3 K = rotX(knees + g.y);
       vec3 knee = L * (vec3(s * aPivot.z, kneeJ.y, 0.0) - hipJ) + hipJ;
       vec3 ankle = L * (K * (vec3(s * aPivot.z, 0.1 * tall, 0.0) - kneeJ) + kneeJ - hipJ) + hipJ;
       // The legs stay put as the upper body turns: into its frame with the cape.

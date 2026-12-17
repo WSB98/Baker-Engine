@@ -3,7 +3,8 @@ import { CAPE_VERTEX } from '../src/art/cape'
 import { ACTS, Cast } from '../src/art/cast'
 import { BONE, BUILD, capeFrameOf, heightsOf, type Build } from '../src/art/figure'
 import { CLOTH_VERTEX, hemLegsOf } from '../src/art/hem'
-import { apply, frameOf, LIMB, limbsOf, transpose, type Gait, type Vec3 } from '../src/art/limbs'
+import { armFrameOf, HandClips, MOTIONS, packHand, REACH, SWINGS, type Equipment } from '../src/art/hands'
+import { actPoseOf, apply, frameOf, LIMB, limbsOf, transpose, type Gait, type Vec3 } from '../src/art/limbs'
 import { toonLook } from '../src/art/toon'
 import { gustOf } from '../src/art/gust'
 import { GUST_GLSL } from '../src/art/wind'
@@ -23,6 +24,12 @@ interface Vec {
 interface Mat {
   readonly m: number[]
 }
+/** A float RGBA texture's texels, for `texelFetch`. */
+interface Texture {
+  readonly width: number
+  readonly texels: readonly Vec[]
+}
+const textureOf = (data: Float32Array, width: number): Texture => ({ width, texels: Array.from({ length: data.length / 4 }, (_, i) => ({ v: [...data.subarray(i * 4, i * 4 + 4)] })) })
 const isVec = (a: unknown): a is Vec => typeof a === 'object' && a !== null && 'v' in a
 const isMat = (a: unknown): a is Mat => typeof a === 'object' && a !== null && 'm' in a
 
@@ -248,6 +255,16 @@ const BUILTINS: Record<string, (...a: Value[]) => Value> = {
   acos: (a) => each([a], Math.acos),
   asin: (a) => each([a], Math.asin),
   fract: (a) => each([a], (x) => x! - Math.floor(x!)),
+  floor: (a) => each([a], Math.floor),
+  mod: (a, b) => each([a, b], (x, y) => x! - y! * Math.floor(x! / y!)),
+  atan: (a, b) => (b === undefined ? each([a], Math.atan) : each([a, b], Math.atan2)),
+  // A texture here is its texels, row after row (`texture` in the scope), each row `width` wide.
+  texelFetch: (t, at) => {
+    const { width, texels } = t as unknown as Texture
+    const [x, y] = (at as Vec).v
+    return texels[y! * width + x!]!
+  },
+  ivec2: (a, b) => ({ v: [a as number, b as number] }),
   min: (a, b) => each([a, b], Math.min),
   max: (a, b) => each([a, b], Math.max),
   clamp: (a, lo, hi) => each([a, lo, hi], (x, l, h) => Math.min(h!, Math.max(l!, x!))),
@@ -271,7 +288,10 @@ const BUILTINS: Record<string, (...a: Value[]) => Value> = {
 
 class Scope {
   private readonly vars = new Map<string, Value>()
-  constructor(private readonly up: Scope | null) {}
+  constructor(private readonly up: Scope | null) {
+    // The root holds GLSL's two boolean literals, read as names.
+    if (!up) this.vars.set('true', true).set('false', false)
+  }
   has(name: string): boolean {
     return this.vars.has(name) || (this.up?.has(name) ?? false)
   }
@@ -440,8 +460,32 @@ function between(text: string, from: string, to: string): string {
 
 const shader = new Cast(toonLook(), { slots: { street: { count: 1, vertices: 100 } }, vertex: CAPE_VERTEX }).material.vertexShader
 /** The pose's helpers, the pose up to the hook, and the hook's limbs (closing its open branch). */
-const HELPERS = (shader.match(/mat3 rot[XYZ]\(float a\) \{[^\n]*\}/g) ?? []).join('\n')
-const POSE = between(shader, 'float swing = sin(gait.y) * gait.z;', 'if (bone == 9 && gait.w < 0.5) {')
+const HELPERS = [
+  ...(shader.match(/mat3 rot[XYZ]\(float a\) \{[^\n]*\}/g) ?? []),
+  between(shader, '// gait.ts: begin', '// gait.ts: end'),
+  between(shader, '// hands.ts: begin', '// hands.ts: end'),
+].join('\n')
+
+/** The hands' clips the cases play, and what they carry: a sword at the left hip, a book at the belt, a staff on the back. */
+const CLIPS = new HandClips(8)
+const SWORD: Equipment = { hands: 1, hand: 'right', stow: 'hipL', size: 0.8, axis: 1.05, hold: 'ready', draw: MOTIONS.draw, put: MOTIONS.draw }
+const BOOK: Equipment = { hands: 1, hand: 'left', stow: 'beltL', size: 0.25, axis: 0, hold: 'chest', draw: MOTIONS.quick, put: MOTIONS.quick }
+const STAFF: Equipment = { hands: 2, hand: 'right', stow: 'back', size: 0.9, axis: Math.PI, hold: 'both', draw: MOTIONS.heavy, put: MOTIONS.heavy }
+const HAND_CASES: Partial<Gait>[] = [
+  // A sword held ready, walking; and drawn, reached for at 2.7.
+  { stride: 0.6, phase: 0.7, hands: [packHand(0, 'ready', 1, 1), 0, 0, 0] },
+  { stride: 0.3, phase: 1.9, hands: [packHand(CLIPS.drawOf(SWORD), 'ready', 0, 1), 2.4, 0, 0] },
+  // A book taken from the belt in the left hand while the sword stays in the right.
+  { hands: [packHand(0, 'ready', 1, 1), 0, packHand(CLIPS.drawOf(BOOK), 'chest', 0, 2), 2.45] },
+  // A staff held in both hands, running; and put away on the back, half done at 2.7.
+  { stride: 0.9, phase: 2.2, hands: [packHand(0, 'both', 3, 3), 0, 0, 0] },
+  { hands: [packHand(CLIPS.putOf(STAFF), 'both', 3, 0), 2.1, 0, 0] },
+  // A throw over the shoulder, let go at 2.7, and a strike with the sword in an act that owns the arms.
+  { stride: 0.6, phase: 4.1, hands: [packHand(CLIPS.swingOf(SWINGS.throw, 'right'), 'none', 1, 0), 2.25, 0, 0] },
+  { act: 3, beat: 4.3, hands: [packHand(CLIPS.swingOf(SWINGS.strike, 'right'), 'ready', 1, 1), 2.4, 0, 0] },
+]
+const CLIP_TEXTURE = textureOf(CLIPS.data, 3) as unknown as Value
+const POSE = between(shader, 'vec3 legR = vec3(0.0), legL = vec3(0.0);', 'if (bone == 9 && gait.w < 0.5) {')
 const HOOK = between(shader, 'if (bone == 9 && gait.w < 0.5) {', '// The column through the vertex') + '}'
 
 /** Runs the cast's pose and the cape hook's limbs for one cape vertex of a figure built `b`. */
@@ -456,6 +500,10 @@ function shaderLimbs(g: Gait, b: Build, time: number, act: number) {
     act: { v: [act, g.beat, 0, g.hip] },
     more: { v: [1, 0, 0, 0] },
     cloth: { v: [-1, 0, 0, 0] },
+    hands: { v: [...(g.hands ?? [0, 0, 0, 0])] },
+    reach: { v: [...(g.reach ?? REACH)] },
+    uHandClips: CLIP_TEXTURE,
+    aShow: 0,
     aBone: BONE.cape,
     aPivot: { v: [frame.shoulderX, frame.shoulderY, frame.legX] },
     aPrint: { v: [frame.arms, frame.girth] },
@@ -475,6 +523,7 @@ function shaderLimbs(g: Gait, b: Build, time: number, act: number) {
   const T = scope.get('T') as Mat
   return {
     torso: T,
+    sink: scope.get('sink') as number,
     capsules: [0, 1, 2, 3, 4, 5, 6, 7].map((i) => ({
       a: (scope.get('ca') as Vec[])[i]!.v,
       b: (scope.get('cb') as Vec[])[i]!.v,
@@ -484,7 +533,7 @@ function shaderLimbs(g: Gait, b: Build, time: number, act: number) {
 }
 
 describe("the biped's pose, written three times", () => {
-  const gait = (over: Partial<Gait>, b: Build): Gait => ({ phase: 0, stride: 0, armR: 0, armL: 0, turn: 0, act: 0, beat: 0, hip: heightsOf(b).hip, ...over })
+  const gait = (over: Partial<Gait>, b: Build): Gait => ({ phase: 0, stride: 0, armR: 0, armL: 0, turn: 0, act: 0, beat: 0, hip: heightsOf(b).hip, reach: armFrameOf(b), ...over })
   const BUILDS: Record<string, Build> = {
     reference: BUILD,
     'broad, long-armed and short-legged': { ...BUILD, girth: 1.3, arms: 1.15, legs: 0.85, shoulders: 1.2 },
@@ -493,10 +542,16 @@ describe("the biped's pose, written three times", () => {
     {},
     { stride: 0.6, phase: 0.7 },
     { stride: 0.3, phase: 2.9, armR: 0.5, armL: -0.2 },
+    // A run, a sprint, and a run carrying (gait.ts): the run's legs, arms and lean.
+    { stride: 0.9, phase: 1.3 },
+    { stride: 1.4, phase: 4.0 },
+    { stride: 1.15, phase: 5.6, act: 3 },
     ...ACTS.map((_, act) => ({ act, beat: 1.3 + act, stride: act === 1 ? 0.2 : 0, phase: 1.1 })),
     // Standing idle at beats whose spells hold each gesture at these times: arms folded (1.5), a
     // hand to the chin (2), hands clasped (4), and arms folded then out at a spell's end (4.5).
     ...[1.5, 2, 4, 4.5].map((beat) => ({ act: 1, beat })),
+    // Things in hand (hands.ts): held, drawn, put away, thrown and struck with.
+    ...HAND_CASES,
   ]
 
   test('the interpreter reads the hook and the pose it rebuilds from', () => {
@@ -511,11 +566,13 @@ describe("the biped's pose, written three times", () => {
       for (const over of CASES) {
         for (const time of [0, 2.7, 11.4]) {
           const g = gait(over, b)
-          const cpu = limbsOf(g, f, time)
+          const cpu = limbsOf(g, f, time, CLIPS)
           const gpu = shaderLimbs(g, b, time, g.act)
           const label = `${JSON.stringify(over)} at ${time}`
           // The body's turn about the hips: row-major here, column-major there.
           for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) expect(gpu.torso.m[c * 3 + r]!, label).toBeCloseTo(cpu.torso[r * 3 + c]!, 5)
+          // The act's sink, which `handAt` takes off as the shader does (the walk's drop is the same function).
+          expect(actPoseOf(g, time).sink, label).toBeCloseTo(gpu.sink, 5)
           // The hook's limbs are in the upper body's frame, as the cape is; limbsOf's in the figure's.
           const back = transpose(cpu.torso)
           const local = (p: readonly number[]): Vec3 => {
@@ -540,14 +597,14 @@ describe("the biped's pose, written three times", () => {
   const cloth = new Cast(toonLook(), { slots: { street: { count: 1, vertices: 100 } }, vertex: CLOTH_VERTEX }).material.vertexShader
   const HEM_LEGS = between(cloth, 'if (bone == 10 && gait.w < 0.5) {', '    vec2 ho =') + '}'
   test("the hem's hook makes the legs limbsOf makes", () => {
-    expect(between(cloth, 'float swing = sin(gait.y) * gait.z;', 'if (bone == 9 && gait.w < 0.5) {')).toBe(POSE)
+    expect(between(cloth, 'vec3 legR = vec3(0.0), legL = vec3(0.0);', 'if (bone == 9 && gait.w < 0.5) {')).toBe(POSE)
     for (const [name, b] of Object.entries(BUILDS)) {
       const f = frameOf(b)
       const frame = capeFrameOf(b)
       for (const over of CASES) {
         for (const time of [0, 2.7]) {
           const g = gait(over, b)
-          const cpu = limbsOf(g, f, time)
+          const cpu = limbsOf(g, f, time, CLIPS)
           const machine = new Machine()
           const scope = new Scope(null)
           const values: Record<string, Value> = {
@@ -557,6 +614,10 @@ describe("the biped's pose, written three times", () => {
             act: { v: [g.act, g.beat, 0, g.hip] },
             more: { v: [1, 0, 0, 0] },
             cloth: { v: [-1, 0, 0, 0] },
+            hands: { v: [...(g.hands ?? [0, 0, 0, 0])] },
+            reach: { v: [...(g.reach ?? REACH)] },
+            uHandClips: CLIP_TEXTURE,
+            aShow: 0,
             aBone: BONE.hem,
             aPivot: { v: [0, 0.98, frame.legX] },
             aPrint: { v: [0, frame.girth] },

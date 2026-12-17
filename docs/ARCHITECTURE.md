@@ -105,6 +105,7 @@ Arrows point from a layer to the layers that may use it. Each layer may import e
 | `input` | no (browser) | runtime, math | (none) | [modules/input.md](./modules/input.md) |
 | `nav` | yes | math | (none) | [modules/nav.md](./modules/nav.md) |
 | `physics` | yes | math | (none) | [modules/physics.md](./modules/physics.md) |
+| `play` | yes | physics, nav, math | (none) | [modules/play.md](./modules/play.md) |
 | `art` | no (Three.js) | nav, math | `three` | [modules/art.md](./modules/art.md) |
 | `world` | no (browser) | art, nav, physics, render, runtime, math, kernel | `three` | [modules/world.md](./modules/world.md) |
 | `scenes` | no (browser) | world, art, nav, physics, render, runtime, math, kernel | `three` | [modules/scenes.md](./modules/scenes.md) |
@@ -181,13 +182,22 @@ src/
     laps.ts              Laps: lap and checkpoint timing and standings from the distance each racer covers round a loop
     racer.ts             Racer, racingLine, speedProfile, racerStyles: computer racers following a racing line
   physics/               PURE. Things that move and hit.
-    vehicle.ts           stepVehicle, collideVehicles: an arcade vehicle with grip, drift, a boost on stamina, walls
+    contact.ts           contactOf, resolve: capsules and discs with mass on the ground plane, one impulse with spin and friction
+    vehicle.ts           stepVehicle, collideVehicles: an arcade vehicle with grip, drift, a boost on stamina, a body with weight
     flight.ts            bakeFlight, sampleFlight: a throw simulated once, played back from samples
     brush.ts             Plane, Brush (convex, axial bevels), boxBrush, prismBrush, brushFaces for rendering
     trace.ts             CollisionWorld: box traces through brushes on a uniform grid; TRACE_EPSILON; touching is inside
     move.ts              clipVelocity, slideMove, stepSlideMove, groundTrace, fits: the Quake-lineage character slide
     cloth.ts             Lattice, CLOTH: capes as 4 by 4 lattices, Verlet with tethers, stepped on a fixed step
     wake.ts              WakeTrail, cuspOf, wakeStrips: Kelvin wakes laid along the path a hull sailed
+  play/                  PURE. How actors touch, hit and affect each other.
+    react.ts             Reaction: a hit's shake, hop, sway, stagger with a recovery curve, flinch
+    effects.ts           Effects: timed status effects as modifiers on an actor's stats, stacking and capped
+    items.ts             Held, Pickups, dealItem: items as rows behind one use interface, held, dealt, picked up
+    throws.ts            Throws, aimThrow: things thrown on arcs, led onto moving targets, swept between steps
+    strike.ts            strikeTargets: a reach strike's arc to one side, who it lands on and which way it pushes
+    spawners.ts          Spawners: places that act now and then on whoever comes near (a crowd that throws)
+    events.ts            EventStream: a ring of interaction events the sim writes and sound, dust and the HUD read
   art/                   THREE.JS. Characters built in code.
     toon.ts              toonLook, toon(): the house toon surface and its ink outline, with GLSL hooks
     rig.ts               assemble, ellipsoid, Rig, hinge: many pieces, one geometry, posed by part
@@ -297,6 +307,64 @@ Done is decided by these, not by judgment:
 4. **A consumer still passes its own gates** when an engine change affects it (M1 onward): Churn's typecheck, tests and `npm run sim`.
 
 ## Decisions log
+
+- **2026-12-17 (`art`: a gait by pace and a hands layer; the cast's row and pose changed).** The
+  owner found Ensonya's fleeing sprint rough, the legs apart, and asked for adaptive animation, a
+  spellbook as a thing at the belt, and `equip` that puts away only what it must. Their leave,
+  relayed by Ensonya's lead session: Baker's existing exports may change (rig, figure, limbs, crowd)
+  provided Baker's, Churn's, Wave Dash's and Ensonya's gates pass. The research is
+  `docs/research/2026-12-17-animation-foundation.md`; the reference is `docs/modules/art.md`, "Gait"
+  and "Hands". Decided:
+  - **The pose stays parametric in the vertex shader.** No skeleton, no skinning, no clip textures:
+    thousands of figures in one draw stay free on the CPU frame to frame. Layers sit over it as
+    functions of the row and the stage clock.
+  - **A stride is pace, not swing** (`gait.ts`): 0.6 a brisk walk, exactly as before, 0.9 a run, 1.4
+    a sprint, the run's and sprint's legs fitted to published joint angles. The sprint drew a hip
+    swing of 1.4 radians before.
+  - **Items twice, swapped on the GPU** (`FigurePiece.item`, `ITEM_SHOW`): a carried thing is baked
+    in hand and on its socket, and the shader shows one by the hands' state at the clip's contact.
+    The other copy costs its vertices; Ensonya keeps none at its far level.
+  - **Two-bone IK per figure's own arm frame** (`Actor.reach`), so motions are authored once on the
+    reference body and every build reaches its own hip.
+  - **Arm motion is `art`'s; what an item does is `play`'s.** The cart race's `play` layer (items,
+    throws, strikes) tells the hands what to play; `art` cannot import `play`, and a game joins the
+    two through its own item row.
+  - **Changed:** the row is eight texels (six), `Actor` has `hands` and `reach`, `limbsOf` takes the
+    clips and a `Gait` may give `hands` and `reach`, the cape and hem hooks rebuild the legs from the
+    gait and the arms' swing from each arm's share (`looseR`, `looseL`). Every consumer's gates pass.
+
+- **2026-12-17 (a new pure layer, `play`; contact with mass; the vehicle and racers changed).** The
+  owner played Ensonya's cart race and found it "a little rough and rigid": a touch of a rail
+  stopped a cart dead, and the rival racers never reacted to being hit. Their leave, relayed by
+  Ensonya's lead session: Baker's existing exports may change for racing and interaction, provided
+  Baker's, Churn's, Wave Dash's and Ensonya's gates all pass. The design, with a survey of what makes
+  arcade contact and items feel good (principles only, nothing copied), is
+  `docs/research/2026-12-17-interaction-foundation.md`.
+  - **`physics/contact.ts` (new):** planar bodies with mass and inertia, capsules and discs, one
+    impulse at the contact point with its angular part and Coulomb friction; a wall is a body of
+    infinite mass.
+  - **`physics/vehicle.ts` (changed):** the body is a capsule with `mass` and walls and vehicles go
+    through `contact.ts`, so a glance costs little speed and turns the vehicle along the wall; `spin`
+    from hits; a quick pull-away after a hard hit (`recover*`). `scrape` is gone (it took 12% a step
+    of contact). `collideVehicles` takes one tuning or one each and writes its `hits`. `vehicleBody`
+    and `setVehicleBody` are exported for a game's own contacts.
+  - **`nav/track.ts` (a fix):** `nearest` with a hint searched only near it, so a body moved far
+    in one step (a reset, a teleport) got the window's nearest point and `contact` found an edge
+    that wasn't there. It now searches the whole loop when the window's best is at its edge or more
+    than a road's width away. Test: `racing.test.ts`, a hint left far behind.
+  - **`nav/racer.ts` (changed):** a temperament in `RacerStyle` (`nerve`, `temper`, `guard`),
+    `bumped` and `after` (a grudge), `RacerCar.half`. `racerStyles` draws three more numbers a racer,
+    so a seed deals a different field than before.
+  - **`play` (a new layer, pure; may import `physics`, `nav`, `math`):** how actors touch, hit and
+    affect each other. Effects, items and strikes are rules about actors, not motion, so not
+    `physics`; they need `physics` and `nav`, so not `math` or `kernel`. First `react.ts`
+    (`Reaction`: shake, hop, sway, stagger with a recovery curve, flinch) and `events.ts`
+    (`EventStream`), then `effects.ts`, `items.ts`, `throws.ts`, `strike.ts` and `spawners.ts`
+    (Ensonya's cabbages, lance, oats and throwing crowd are rows and small uses on them). Its row is in the layer
+    table above and in `test/architecture.test.ts`; `tsconfig.pure.json` compiles it without the DOM.
+  - Measured on Ensonya's cart (Baker's tests hold them): a 15 degree graze keeps 95% of the speed, a
+    60 degree hit is back to 80% of top speed in 0.5 s, a dead-straight one in 1.2 s. Churn's and Wave
+    Dash's gates pass; neither imports the changed exports.
 
 - **2026-12-17 (racing: `nav` track, laps and racers, `physics` vehicle; additions).** For Ensonya
   RTS's cart race (its `docs/OUTLINE.md` section 21), built general from the start, as `nav` and

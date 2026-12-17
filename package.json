@@ -16,6 +16,7 @@
     "./input": "./src/input/index.ts",
     "./nav": "./src/nav/index.ts",
     "./physics": "./src/physics/index.ts",
+    "./play": "./src/play/index.ts",
     "./art": "./src/art/index.ts",
     "./world": "./src/world/index.ts",
     "./scenes": "./src/scenes/index.ts",

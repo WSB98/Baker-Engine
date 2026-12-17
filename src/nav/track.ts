@@ -210,11 +210,16 @@ export class RaceTrack {
   /**
    * Where (x, z) is on the track: the nearest point of the centre line, and how far left of it.
    * With a `hint` (the last answer's `index`) only the samples within `reach` units of it are
-   * searched, which is what a racer moving each step needs; without one, all of them.
+   * searched, which is what a racer moving each step needs; without one, all of them. A body that
+   * moved further than `reach` since the hint (a reset, a teleport, a long step) is not in the window,
+   * and the window's nearest sample is then at its edge, or across the loop's infield more than a
+   * road's width away: either way it searches them all. Until 2026-12-17 it answered from the window,
+   * and `contact` found an edge that wasn't there.
    */
   nearest(x: number, z: number, out: TrackPlace = emptyPlace(), hint = -1, reach = this.width * 4): TrackPlace {
     const n = this.count
     let bestI = 0
+    let bestK = 0
     let bestD = Infinity
     const span = hint < 0 ? n : Math.min(n, 2 * Math.ceil(reach / this.step) + 1)
     const first = hint < 0 ? 0 : hint - (span >> 1)
@@ -223,8 +228,13 @@ export class RaceTrack {
       const dx = x - this.xs[i]!
       const dz = z - this.zs[i]!
       const d = dx * dx + dz * dz
-      if (d < bestD) [bestD, bestI] = [d, i]
+      if (d < bestD) {
+        bestD = d
+        bestI = i
+        bestK = k
+      }
     }
+    if (span < n && (bestK === 0 || bestK === span - 1 || bestD > this.width * this.width)) return this.nearest(x, z, out, -1)
     // Onto whichever of the two spans either side of the nearest sample is nearer.
     let s = 0
     let lateral = 0

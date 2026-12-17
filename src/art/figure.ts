@@ -125,7 +125,19 @@ export interface FigurePiece {
   readonly shown?: number
   /** Where a crest prints: the chest's front takes the print's square. */
   readonly print?: boolean
+  /**
+   * A copy of a carried item (`hands.ts` `carried`): the item's place in the figure's carried list (0
+   * to 14) and which copy this is, stowed on its socket or held in a hand. The cast shows the copy
+   * where the item is now, by the figure's `Actor.hands`; `shown` is ignored on it.
+   */
+  readonly item?: { readonly index: number; readonly copy: 'stowed' | 'right' | 'left' }
 }
+
+/**
+ * `aShow` from here up is a carried item's copy (`FigurePiece.item`): 256 + its index x 4 + its copy
+ * (0 stowed, 1 right hand, 2 left). Show bits are a byte, so they never reach it.
+ */
+export const ITEM_SHOW = 256
 
 /**
  * Segments by level: round the torso, round a limb, a head's sphere (round and down), a hair cap's.
@@ -580,6 +592,8 @@ export interface Template {
   readonly role: Int8Array
   readonly own: Float32Array
   readonly shown: Uint8Array
+  /** A carried item's copy, 1 + its index x 4 + its copy (`FigurePiece.item`), or 0. */
+  readonly item: Uint8Array
   readonly print: Uint8Array
   readonly index: Uint32Array
 }
@@ -609,6 +623,7 @@ export function template(pieces: readonly FigurePiece[]): Template {
     role: new Int8Array(vertices),
     own: new Float32Array(vertices * 3),
     shown: new Uint8Array(vertices),
+    item: new Uint8Array(vertices),
     print: new Uint8Array(vertices),
     index: new Uint32Array(indices),
   }
@@ -647,6 +662,7 @@ export function template(pieces: readonly FigurePiece[]): Template {
       t.role[v + i] = role
       if (typeof piece.colour !== 'string') t.own.set(piece.colour, (v + i) * 3)
       t.shown[v + i] = piece.shown ?? 0
+      t.item[v + i] = piece.item ? 1 + piece.item.index * 4 + (piece.item.copy === 'stowed' ? 0 : piece.item.copy === 'right' ? 1 : 2) : 0
       t.print[v + i] = stiff ? stiff.getX(i) : piece.print ? 1 : 0
     }
     if (g.index) for (let i = 0; i < g.index.count; i++) t.index[k + i] = v + g.index.getX(i)
@@ -755,7 +771,7 @@ export function bake(templates: readonly Template[], build: Build, colours: Colo
       const r = t.role[i]!
       color.set(r >= 0 ? roles[r]! : t.own.subarray(i * 3, i * 3 + 3), o * 3)
       bone[o] = b
-      show[o] = t.shown[i]!
+      show[o] = t.item[i] ? ITEM_SHOW + t.item[i]! - 1 : t.shown[i]!
       if (b === BONE.cape) {
         bend.set(t.bend.subarray(i * 3, i * 3 + 2), o * 3)
         pivot.set([cape.shoulderX, cape.shoulderY, cape.legX], o * 3)

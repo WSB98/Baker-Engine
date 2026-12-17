@@ -1,4 +1,5 @@
 import { dcos, dsin } from '../math'
+import { capsuleInertia, contactOf, emptyContactImpulse, emptyPlanarContact, resolve, type Planar, type PlanarShape } from './contact'
 
 /**
  * An arcade vehicle on the ground, stepped on a game's fixed step: the controller a kart racer's
@@ -17,9 +18,16 @@ import { dcos, dsin } from '../math'
  *   vehicle is winded: no bursts and a lower top speed until stamina is back to `rested`. For a horse,
  *   the whip and its wind; for a kart, a boost meter.
  * - **Slopes** pull along the grade, `slope` times it, when the ground has a height.
- * - **Walls**: the ground's `contact` says where a body of the vehicle's `radius` is over an edge, and
- *   the vehicle is put back and bounces off by `bounce`, keeping what runs along the wall less
- *   `scrape`. `collideVehicles` does the same between vehicles, of equal weight.
+ * - **Walls and other vehicles** go through `contact.ts`: the body is a capsule (`half` each way along
+ *   the heading from a middle `ahead` of the point, `radius` round) of `mass`, and a touch is one
+ *   impulse at the point of contact, `bounce` of the closing speed given back and `friction` along
+ *   the touch. A glance pushes little, so it costs little speed, and its lever turns the vehicle along
+ *   the wall; a head-on hit stops it. A hit at a vehicle's tail spins it (`spin`, damped by
+ *   `spinDamp`), one at its middle shoves it. The ground's `contact` is asked at both ends of the
+ *   capsule. (Until 2026-12-17 a wall took `scrape` of the speed every step of contact, and a cart
+ *   leaning on a rail stopped in a third of a second; the owner's play-through found it.)
+ * - **Recovery.** A hit closing faster than `recoverAt` gives `recoverAccel` times the acceleration,
+ *   fading out over `recoverSeconds`, so a crash costs a second or two, not the race.
  *
  * Directions as `nav` has them: heading 0 faces +z, turning toward +x; left is (cos h, -sin h);
  * `steer` and `slip` are + to the left. Pure and deterministic (`dtrig`), so a server, a bot and a
@@ -43,6 +51,10 @@ export interface Vehicle {
   drifting: boolean
   /** Last step's boost input, to find a press. */
   boostHeld: boolean
+  /** Turning from hits, radians a second (as the heading counts), on top of steering; it dies away. */
+  spin: number
+  /** Seconds left of the quick pull-away after a hard hit. */
+  rally: number
 }
 
 export interface VehicleControls {
@@ -85,12 +97,22 @@ export interface VehicleTuning {
   readonly windedSpeed: number
   /** Pull along the grade, units a second squared for a grade of 1. */
   readonly slope: number
-  /** The body's radius against walls and other vehicles. */
+  /** The body against walls and other vehicles: a capsule `half` each way along the heading from a middle `ahead` of the point (default 0), `radius` round; `half` 0 is a disc. */
   readonly radius: number
-  /** Share of the speed into a wall or another vehicle given back: 0 dead, 1 elastic. */
+  readonly half: number
+  readonly ahead?: number
+  /** In any unit, the same for every vehicle that meets: a heavier one shoves a lighter one. */
+  readonly mass: number
+  /** Share of the closing speed into a wall or another vehicle given back: 0 dead, 1 elastic. */
   readonly bounce: number
-  /** Share of the speed along a wall lost on hitting it. */
-  readonly scrape: number
+  /** Drag along a touch, at most this times the push (Coulomb). */
+  readonly friction: number
+  /** How fast spin from a hit dies away, a second. */
+  readonly spinDamp: number
+  /** A hit closing faster than `recoverAt` (units a second) gives `recoverAccel` times the acceleration, fading over `recoverSeconds`. */
+  readonly recoverAt: number
+  readonly recoverAccel: number
+  readonly recoverSeconds: number
 }
 
 /** An edge touched (`nav` `RaceTrack.contact`): how deep, and the unit way back onto the road. */
@@ -107,11 +129,31 @@ export interface VehicleGround {
   contact?(x: number, z: number, radius: number, out: VehicleContact): boolean
 }
 
-/** What happened in a step, for sounds and the HUD: a burst began, a press found no stamina, how hard a wall was hit. */
+/**
+ * What happened in a step, for sounds, reactions and the HUD: a burst began, a press found no
+ * stamina; and the hardest wall touch, its closing speed (0 none), the unit way it pushed the vehicle
+ * and where, world units.
+ */
 export interface VehicleStep {
   burst: boolean
   balked: boolean
   hit: number
+  hitNx: number
+  hitNz: number
+  hitX: number
+  hitZ: number
+}
+
+/** Two vehicles that met (indexes, lower first): how fast they closed, the push between them, the unit normal from `a` to `b`, and where. */
+export interface VehicleHit {
+  a: number
+  b: number
+  closing: number
+  impulse: number
+  nx: number
+  nz: number
+  x: number
+  z: number
 }
 
 export const vehicleAt = (x: number, z: number, heading: number, y = 0): Vehicle => ({
@@ -126,11 +168,18 @@ export const vehicleAt = (x: number, z: number, heading: number, y = 0): Vehicle
   winded: false,
   drifting: false,
   boostHeld: false,
+  spin: 0,
+  rally: 0,
 })
 
-export const emptyVehicleStep = (): VehicleStep => ({ burst: false, balked: false, hit: 0 })
+export const emptyVehicleStep = (): VehicleStep => ({ burst: false, balked: false, hit: 0, hitNx: 0, hitNz: 0, hitX: 0, hitZ: 0 })
 
 const contact: VehicleContact = { depth: 0, nx: 0, nz: 0 }
+const touch = emptyPlanarContact()
+const impulse = emptyContactImpulse()
+const wall: Planar = { x: 0, z: 0, vx: 0, vz: 0, heading: 0, spin: 0, invMass: 0, invInertia: 0 }
+const body: Planar = { x: 0, z: 0, vx: 0, vz: 0, heading: 0, spin: 0, invMass: 0, invInertia: 0 }
+const other: Planar = { x: 0, z: 0, vx: 0, vz: 0, heading: 0, spin: 0, invMass: 0, invInertia: 0 }
 /** How far ahead and behind the grade is read, as a share of the radius. */
 const GRADE_REACH = 1.5
 
@@ -139,6 +188,11 @@ export function stepVehicle(v: Vehicle, c: VehicleControls, t: VehicleTuning, dt
   out.burst = false
   out.balked = false
   out.hit = 0
+  out.hitNx = 0
+  out.hitNz = 0
+  out.hitX = 0
+  out.hitZ = 0
+  if (v.rally > 0) v.rally = Math.max(0, v.rally - dt)
 
   // Stamina and bursts.
   const pressed = c.boost && !v.boostHeld
@@ -159,13 +213,14 @@ export function stepVehicle(v: Vehicle, c: VehicleControls, t: VehicleTuning, dt
   const bursting = v.burst > 0
   const top = t.topSpeed * (bursting ? t.boostSpeed : 1) * (v.winded ? t.windedSpeed : 1)
   const throttle = clamp(c.throttle, -1, 1)
+  const rally = t.recoverSeconds > 0 ? 1 + (t.recoverAccel - 1) * (v.rally / t.recoverSeconds) : 1
   if (throttle > 0) {
     // Rolling back: brake, and carry on forward in the same step. Stopping at 0 here left a vehicle on
     // any rise stuck for good, the slope pulling it back below 0 every step (found in the race lab).
-    if (v.speed < 0) v.speed += t.brake * throttle * dt
+    if (v.speed < 0) v.speed += t.brake * rally * throttle * dt
     if (v.speed >= 0 && v.speed < top) {
       const room = 1 - (v.speed / top) * (v.speed / top)
-      v.speed = Math.min(top, v.speed + t.accel * (bursting ? t.boostAccel : 1) * throttle * room * dt)
+      v.speed = Math.min(top, v.speed + t.accel * (bursting ? t.boostAccel : 1) * rally * throttle * room * dt)
     }
   } else if (throttle < 0) {
     if (v.speed > 0) v.speed = Math.max(0, v.speed + t.brake * throttle * dt)
@@ -184,9 +239,13 @@ export function stepVehicle(v: Vehicle, c: VehicleControls, t: VehicleTuning, dt
   // Turning: the frame turns, the velocity stays, and grip bleeds the slip away.
   v.drifting = c.drift && Math.abs(v.speed) > t.turnSpeed * 0.5
   const pace = Math.abs(v.speed)
-  const reach = Math.min(1, pace / t.turnSpeed)
+  // Just after a hard hit it may turn with no speed (a horse swings its cart round on the spot), so a
+  // head-on crash can be turned out of without first backing away.
+  const reach = Math.min(1, Math.max(pace / t.turnSpeed, t.recoverSeconds > 0 ? v.rally / t.recoverSeconds : 0))
   const fade = 1 - t.understeer * clamp((pace - t.turnSpeed) / Math.max(1e-6, t.topSpeed - t.turnSpeed), 0, 1)
-  const turn = clamp(c.steer, -1, 1) * t.turnRate * reach * fade * (v.drifting ? t.driftTurn : 1) * Math.sign(v.speed || 1) * dt
+  // A hit's spin turns the frame as steering does, so the velocity it leaves behind becomes slip.
+  const turn = (clamp(c.steer, -1, 1) * t.turnRate * reach * fade * (v.drifting ? t.driftTurn : 1) * Math.sign(v.speed || 1) + v.spin) * dt
+  v.spin *= Math.exp(-t.spinDamp * dt)
   if (turn !== 0) {
     const cs = dcos(turn)
     const sn = dsin(turn)
@@ -200,80 +259,119 @@ export function stepVehicle(v: Vehicle, c: VehicleControls, t: VehicleTuning, dt
   // Moving.
   const sh = dsin(v.heading)
   const ch = dcos(v.heading)
-  let vx = sh * v.speed + ch * v.slip
-  let vz = ch * v.speed - sh * v.slip
-  v.x += vx * dt
-  v.z += vz * dt
+  v.x += (sh * v.speed + ch * v.slip) * dt
+  v.z += (ch * v.speed - sh * v.slip) * dt
 
-  // The walls: back onto the road, bounced off what ran into it, scraped along it.
-  if (ground.contact?.(v.x, v.z, t.radius, contact)) {
-    v.x += contact.nx * contact.depth
-    v.z += contact.nz * contact.depth
-    const into = vx * contact.nx + vz * contact.nz
-    if (into < 0) {
-      out.hit = -into
-      vx -= (1 + t.bounce) * into * contact.nx
-      vz -= (1 + t.bounce) * into * contact.nz
-      vx *= 1 - t.scrape
-      vz *= 1 - t.scrape
-      v.speed = vx * sh + vz * ch
-      v.slip = vx * ch - vz * sh
+  // The walls, asked at both ends of the body: one impulse at each end that is over an edge.
+  if (ground.contact) {
+    const ahead = t.ahead ?? 0
+    vehicleBody(v, t, body)
+    for (const end of t.half > 0 ? ENDS : MIDDLE) {
+      const along = ahead + end * t.half
+      const px = body.x + dsin(body.heading) * along
+      const pz = body.z + dcos(body.heading) * along
+      if (!ground.contact(px, pz, t.radius, contact)) continue
+      touch.nx = contact.nx
+      touch.nz = contact.nz
+      touch.depth = contact.depth
+      touch.x = px - contact.nx * t.radius
+      touch.z = pz - contact.nz * t.radius
+      resolve(wall, body, touch, materialOf(t), impulse)
+      if (impulse.closing > out.hit) {
+        out.hit = impulse.closing
+        out.hitNx = contact.nx
+        out.hitNz = contact.nz
+        out.hitX = touch.x
+        out.hitZ = touch.z
+      }
     }
+    setVehicleBody(v, body)
+    if (out.hit > t.recoverAt) v.rally = t.recoverSeconds
   }
   if (ground.height) v.y = ground.height(v.x, v.z)
   return out
 }
 
+const ENDS = [-1, 1] as const
+const MIDDLE = [0] as const
+const material = { restitution: 0, friction: 0 }
+/** One vehicle's touch, or two's (the softer bounce and the smoother friction of the pair). */
+function materialOf(a: VehicleTuning, b: VehicleTuning = a): typeof material {
+  material.restitution = Math.min(a.bounce, b.bounce)
+  material.friction = Math.min(a.friction, b.friction)
+  return material
+}
+
+/** The vehicle as a body for `contact.ts`, in world velocity: for a game's own contacts with it (a loose barrier, a thrown thing). */
+export function vehicleBody(v: Vehicle, t: VehicleTuning, out: Planar): Planar {
+  const sh = dsin(v.heading)
+  const ch = dcos(v.heading)
+  out.x = v.x
+  out.z = v.z
+  out.vx = sh * v.speed + ch * v.slip
+  out.vz = ch * v.speed - sh * v.slip
+  out.heading = v.heading
+  out.spin = v.spin
+  out.invMass = 1 / t.mass
+  out.invInertia = 1 / capsuleInertia(t.mass, t)
+  return out
+}
+
+/** Back from the body after a contact: position, spin, and the velocity into the vehicle's own frame. */
+export function setVehicleBody(v: Vehicle, p: Planar): void {
+  v.x = p.x
+  v.z = p.z
+  v.spin = p.spin
+  const sh = dsin(v.heading)
+  const ch = dcos(v.heading)
+  v.speed = p.vx * sh + p.vz * ch
+  v.slip = p.vx * ch - p.vz * sh
+}
+
 /**
- * Pushes overlapping vehicles apart, half each, and trades the speed along the line between them
- * (equal weights) less what `bounce` keeps. Returns how hard the hardest pair met. Every pair once,
- * lower index first, so the result is the same in any host.
+ * Every pair of vehicles that overlaps, capsule against capsule, parted by their masses and given one
+ * impulse at the point where they touch (`contact.ts`): a heavier one shoves a lighter one, a hit at
+ * the tail spins. `tuning` is one for all or one each. Each meeting that closed is written to `hits`
+ * (cleared first); returns how hard the hardest closed. Every pair once, lower index first, so the
+ * result is the same in any host.
  */
-export function collideVehicles(vs: readonly Vehicle[], t: Pick<VehicleTuning, 'radius' | 'bounce'>): number {
+export function collideVehicles(vs: readonly Vehicle[], tuning: VehicleTuning | readonly VehicleTuning[], hits: VehicleHit[] = []): number {
+  hits.length = 0
   let hardest = 0
-  const reach = 2 * t.radius
+  const tuned = (i: number): VehicleTuning => (isList(tuning) ? tuning[i]! : tuning)
   for (let i = 0; i < vs.length; i++) {
+    const ta = tuned(i)
     for (let j = i + 1; j < vs.length; j++) {
+      const tb = tuned(j)
       const a = vs[i]!
       const b = vs[j]!
-      const dx = b.x - a.x
-      const dz = b.z - a.z
-      const d2 = dx * dx + dz * dz
-      if (d2 >= reach * reach) continue
-      const d = Math.sqrt(d2)
-      // Exactly on top of each other: part them along the first's heading.
-      const nx = d > 1e-9 ? dx / d : dsin(a.heading)
-      const nz = d > 1e-9 ? dz / d : dcos(a.heading)
-      const push = (reach - d) / 2
-      a.x -= nx * push
-      a.z -= nz * push
-      b.x += nx * push
-      b.z += nz * push
-      const [avx, avz] = worldVelocity(a)
-      const [bvx, bvz] = worldVelocity(b)
-      const closing = (avx - bvx) * nx + (avz - bvz) * nz
-      if (closing <= 0) continue
-      hardest = Math.max(hardest, closing)
-      const k = ((1 + t.bounce) / 2) * closing
-      setWorldVelocity(a, avx - k * nx, avz - k * nz)
-      setWorldVelocity(b, bvx + k * nx, bvz + k * nz)
+      // Too far apart for any part of the two to touch: skip the closest-point search.
+      const reach = ta.radius + ta.half + Math.abs(ta.ahead ?? 0) + tb.radius + tb.half + Math.abs(tb.ahead ?? 0)
+      if ((b.x - a.x) ** 2 + (b.z - a.z) ** 2 >= reach * reach) continue
+      vehicleBody(a, ta, body)
+      vehicleBody(b, tb, other)
+      if (!contactOf(body, shapeOf(ta), other, shapeOf(tb), touch)) continue
+      resolve(body, other, touch, materialOf(ta, tb), impulse)
+      setVehicleBody(a, body)
+      setVehicleBody(b, other)
+      if (impulse.closing <= 0) continue
+      hardest = Math.max(hardest, impulse.closing)
+      if (impulse.closing > ta.recoverAt) a.rally = ta.recoverSeconds
+      if (impulse.closing > tb.recoverAt) b.rally = tb.recoverSeconds
+      hits.push({ a: i, b: j, closing: impulse.closing, impulse: impulse.normal, nx: touch.nx, nz: touch.nz, x: touch.x, z: touch.z })
     }
   }
   return hardest
 }
+
+const isList = (t: VehicleTuning | readonly VehicleTuning[]): t is readonly VehicleTuning[] => Array.isArray(t)
+const shapeOf = (t: VehicleTuning): PlanarShape => t
 
 /** The vehicle's velocity in the world, x and z. */
 export function worldVelocity(v: Vehicle): [number, number] {
   const sh = dsin(v.heading)
   const ch = dcos(v.heading)
   return [sh * v.speed + ch * v.slip, ch * v.speed - sh * v.slip]
-}
-
-function setWorldVelocity(v: Vehicle, vx: number, vz: number): void {
-  const sh = dsin(v.heading)
-  const ch = dcos(v.heading)
-  v.speed = vx * sh + vz * ch
-  v.slip = vx * ch - vz * sh
 }
 
 const clamp = (x: number, lo: number, hi: number): number => (x < lo ? lo : x > hi ? hi : x)

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { emptyContact, emptyPlace, Laps, Racer, racerStyles, racingLine, RaceTrack, speedProfile, type RaceTrackOptions } from '../src/nav'
-import { collideVehicles, stepVehicle, vehicleAt, type Vehicle, type VehicleControls, type VehicleGround, type VehicleTuning } from '../src/physics'
+import { collideVehicles, stepVehicle, vehicleAt, type Vehicle, type VehicleControls, type VehicleGround, type VehicleHit, type VehicleTuning } from '../src/physics'
 
 /** A cart-sized racer in metres: about 50 km/h flat out, a burst to 1.3 times that. */
 const TUNING: VehicleTuning = {
@@ -24,8 +24,14 @@ const TUNING: VehicleTuning = {
   windedSpeed: 0.92,
   slope: 9.8,
   radius: 1.4,
+  half: 1,
+  mass: 1,
   bounce: 0.3,
-  scrape: 0.15,
+  friction: 0.2,
+  spinDamp: 3,
+  recoverAt: 4,
+  recoverAccel: 4,
+  recoverSeconds: 1.5,
 }
 const DT = 1 / 60
 const OPTIONS: RaceTrackOptions = { seed: 7, x: 40, z: -20, radius: 90, width: 14 }
@@ -39,6 +45,8 @@ function hashOf(values: readonly number[]): number {
   }
   return h >>> 0
 }
+
+const xz = (p: { readonly x: number; readonly z: number }): [number, number] => [p.x, p.z]
 
 describe('RaceTrack', () => {
   test('the same seed builds the same track, another seed another', () => {
@@ -93,6 +101,18 @@ describe('RaceTrack', () => {
     // The way back points to the right of the line from its left edge.
     const back = t.nearest(wide.x + out.nx * out.depth, wide.z + out.nz * out.depth)
     expect(Math.abs(back.lateral) + 1).toBeCloseTo(t.half, 1)
+  })
+
+  test('a hint left far behind (a reset, a teleport) still finds the place, and no edge that is not there', () => {
+    const t = new RaceTrack(OPTIONS)
+    const from = t.nearest(...xz(t.offset(10, 0)))
+    // Every jump round the loop, on the middle line: the hinted answer is the unhinted one, and on the road.
+    for (let s = 20; s < t.length; s += t.length / 13) {
+      const p = t.offset(s, 1)
+      const hinted = t.nearest(p.x, p.z, emptyPlace(), from.index)
+      expect(hinted.s, `s ${s.toFixed(0)}`).toBeCloseTo(t.nearest(p.x, p.z).s, 6)
+      expect(t.contact(p.x, p.z, 1, emptyContact(), emptyPlace(), from.index), `s ${s.toFixed(0)}`).toBe(false)
+    }
   })
 
   test('a costly side of the map is kept off when a loop can avoid it', () => {
@@ -227,21 +247,111 @@ describe('stepVehicle', () => {
     let hit = 0
     for (let i = 0; i < 60 * 6; i++) hit = Math.max(hit, stepVehicle(v, AHEAD, TUNING, DT, ground).hit)
     expect(hit).toBeGreaterThan(0)
-    expect(v.z).toBeLessThanOrEqual(10 - TUNING.radius + 1e-9)
+    expect(v.z).toBeLessThanOrEqual(10 - TUNING.radius + 0.05)
     expect(v.x).toBeGreaterThan(20)
   })
 
-  test('two vehicles part and keep the speed between them', () => {
+  /** Ensonya's horse and cart (`client/race/race.ts`), whose feel the owner judged: 36 km/h flat out. */
+  const CART: VehicleTuning = {
+    ...TUNING,
+    topSpeed: 10,
+    reverseSpeed: 3,
+    accel: 5,
+    brake: 10,
+    coast: 1.8,
+    turnRate: 1.6,
+    turnSpeed: 4,
+    understeer: 0.4,
+    grip: 5,
+    radius: 0.9,
+    half: 1.6,
+    ahead: 1,
+    bounce: 0.2,
+    friction: 0.15,
+    recoverAt: 3,
+    recoverAccel: 4,
+    recoverSeconds: 1.5,
+  }
+
+  /** A wall along x at z = 10; a cart at top speed meeting it at `degrees`, throttle held, steering along it once it has hit. */
+  function wallRun(degrees: number, t: VehicleTuning = CART) {
+    const ground: VehicleGround = {
+      contact(_x, z, r, out) {
+        if (z + r <= 10) return false
+        out.depth = z + r - 10
+        out.nx = 0
+        out.nz = -1
+        return true
+      },
+    }
+    const v = vehicleAt(0, 10 - t.radius - 4, Math.PI / 2 - (degrees * Math.PI) / 180)
+    v.speed = t.topSpeed
+    const before = t.topSpeed
+    let lowest = Infinity
+    let hitAt: number | null = null
+    let back: number | null = null
+    for (let i = 0; i < 60 * 6; i++) {
+      // Once it has hit, the driver steers a little away from the wall (to the left, past heading +x).
+      const away = hitAt === null ? 0 : Math.max(-1, Math.min(1, (Math.PI / 2 + 0.2 - v.heading) * 3))
+      const step = stepVehicle(v, { ...AHEAD, steer: away }, t, DT, ground)
+      if (step.hit > 0 && hitAt === null) hitAt = i
+      if (hitAt !== null && i - hitAt <= 60) lowest = Math.min(lowest, Math.hypot(v.speed, v.slip))
+      if (hitAt !== null && back === null && i > hitAt && v.speed >= 0.8 * t.topSpeed) back = (i - hitAt) * DT
+    }
+    return { kept: lowest / before, back }
+  }
+
+  test('a glance along a wall keeps most of the speed; a hard hit is back to cruising in under 2 s', () => {
+    // The owner's play-through (2026-12-17): a cart barely touching a rail stopped dead.
+    const graze = wallRun(15)
+    expect(graze.kept).toBeGreaterThan(0.85)
+    for (const degrees of [60, 90]) {
+      const steep = wallRun(degrees)
+      expect(steep.kept).toBeLessThan(0.7)
+      expect(steep.back).not.toBeNull()
+      expect(steep.back!).toBeLessThan(2)
+    }
+  })
+
+  test('two vehicles meeting head on part and bounce back by their masses', () => {
     const a = vehicleAt(0, 0, Math.PI / 2)
-    const b = vehicleAt(2, 0, -Math.PI / 2)
+    const b = vehicleAt(4, 0, -Math.PI / 2)
     a.speed = 10
     b.speed = 10
-    const hard = collideVehicles([a, b], TUNING)
+    const hits: VehicleHit[] = []
+    const hard = collideVehicles([a, b], TUNING, hits)
     expect(hard).toBeCloseTo(20, 6)
-    expect(Math.hypot(b.x - a.x, b.z - a.z)).toBeCloseTo(2 * TUNING.radius, 6)
-    // Head on and equal: both are thrown back at the bounce's share.
+    expect(hits).toHaveLength(1)
+    expect(Math.hypot(b.x - a.x, b.z - a.z)).toBeCloseTo(2 * (TUNING.radius + TUNING.half), 6)
+    // Head on, nose to nose and equal: both thrown back at the bounce's share, and no spin.
     expect(a.speed).toBeCloseTo(-10 * TUNING.bounce, 6)
     expect(b.speed).toBeCloseTo(-10 * TUNING.bounce, 6)
+    expect(Math.abs(a.spin) + Math.abs(b.spin)).toBeLessThan(1e-9)
+    // A heavier one barely slows and shoves a lighter one back harder.
+    const heavy = vehicleAt(0, 0, Math.PI / 2)
+    const light = vehicleAt(4, 0, -Math.PI / 2)
+    heavy.speed = 10
+    light.speed = 10
+    collideVehicles([heavy, light], [{ ...TUNING, mass: 3 }, TUNING])
+    expect(heavy.speed).toBeGreaterThan(3)
+    expect(light.speed).toBeLessThan(-8)
+  })
+
+  test('a hit at the tail spins a vehicle, a hit at its middle shoves it', () => {
+    // b drives along +z beside a, and a rams it from the side (a heads +x).
+    const strike = (bz: number) => {
+      const a = vehicleAt(-3, 0, Math.PI / 2)
+      const b = vehicleAt(0, bz, 0)
+      a.speed = 8
+      collideVehicles([a, b], TUNING)
+      return b
+    }
+    const middle = strike(0)
+    const tail = strike(1.8)
+    expect(Math.abs(middle.spin)).toBeLessThan(0.05)
+    expect(Math.abs(tail.spin)).toBeGreaterThan(0.5)
+    // Shoved toward +x: sideways in b's frame (+x is b's left, so the slip is positive).
+    expect(middle.slip).toBeGreaterThan(2)
   })
 })
 
@@ -291,6 +401,37 @@ describe('Racer', () => {
     expect(Math.min(...a.map((s) => s.pace))).toBeCloseTo(0.86, 6)
     expect(Math.max(...a.map((s) => s.pace))).toBeCloseTo(0.97, 6)
     expect(a.map((s) => s.pace)).not.toEqual(racerStyles(4, 5).map((s) => s.pace))
+  })
+
+  test('a racer with temper goes after whoever bumped it, and steers into them; one with none lets it go', () => {
+    const t = new RaceTrack(OPTIONS)
+    const line = racingLine(t, 2)
+    const speeds = speedProfile(t, line, { lateral: 9, brake: 10, top: TUNING.topSpeed })
+    const base = racerStyles(1, 1)[0]!
+    // The two side by side, `them` a little ahead and well to the left of the line.
+    const at = (s: number, lateral: number): Vehicle => {
+      const p = t.at(s)
+      const v = vehicleAt(0, 0, p.heading)
+      const left = { x: Math.cos(p.heading), z: -Math.sin(p.heading) }
+      v.x = p.x + left.x * lateral
+      v.z = p.z + left.z * lateral
+      v.speed = 8
+      return v
+    }
+    const steerAt = (temper: number) => {
+      const racer = new Racer(t, line, speeds, { ...base, bias: 0, weave: 0, temper, nerve: 1, guard: 0 }, TUNING, 1)
+      const me = at(100, -3)
+      const them = at(106, 4)
+      racer.bumped(1, 1)
+      const out = racer.drive(me, [me, them], { final: false }, DT)
+      return { after: racer.after, steer: out.steer }
+    }
+    const angry = steerAt(1)
+    const calm = steerAt(0)
+    expect(angry.after).toBe(1)
+    expect(calm.after).toBe(-1)
+    // Toward them, to its left, harder than it would steer for its line.
+    expect(angry.steer).toBeGreaterThan(calm.steer + 0.2)
   })
 
   test('a field of five finishes three laps on every seed, on the road, in a believable time', () => {

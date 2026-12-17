@@ -1,4 +1,8 @@
 import { BONE, deform, HAND, JOINT, type Build } from './figure'
+import { gaitDrop, gaitElbow, gaitLean, gaitLeg, gaitSwing } from './gait'
+import { handLayer, REACH, type HandClips } from './hands'
+
+const NO_HANDS = [0, 0, 0, 0] as const
 
 /**
  * The cast's biped pose on the CPU (`cast.ts`, the vertex shader `POSE`): where a figure's shoulders,
@@ -23,6 +27,9 @@ export interface Gait {
   readonly beat: number
   /** The hips' height, built (`heightsOf`). */
   readonly hip: number
+  /** Its hands' packs and clip starts (`Actor.hands`), and its arm frame (`Actor.reach`); none in hand without them. */
+  readonly hands?: readonly number[]
+  readonly reach?: readonly number[]
 }
 
 /** A figure's joints at rest, built (`deform`): what the pose turns. */
@@ -57,6 +64,12 @@ export interface Limbs {
   readonly torso: Mat3
   /** Upper arms, forearms (to the fist's far end), thighs, shins: right then left of each. */
   readonly capsules: readonly Capsule[]
+  /**
+   * How far the shader lowers the whole figure after these, metres before its scale: the act's sink
+   * (sitting, a crouch, a rider) and the walk's, so the planted foot stays down. The capsules are
+   * before it, as the cape's hook is; a point in the world takes it off (`handAt`).
+   */
+  readonly sink: number
 }
 
 /** Row-major 3 by 3: m[r * 3 + c]. */
@@ -132,6 +145,8 @@ export interface ActPose {
   legs: number
   knees: number
   free: number
+  /** How far the act lowers the hips (sitting, a crouch, the fallen, a rider), metres before the figure's scale: the shader's `sink`. */
+  sink: number
 }
 
 const smoothstep = (a: number, b: number, v: number) => {
@@ -143,7 +158,7 @@ const mix = (a: number, b: number, t: number) => a + (b - a) * t
 
 /** The shader's act branches, as far as the arms, the body's bend and the legs go. */
 function actPose(g: Gait, time: number): ActPose {
-  const p: ActPose = { raiseR: g.armR, raiseL: g.armL, inR: 0, inL: 0, elbowR: 0, elbowL: 0, bend: 0, lean: 0, legs: 0, knees: 0, free: 1 }
+  const p: ActPose = { raiseR: g.armR, raiseL: g.armL, inR: 0, inL: 0, elbowR: 0, elbowL: 0, bend: 0, lean: 0, legs: 0, knees: 0, free: 1, sink: 0 }
   const b = time + g.beat
   const what = Math.round(g.act)
   if (what === 0) {
@@ -194,7 +209,7 @@ function actPose(g: Gait, time: number): ActPose {
     p.raiseR = Math.max(0, Math.sin(b * 0.6) - 0.6) * 2
     p.elbowR = 0.4 * p.raiseR
   } else if (what === 8) {
-    Object.assign(p, { legs: 1.75, knees: 0.65, bend: -0.12, raiseR: 0.3, raiseL: 0.3, elbowR: 0.7, elbowL: 0.7, inR: 0.3, inL: 0.3, free: 0 })
+    Object.assign(p, { legs: 1.75, knees: 0.65, sink: g.hip - 0.13, bend: -0.12, raiseR: 0.3, raiseL: 0.3, elbowR: 0.7, elbowL: 0.7, inR: 0.3, inL: 0.3, free: 0 })
   } else if (what === 9) {
     Object.assign(p, { raiseR: -0.35, raiseL: -0.35, elbowR: 0.25, elbowL: 0.25, inR: -0.35, inL: -0.35, bend: -0.04, lean: 0.035, free: 0 })
   } else if (what === 10) {
@@ -222,7 +237,7 @@ function actPose(g: Gait, time: number): ActPose {
     Object.assign(p, {
       raiseR: 0.35 - 0.45 * draw + (0.95 + 0.4 * aim) * drive, elbowR: 0.9 + 0.7 * draw - 0.8 * drive, inR: 0.15,
       raiseL: 0.5 + 0.2 * drive, elbowL: 0.95 - 0.2 * drive, inL: 0.3,
-      legs: 0.5 * crouch, knees: crouch, bend: 0.06 - 0.06 * draw + 0.18 * drive, free: 0,
+      legs: 0.5 * crouch, knees: crouch, sink: g.hip * (1 - Math.cos(0.5 * crouch)), bend: 0.06 - 0.06 * draw + 0.18 * drive, free: 0,
     })
   } else if (what === 14) {
     const k = fract(b * 0.6)
@@ -232,7 +247,7 @@ function actPose(g: Gait, time: number): ActPose {
     Object.assign(p, {
       raiseL: 1.5 - 0.15 * loose, elbowL: 0.05, inL: 0.2,
       raiseR: 1.45 - 1.75 * reach - 0.25 * loose, elbowR: 0.3 + 0.4 * reach + 2 * draw + 1.6 * loose, inR: 0.3 - 0.6 * reach,
-      legs: 0.1, knees: 0.2, bend: -0.02, lean: -0.03, free: 0,
+      legs: 0.1, knees: 0.2, sink: g.hip * (1 - Math.cos(0.1)), bend: -0.02, lean: -0.03, free: 0,
     })
   } else if (what === 15) {
     const k = fract(b * 0.7)
@@ -245,7 +260,7 @@ function actPose(g: Gait, time: number): ActPose {
     const turnIn = 0.5 * gather + 0.3 * lift - 0.25 * thrown
     Object.assign(p, {
       raiseR: raise, raiseL: raise, elbowR: elbow, elbowL: elbow, inR: turnIn, inL: turnIn,
-      legs: 0.5 * crouch, knees: crouch, bend: 0.05 * gather - 0.1 * lift + 0.14 * thrown, free: 0,
+      legs: 0.5 * crouch, knees: crouch, sink: g.hip * (1 - Math.cos(0.5 * crouch)), bend: 0.05 * gather - 0.1 * lift + 0.14 * thrown, free: 0,
     })
   } else if (what === 16) {
     // The figure's turn over onto its back and the hips' sink come after the limbs, as in the shader.
@@ -258,7 +273,7 @@ function actPose(g: Gait, time: number): ActPose {
     const down = smoothstep(0.5, 1, k)
     const arm = 0.6 * crumple + 0.25 * struck
     Object.assign(p, {
-      knees: 1.2 * crumple + (0.15 + 0.7 * up) * down, legs: 0.35 * up * down, bend: 0.25 * crumple - 0.12 * struck,
+      knees: 1.2 * crumple + (0.15 + 0.7 * up) * down, legs: 0.35 * up * down, sink: 0.3 * crumple, bend: 0.25 * crumple - 0.12 * struck,
       raiseR: arm + down * mix(0.05, 2.7, outR), elbowR: 0.3 + down * mix(-0.3, 0.14, outR), inR: down * mix(0.1, -0.45, outR),
       raiseL: arm + down * mix(2.7, 0.05, outR), elbowL: 0.3 + down * mix(0.14, -0.3, outR), inL: down * mix(-0.45, 0.1, outR),
       free: 0,
@@ -270,7 +285,7 @@ function actPose(g: Gait, time: number): ActPose {
     const crouch = 0.3 + 0.05 * Math.sin(b * 2.4 * r)
     Object.assign(p, {
       raiseL: 0.75, elbowL: 1.2, inL: 0.45, raiseR: 0.55 + 0.45 * feint, elbowR: 1 - 0.5 * feint, inR: 0.1,
-      legs: 0.5 * crouch, knees: crouch, bend: 0.12 + 0.015 * Math.sin(b * 1.3) + 0.06 * feint, lean: 0.04 * Math.sin(b * 0.9 * r), free: 0,
+      legs: 0.5 * crouch, knees: crouch, sink: g.hip * (1 - Math.cos(0.5 * crouch)), bend: 0.12 + 0.015 * Math.sin(b * 1.3) + 0.06 * feint, lean: 0.04 * Math.sin(b * 0.9 * r), free: 0,
     })
     if (what === 18) {
       const k = Math.min(1, Math.max(0, b / 0.62))
@@ -293,6 +308,9 @@ function actPose(g: Gait, time: number): ActPose {
     const k = fract(b / 6 + fract(g.beat * 0.618))
     const hand = smoothstep(0.68, 0.76, k) * (1 - smoothstep(0.9, 0.97, k))
     Object.assign(p, { raiseR: 2.6, raiseL: 2.6, elbowR: 0.1, elbowL: 0.1, inR: -0.2, inL: -0.2, knees: 0.25 * hand, free: 0 })
+  } else if (what === 21) {
+    // Seated: the hips' sink to the knees' height comes after the limbs, as in the shader; the arms free.
+    Object.assign(p, { legs: Math.PI / 2, knees: Math.PI / 2, sink: g.hip * (1 - JOINT.knee / JOINT.hip), bend: -0.04 })
   }
   return p
 }
@@ -307,12 +325,21 @@ export const actPoseOf = (g: Gait, time: number): Readonly<ActPose> => actPose(g
  * A biped posed for a frame at the stage clock's `time`, seconds. Sitting lowers the hips in the
  * shader (`sink`) as it does the whole figure: the capsules here are before that, as the cape is.
  */
-export function limbsOf(g: Gait, f: Frame3, time: number): Limbs {
+export function limbsOf(g: Gait, f: Frame3, time: number, clips: HandClips | null = null): Limbs {
   const p = actPose(g, time)
-  const swing = Math.sin(g.phase) * g.stride
-  const walk = g.stride * p.free
-  p.elbowR += walk * (0.3 + 0.6 * Math.max(0, Math.sin(g.phase))) * (1 - Math.min(1, Math.abs(p.raiseR)))
-  p.elbowL += walk * (0.3 + 0.6 * Math.max(0, -Math.sin(g.phase))) * (1 - Math.min(1, Math.abs(p.raiseL)))
+  const swing = gaitSwing(g.phase, g.stride)
+  p.elbowR += p.free * gaitElbow(g.phase, g.stride, 1) * (1 - Math.min(1, Math.abs(p.raiseR)))
+  p.elbowL += p.free * gaitElbow(g.phase, g.stride, -1) * (1 - Math.min(1, Math.abs(p.raiseL)))
+  p.bend += gaitLean(g.stride)
+  // Hand clips run on the stage clock itself, not the act's (`uTime`, not `uTime + beat`).
+  const held = handLayer(p, g.hands ?? NO_HANDS, g.reach ?? REACH, g.hip, p.free, time, clips)
+  p.raiseR = held.raiseR
+  p.inR = held.inR
+  p.elbowR = held.elbowR
+  p.raiseL = held.raiseL
+  p.inL = held.inL
+  p.elbowL = held.elbowL
+  const loose = [held.looseR * p.free, held.looseL * p.free] as const
   const twist = 0.2 * swing * p.free
   const torso = mul(mul(rotX(p.bend), rotZ(p.lean)), rotY(twist))
   const hips: Vec3 = [0, g.hip, 0]
@@ -322,7 +349,7 @@ export function limbsOf(g: Gait, f: Frame3, time: number): Limbs {
     const right = side === 0
     const raise = right ? p.raiseR : p.raiseL
     const turnIn = right ? p.inR : -p.inL
-    const arm = mul(rotY(turnIn), rotX((right ? -swing : swing) * 0.9 * p.free * (1 - Math.min(1, Math.abs(raise))) - raise))
+    const arm = mul(rotY(turnIn), rotX((right ? -swing : swing) * 0.9 * loose[side] * (1 - Math.min(1, Math.abs(raise))) - raise))
     const flex = rotX(-(right ? p.elbowR : p.elbowL))
     const shoulder = f.shoulder[side]
     const joint: Vec3 = [0, f.elbow, shoulder[2]]
@@ -337,12 +364,12 @@ export function limbsOf(g: Gait, f: Frame3, time: number): Limbs {
     const h = pose(about(flex, tip, joint))
     capsules.push({ a: s, b: e, radius: RADIUS.upper * g1 }, { a: e, b: h, radius: RADIUS.fist * g1 })
   }
-  const c = Math.cos(g.phase + 0.35)
+  // Each leg on its own phase (`gait.ts`), the right half a cycle on from the left.
+  const gaits = [gaitLeg(g.phase + Math.PI, g.stride), gaitLeg(g.phase, g.stride)] as const
   for (const side of [0, 1] as const) {
-    const right = side === 0
-    const leg = rotX((right ? swing : -swing) - p.legs)
-    const u = Math.max(0, right ? -c : c)
-    const knee = rotX(p.knees + 1.8 * g.stride * u * Math.sqrt(u))
+    const [thigh, bent] = gaits[side]
+    const leg = rotX(-thigh - p.legs)
+    const knee = rotX(p.knees + bent)
     const x = f.legX[side]
     const hip: Vec3 = [x, f.hip, 0]
     const kneeRest: Vec3 = [x, f.knee, 0]
@@ -351,8 +378,31 @@ export function limbsOf(g: Gait, f: Frame3, time: number): Limbs {
     const a = about(leg, about(knee, ankleRest, [0, f.knee, 0]), [0, f.hip, 0])
     capsules.push({ a: hip, b: k, radius: RADIUS.thigh * g1 }, { a: k, b: a, radius: RADIUS.shin * g1 })
   }
-  return { torso, capsules }
+  return { torso, capsules, sink: p.sink + gaitDrop(g.phase, g.stride, g.hip, gaits[0], gaits[1]) }
 }
 
 /** Index of each capsule in `Limbs.capsules`, by limb and side. */
 export const LIMB = { armR: 0, foreR: 1, armL: 2, foreL: 3, thighR: 4, shinR: 5, thighL: 6, shinL: 7 } as const
+
+/**
+ * Where a figure's hand is in the world at stage time `time`: the fist's far end as `limbsOf` poses
+ * it (acts, gait and the hands' clips), then the figure's scale, heading and place, as the cast sets
+ * them, less the hips' sink (`Limbs.sink`: a rider's drop to the knees, a crouch, the walk's), so it
+ * is where the drawn fist is. For a thing leaving the hand (a throw's `release`): a game starts what
+ * it draws there and eases it onto its own arc. Left out: the fallen's turn onto their back and the
+ * tumbler's cartwheel, which turn the whole body after the limbs.
+ */
+export function handAt(
+  a: Gait & { readonly x: number; readonly y: number; readonly z: number; readonly heading: number; readonly scale: number },
+  f: Frame3,
+  time: number,
+  clips: HandClips | null,
+  hand: 'right' | 'left',
+): Vec3 {
+  const limbs = limbsOf(a, f, time, clips)
+  const fist = limbs.capsules[hand === 'right' ? LIMB.foreR : LIMB.foreL]!.b
+  const c = Math.cos(a.heading)
+  const s = Math.sin(a.heading)
+  const [x, y, z] = [fist[0] * a.scale, (fist[1] - limbs.sink) * a.scale, fist[2] * a.scale]
+  return [a.x + c * x + s * z, a.y + y, a.z - s * x + c * z]
+}

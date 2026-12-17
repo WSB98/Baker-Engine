@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'vitest'
 import { ACTS } from '../src/art/cast'
 import { SHUT_EYES_BIT } from '../src/art/face'
-import { DETAILS, figurePieces, template, trianglesOf, type FigurePlan } from '../src/art/figure'
-import { actPoseOf } from '../src/art/limbs'
+import { BUILD, DETAILS, figurePieces, template, trianglesOf, type FigurePlan } from '../src/art/figure'
+import { HandClips, packHand, REACH } from '../src/art/hands'
+import { actPoseOf, frameOf, LIMB, limbsOf } from '../src/art/limbs'
 
 const HUMAN: FigurePlan = { ears: 'round' }
 
@@ -51,11 +52,14 @@ describe("a battle's acts (Ensonya's step 6, 2026-12-15)", () => {
   })
 
   test("every act keeps each joint within its range, over 12 s and from any beat", () => {
-    // Radians, from what the acts before these use: an elbow never bends backward, a knee only folds.
-    const RANGE = { raise: [-0.4, 2.7], elbow: [0, 2.6], turnIn: [-0.65, 0.6], bend: [-0.15, 0.4], lean: [-0.1, 0.1], knees: [0, 1.3], legs: [0, 1.8] } as const
+    // Radians, from what the acts before these use: an elbow never bends backward, a knee only folds,
+    // as far as a right angle (a rider's, 2026-12-17) and a little past.
+    const RANGE = { raise: [-0.4, 2.7], elbow: [0, 2.6], turnIn: [-0.65, 0.6], bend: [-0.15, 0.4], lean: [-0.1, 0.1], knees: [0, 1.6], legs: [0, 1.8] } as const
+    // Out-of-range values are gathered and checked once: an `expect` for each of half a million
+    // samples took 2.4 s alone, over the 5 s timeout on a machine shared with other sessions' runs.
+    const outside: string[] = []
     const within = (v: number, [lo, hi]: readonly [number, number], label: string) => {
-      expect(v, label).toBeGreaterThanOrEqual(lo)
-      expect(v, label).toBeLessThanOrEqual(hi)
+      if (!(v >= lo && v <= hi)) outside.push(`${label} ${v.toFixed(3)} outside ${lo} to ${hi}`)
     }
     ACTS.forEach((name, act) => {
       for (const beat of [0, 1.3, -40]) {
@@ -72,6 +76,7 @@ describe("a battle's acts (Ensonya's step 6, 2026-12-15)", () => {
         }
       }
     })
+    expect(outside.slice(0, 10)).toEqual([])
   })
 
   test('each thrust is high or low, and the fallen lie in more than one way (2026-12-17)', () => {
@@ -107,7 +112,7 @@ describe("a battle's acts (Ensonya's step 6, 2026-12-15)", () => {
 
 describe("a carnival's acts (Ensonya's Fey carnival, 2026-12-17)", () => {
   test('juggle and tumble are appended after reel', () => {
-    expect(ACTS.slice(18)).toEqual(['reel', 'juggle', 'tumble'])
+    expect(ACTS.slice(18, 21)).toEqual(['reel', 'juggle', 'tumble'])
   })
 
   test('a juggler tosses with one hand, then the other', () => {
@@ -124,5 +129,51 @@ describe("a carnival's acts (Ensonya's Fey carnival, 2026-12-17)", () => {
     for (let t = 0; t < 6; t += 0.1) expect(at(t).raiseR).toBeCloseTo(2.6)
     expect(at(6 * 0.83).knees).toBeCloseTo(0.25)
     expect(at(6 * 0.2).knees).toBe(0)
+  })
+})
+
+describe("a cart's act (Ensonya's cart race, 2026-12-17)", () => {
+  const RIDE = ACTS.indexOf('ride')
+  const still = (act: number, hands: readonly number[] = [0, 0, 0, 0]) => ({ phase: 0, stride: 0, armR: 0, armL: 0, turn: 0, act, beat: 0, hip: 0.86, hands, reach: REACH })
+  const along = (c: { readonly a: readonly number[]; readonly b: readonly number[] }) => {
+    const d = [c.b[0]! - c.a[0]!, c.b[1]! - c.a[1]!, c.b[2]! - c.a[2]!]
+    const n = Math.hypot(d[0]!, d[1]!, d[2]!)
+    return d.map((v) => v / n)
+  }
+
+  test('ride is appended after tumble', () => {
+    expect(RIDE).toBe(21)
+    expect(ACTS.slice(20)).toEqual(['tumble', 'ride'])
+  })
+
+  test('seated: the thighs level and forward, the knees at a right angle, the shins straight down', () => {
+    const f = frameOf(BUILD)
+    for (const t of [0, 1.7, 9.3]) {
+      const { capsules } = limbsOf(still(RIDE), f, t)
+      for (const [thigh, shin] of [
+        [LIMB.thighR, LIMB.shinR],
+        [LIMB.thighL, LIMB.shinL],
+      ] as const) {
+        const up = along(capsules[thigh]!)
+        const down = along(capsules[shin]!)
+        // Level to within 3 degrees, pointing forward (+z).
+        expect(Math.abs(up[1]!)).toBeLessThan(0.05)
+        expect(up[2]!).toBeGreaterThan(0.99)
+        // The knee's angle between the two: a right angle to within 3 degrees.
+        expect(Math.abs(up[0]! * down[0]! + up[1]! * down[1]! + up[2]! * down[2]!)).toBeLessThan(0.05)
+        expect(down[1]!).toBeLessThan(-0.99)
+      }
+    }
+  })
+
+  test('the arms are left free: a held thing poses them from the seat, where sitting on the ground keeps them in the lap', () => {
+    const f = frameOf(BUILD)
+    const clips = new HandClips(4)
+    const ready = [packHand(0, 'ready', 1, 1), 0, 0, 0]
+    const fist = (act: number, hands?: readonly number[]) => limbsOf(still(act, hands), f, 0, clips).capsules[LIMB.foreR]!.b
+    expect(actPoseOf(still(RIDE), 0).free).toBe(1)
+    const moved = (act: number) => Math.hypot(...fist(act, ready).map((v, i) => v - fist(act)[i]!))
+    expect(moved(RIDE)).toBeGreaterThan(0.1)
+    expect(moved(ACTS.indexOf('sit'))).toBeLessThan(0.001)
   })
 })

@@ -1,5 +1,7 @@
 import { BatchedMesh, Color, DataTexture, FloatType, RGBAFormat, type BufferGeometry, type IUniform, type ShaderMaterial, type Texture } from 'three'
-import { DETAILS, type Detail } from './figure'
+import { DETAILS, HAND, ITEM_SHOW, JOINT, type Detail } from './figure'
+import { GAIT, GAIT_GLSL } from './gait'
+import { HandClips, HANDS_GLSL, REACH } from './hands'
 import { toon, type Hook, type ToonLook } from './toon'
 
 /**
@@ -69,10 +71,18 @@ export interface Actor {
    * how its cape moves (`cape.ts`). The cast only passes them on.
    */
   cloth: [number, number, number, number]
+  /**
+   * What its hands are doing (`hands.ts`): for the right hand then the left, its state packed
+   * (`packHand`: the clip playing, the hold, what it holds before and after the clip's contact) and
+   * when its clip began, stage seconds. A figure's `Hands` writes it; all 0 is empty hands.
+   */
+  hands: [number, number, number, number]
+  /** Its arms' frame, built (`armFrameOf`): the shoulder's distance out and height, the upper arm's and forearm's lengths. The hands' reach is solved on it. */
+  reach: [number, number, number, number]
 }
 
 export const actor = (over: Partial<Actor> = {}): Actor => ({
-  x: 0, y: 0, z: 0, heading: 0, scale: 1, phase: 0, stride: 0, armR: 0, armL: 0, turn: 0, nod: 0, poll: 0, act: 0, beat: 0, show: 0, crest: -1, hip: 0.86, cloth: [-1, 0, 0, 0], ...over,
+  x: 0, y: 0, z: 0, heading: 0, scale: 1, phase: 0, stride: 0, armR: 0, armL: 0, turn: 0, nod: 0, poll: 0, act: 0, beat: 0, show: 0, crest: -1, hip: 0.86, cloth: [-1, 0, 0, 0], hands: [0, 0, 0, 0], reach: [...REACH], ...over,
 })
 
 /** The frame a figure is posed on: a person's, or a four-legged winged creature's. */
@@ -107,13 +117,17 @@ export type Frame = 'biped' | 'dragon'
  *   second, the head tipped up; the balls are the game's to draw.
  * - `tumble`: a 6 s turn: arms up, a cartwheel 1.6 m to the figure's right and one back, arms up,
  *   then a handstand held and back down, the whole body turned about a point over the hips.
+ * - `ride`: on a seat (a cart's bench, a chair), thighs level and knees at a right angle, the hips
+ *   at the knees' height and the feet on the figure's ground (a game sets `y` to the footboard or
+ *   floor under the seat); the arms are left free, so the hands (`hands.ts`) hold, draw, throw and
+ *   strike from the seat.
  *
  * Appended only: a game stores these indices (`Actor.act`), so a new act goes on the end.
  */
-export const ACTS = ['none', 'idle', 'hammer', 'carry', 'pray', 'read', 'hoe', 'look', 'sit', 'lean', 'talk', 'scratch', 'sneeze', 'thrust', 'shoot', 'cast', 'fall', 'guard', 'reel', 'juggle', 'tumble'] as const
+export const ACTS = ['none', 'idle', 'hammer', 'carry', 'pray', 'read', 'hoe', 'look', 'sit', 'lean', 'talk', 'scratch', 'sneeze', 'thrust', 'shoot', 'cast', 'fall', 'guard', 'reel', 'juggle', 'tumble', 'ride'] as const
 export type Act = (typeof ACTS)[number]
 
-const ROWS = 6
+const ROWS = 8
 
 /**
  * `levelHidden(fade, frag)`: whether a pixel of a figure at `fade` is left out. A copy of
@@ -140,6 +154,7 @@ const HEAD = /* glsl */ `
   attribute float aShow;
   attribute vec2 aPrint;
   uniform highp sampler2D uRows;
+  uniform highp sampler2D uHandClips;
   varying vec2 vPrint;
   varying float vCrest;
   flat varying float vFigureFade;
@@ -147,7 +162,9 @@ const HEAD = /* glsl */ `
   flat varying float vPieceShow;
   mat3 rotX(float a) { float c = cos(a), s = sin(a); return mat3(1.0, 0.0, 0.0, 0.0, c, s, 0.0, -s, c); }
   mat3 rotY(float a) { float c = cos(a), s = sin(a); return mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c); }
-  mat3 rotZ(float a) { float c = cos(a), s = sin(a); return mat3(c, s, 0.0, -s, c, 0.0, 0.0, 0.0, 1.0); }`
+  mat3 rotZ(float a) { float c = cos(a), s = sin(a); return mat3(c, s, 0.0, -s, c, 0.0, 0.0, 0.0, 1.0); }
+  ${GAIT_GLSL}
+  ${HANDS_GLSL}`
 
 /**
  * The pose. Rows: 0 place (x, y, z, heading), 1 gait (scale, phase, stride, frame), 2 arms (right,
@@ -180,11 +197,23 @@ const poseOf = (hook: string) => /* glsl */ `
   vec4 act = texelFetch(uRows, ivec2(3, id), 0);
   vec4 more = texelFetch(uRows, ivec2(4, id), 0);
   vec4 cloth = texelFetch(uRows, ivec2(5, id), 0);
+  vec4 hands = texelFetch(uRows, ivec2(6, id), 0);
+  vec4 reach = texelFetch(uRows, ivec2(7, id), 0);
   vFigureFade = more.x;
   vFigureShow = act.z;
-  vPieceShow = aShow;
+  // A carried item's copy is not a show bit (hands.ts): its piece reads as shown always.
+  vPieceShow = aShow < ${ITEM_SHOW - 0.5} ? aShow : 0.0;
   vec3 pivot = aPivot;
+  // A person's legs from the gait (gait.ts): each thigh's swing forward, knee's bend and ankle's, the
+  // right leg half a cycle on from the left; the arms' swing for the shoulders. A creature's as before.
+  vec3 legR = vec3(0.0), legL = vec3(0.0);
   float swing = sin(gait.y) * gait.z;
+  // Standing, both are nothing.
+  if (gait.w < 0.5 && gait.z > 0.0) {
+    legR = gaitLeg(gait.y + 3.1415927, gait.z);
+    legL = gaitLeg(gait.y, gait.z);
+    swing = gaitSwing(gait.y, gait.z);
+  }
   mat3 R = mat3(1.0);
   mat3 T = mat3(1.0);
   int bone = int(aBone + 0.5);
@@ -202,6 +231,12 @@ const poseOf = (hook: string) => /* glsl */ `
   float sink = 0.0;
   // The bend at the limb's knee or elbow, radians: positive takes what is below it back.
   float flex = 0.0;
+  // A running foot's turn at the ankle, radians, toes up (gait.ts): flat on the ground in its stance.
+  float ankle = 0.0;
+  // The hands (hands.ts): each arm's share of the walk's swing, its wrist's turn (a held item turned
+  // at the grip as it leaves or enters its socket), and what it holds now (an index + 1, or 0).
+  float looseR = 1.0, looseL = 1.0, wristR = 0.0, wristL = 0.0, heldR = 0.0, heldL = 0.0;
+  float wrist = 0.0;
   float raiseR = arms.x, raiseL = arms.y, inR = 0.0, inL = 0.0;
   // Elbows bent, radians: the forearm forward and up from the upper arm.
   float elbowR = 0.0, elbowL = 0.0;
@@ -407,24 +442,47 @@ const poseOf = (hook: string) => /* glsl */ `
       raiseR = 2.6; raiseL = 2.6; elbowR = 0.1; elbowL = 0.1; inR = -0.2; inL = -0.2;
       knees = 0.25 * hand; nod = -0.1; free = 0.0;
       spin = 6.2831853 * (there - back); slide = 1.6 * (there - back); flip = 3.1415927 * hand;
+    } else if (what == 21) {
+      // On a seat (a cart's bench, a chair): the thighs level and the knees at a right angle, the hips
+      // lowered to the knees' height, so the feet stay on the figure's ground (a cart's footboard) as
+      // on a chair; the legs scale alike above and below the knee, so this holds for every build. The
+      // arms stay free for the hands (hands.ts) and what they hold; a slow look about.
+      legs = 1.5707963; knees = 1.5707963; sink = act.w * ${(1 - JOINT.knee / JOINT.hip).toFixed(5)}; bend = -0.04; nod = 0.05; yaw += 0.3 * about;
     }
-    // Walking, the arms bend a little at the elbow, more as each comes forward.
-    float walk = gait.z * free;
-    elbowR += walk * (0.3 + 0.6 * max(0.0, sin(gait.y))) * (1.0 - min(1.0, abs(raiseR)));
-    elbowL += walk * (0.3 + 0.6 * max(0.0, -sin(gait.y))) * (1.0 - min(1.0, abs(raiseL)));
+    // Walking, the arms bend a little at the elbow, more as each comes forward; running, near a right
+    // angle. A run leans the body in and the head comes back up to look ahead.
+    elbowR += free * gaitElbow(gait.y, gait.z, 1.0) * (1.0 - min(1.0, abs(raiseR)));
+    elbowL += free * gaitElbow(gait.y, gait.z, -1.0) * (1.0 - min(1.0, abs(raiseL)));
+    float stoop = gaitLean(gait.z);
+    bend += stoop;
+    nod -= ${GAIT.look.toFixed(2)} * stoop;
+    // The hands (hands.ts), over the act and the gait: each arm held in its held thing's pose as far as
+    // the act leaves it free, and a clip's reach over that; the left joins a two-handed hold in the
+    // right as the right's reach lets go.
+    vec4 nowR = handNow(hands.x, hands.y);
+    vec4 nowL = handNow(hands.z, hands.w);
+    float holdR = nowR.y > 0.5 ? handDecode(hands.x).y : 0.0;
+    float both = holdR > 2.5 && holdR < 3.5 ? 1.0 - nowR.z : 0.0;
+    float holdL = nowL.y > 0.5 ? handDecode(hands.z).y : both > 0.0 ? 3.0 : 0.0;
+    vec4 armR = handArm(vec3(raiseR, inR, elbowR), hands.x, nowR, holdR, free, false, act.w, reach);
+    vec4 armL = handArm(vec3(raiseL, inL, elbowL), hands.z, nowL, holdL, free * (nowL.y > 0.5 ? 1.0 : both), true, act.w, reach);
+    raiseR = armR.x; inR = armR.y; elbowR = armR.z; looseR = armR.w * free;
+    raiseL = armL.x; inL = armL.y; elbowL = armL.z; looseL = armL.w * free;
+    wristR = nowR.w; wristL = nowL.w; heldR = nowR.y; heldL = nowL.y;
     twist = 0.2 * swing * free;
     if (bone == 1 || bone == 2) {
-      R = rotX((bone == 1 ? swing : -swing) - legs);
-      // A leg folds at the knee most early in its swing (each leg on its own phase, the right a half
-      // stride from the left) and is straight again before the heel strikes.
-      float c = cos(gait.y + 0.35);
-      float u = max(0.0, bone == 1 ? -c : c);
-      flex = knees + 1.8 * gait.z * u * sqrt(u);
+      // Each leg on its own phase (gait.ts), turned forward by the act's legs (sitting, a crouch).
+      vec3 leg = bone == 1 ? legR : legL;
+      R = rotX(-leg.x - legs);
+      flex = knees + leg.y;
+      ankle = leg.z;
     } else if (bone == 3 || bone == 4) {
       float raise = bone == 3 ? raiseR : raiseL;
       // Turned in toward the middle about the shoulder's upright: the right arm (at -x) toward +x.
       float turnIn = bone == 3 ? inR : -inL;
-      R = rotY(turnIn) * rotX((bone == 3 ? -swing : swing) * 0.9 * free * (1.0 - min(1.0, abs(raise))) - raise);
+      R = rotY(turnIn) * rotX((bone == 3 ? -swing : swing) * 0.9 * (bone == 3 ? looseR : looseL) * (1.0 - min(1.0, abs(raise))) - raise);
+      // A held copy of a carried item turns at the wrist.
+      if (aShow > ${ITEM_SHOW - 0.5}) wrist = bone == 3 ? wristR : wristL;
       flex = -(bone == 3 ? elbowR : elbowL);
     } else if (bone == 5) {
       // Looking ahead as the shoulders turn.
@@ -460,6 +518,21 @@ const poseOf = (hook: string) => /* glsl */ `
     else if (bone == 6) R = rotY(0.3 * sin(uTime * 0.8 + act.y + gait.y * 0.5));
     else if (bone == 7 || bone == 8) R = rotZ((bone == 7 ? 1.0 : -1.0) * 0.08 * sin(uTime * 0.7 + act.y));
   }
+  if (wrist != 0.0) {
+    // About the grip, below the elbow as far as the reference hand is (figure.ts HAND), in the arm's own plane.
+    vec3 grip = vec3(0.0, aBend.x - (pivot.y - aBend.x) * ${((JOINT.elbow - HAND.y) / (JOINT.shoulder - JOINT.elbow)).toFixed(5)}, aBend.z + ${HAND.z.toFixed(5)});
+    mat3 W = rotX(-wrist);
+    p = W * (p - grip) + grip;
+    n = W * n;
+  }
+  if (ankle != 0.0) {
+    // The foot turns at the ankle (built 0.1 of 0.86 up the leg): the shoe whole, its top part way.
+    float at = act.w * ${(GAIT.ankle / GAIT.hip).toFixed(5)};
+    mat3 A = rotX(-ankle * (1.0 - smoothstep(at, at + 0.04, p.y)));
+    vec3 joint = vec3(0.0, at, aBend.z);
+    p = A * (p - joint) + joint;
+    n = A * n;
+  }
   if (share > 0.0 && flex != 0.0) {
     vec3 joint = vec3(0.0, aBend.x, aBend.z);
     mat3 F = rotX(flex * share);
@@ -473,8 +546,9 @@ const poseOf = (hook: string) => /* glsl */ `
   n = T * n;
   ${hook}
   p.y -= sink;
-  // Legs spread lift the feet by the hip's arc, so the body sinks by as much: the planted foot stays down.
-  p.y -= act.w * (1.0 - cos(swing));
+  // The body sinks by what the planted leg as posed lacks of standing, so its foot stays down; a run
+  // rises between its stances (gait.ts). A creature by its legs' arc.
+  p.y -= gait.w < 0.5 ? gaitDrop(gait.y, gait.z, act.w, legR, legL) : act.w * (1.0 - cos(swing));
   if (lie > 0.0) {
     // Over backward about the feet, lifted by the back's depth so it lies on the ground, not in it.
     mat3 L = rotX(-lie);
@@ -491,7 +565,15 @@ const poseOf = (hook: string) => /* glsl */ `
     n = W * n;
     p.x += slide;
   }
-  if (aShow > 0.5 && (int(act.z + 0.5) & int(aShow + 0.5)) == 0) p = vec3(0.0);
+  if (aShow > ${ITEM_SHOW - 0.5}) {
+    // A carried item's copy (hands.ts): the one in a hand while that hand holds it, the stowed one
+    // while neither does.
+    float code = aShow - ${ITEM_SHOW.toFixed(1)};
+    float item = floor(code / 4.0) + 1.0;
+    float copy = code - 4.0 * (item - 1.0);
+    bool there = copy < 0.5 ? abs(heldR - item) > 0.5 && abs(heldL - item) > 0.5 : abs((copy < 1.5 ? heldR : heldL) - item) < 0.5;
+    if (!there) p = vec3(0.0);
+  } else if (aShow > 0.5 && (int(act.z + 0.5) & int(aShow + 0.5)) == 0) p = vec3(0.0);
   if (stance > 0.5 && abs(stance - 1.0 - fighting) > 0.5) p = vec3(0.0);
   float c = cos(place.w), s = sin(place.w);
   mat3 H = mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c);
@@ -552,6 +634,8 @@ export interface CastOptions {
    * at once. With a fade, each level reserves an eighth more ranges for figures in flight.
    */
   readonly fade?: number
+  /** The hands' clips its figures play (`hands.ts`): one table a cast, shared by every figure in it. */
+  readonly hands?: HandClips
 }
 
 /**
@@ -628,7 +712,14 @@ export class Cast {
       ink: 0,
       vertex: { head: `${HEAD}\n${options.vertex?.head ?? ''}`, body: poseOf(options.vertex?.body ?? '') },
       fragment: { head: `${PRINT_HEAD}\n${options.fragment?.head ?? ''}`, body: `${PRINT}\n${options.fragment?.body ?? ''}`, after: options.fragment?.after ?? '' },
-      uniforms: { uRows: { value: this.rows }, uAds: { value: options.prints ?? null }, uAdGrid: { value: options.grid ?? [4, 4] }, ...options.uniforms },
+      uniforms: {
+        uRows: { value: this.rows },
+        uAds: { value: options.prints ?? null },
+        uAdGrid: { value: options.grid ?? [4, 4] },
+        // With no clips, an empty table: a clip of none plays nothing.
+        uHandClips: { value: (options.hands ?? new HandClips(1)).texture },
+        ...options.uniforms,
+      },
     }).surface
     this.mesh = new BatchedMesh(capacity, vertices, vertices * INDICES_PER_VERTEX, this.material)
     // Figures roam the whole world and are posed in the shader: bounds from their rest poses would cull them wrongly.
@@ -756,7 +847,7 @@ export class Cast {
     // Whole, it fades out on the pixels a figure fading in leaves: one put in its place crosses over.
     // The copy keeps `cloth` as it was: whatever the game's hook reads through it (a cape's lattice
     // row, `world/capes.ts`) must stay valid until the fade ends.
-    const g: Ghost = { actor: { ...a, cloth: [...a.cloth] }, frame: e.frame, drawn: kept, fade, side: fade >= 1 || shown < 0 ? -1 : 1 }
+    const g: Ghost = { actor: { ...a, cloth: [...a.cloth], hands: [...a.hands], reach: [...a.reach] }, frame: e.frame, drawn: kept, fade, side: fade >= 1 || shown < 0 ? -1 : 1 }
     this.ghosts.push(g)
     this.write(g.actor, g.frame, kept.instance, g.side * g.fade)
   }
@@ -835,7 +926,7 @@ export class Cast {
   /** Row `instance` of the texture: the actor's pose, and its fade (`shownOf`). */
   private write(a: Actor, frame: Frame, instance: number, fade: number): void {
     const data = this.rows.image.data as Float32Array
-    data.set([a.x, a.y, a.z, a.heading, a.scale, a.phase, a.stride, frame === 'dragon' ? 1 : 0, a.armR, a.armL, a.turn, a.crest, a.act, a.beat, a.show, a.hip, fade, a.nod, a.poll, 0, ...a.cloth], instance * ROWS * 4)
+    data.set([a.x, a.y, a.z, a.heading, a.scale, a.phase, a.stride, frame === 'dragon' ? 1 : 0, a.armR, a.armL, a.turn, a.crest, a.act, a.beat, a.show, a.hip, fade, a.nod, a.poll, 0, ...a.cloth, ...a.hands, ...a.reach], instance * ROWS * 4)
     this.rows.needsUpdate = true
   }
 

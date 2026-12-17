@@ -17,6 +17,7 @@ About an hour, start to finish:
    - [input.md](./modules/input.md): keys, mouse, wheel and gamepad as a game's actions; pointer lock.
    - [nav.md](./modules/nav.md): path graphs, A*, routes, the hop cycle.
    - [physics.md](./modules/physics.md): baked flights, and swept-box collision with the character slide move.
+   - [play.md](./modules/play.md): how actors touch, hit and affect each other: reactions, effects, items, throws, strikes, spawners, the event stream.
    - [art.md](./modules/art.md): the toon look, rigs, Bun the rabbit, crowd folk.
    - [world.md](./modules/world.md): crowds, spawning, the backdrop clock, ad screens and viewability.
    - [scenes.md](./modules/scenes.md): Central Park.

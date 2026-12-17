@@ -8,7 +8,7 @@ import { describe, expect, test } from 'vitest'
  * row in these tables, decided in ARCHITECTURE.md first.
  */
 const SRC = resolve(import.meta.dirname, '../src')
-const LAYERS = ['kernel', 'math', 'pixel', 'runtime', 'render', 'audio', 'input', 'nav', 'physics', 'art', 'world', 'scenes', 'fx', 'terrain', 'icons'] as const
+const LAYERS = ['kernel', 'math', 'pixel', 'runtime', 'render', 'audio', 'input', 'nav', 'physics', 'play', 'art', 'world', 'scenes', 'fx', 'terrain', 'icons'] as const
 type Layer = (typeof LAYERS)[number]
 
 /** Which layers each layer may import, itself included. */
@@ -22,6 +22,8 @@ const ALLOWED: Record<Layer, readonly Layer[]> = {
   input: ['input', 'runtime', 'math'],
   nav: ['nav', 'math'],
   physics: ['physics', 'math'],
+  // Interaction between actors: reactions, effects, items, throws, strikes, spawners, events (2026-12-17).
+  play: ['play', 'physics', 'nav', 'math'],
   art: ['art', 'nav', 'math'],
   world: ['world', 'art', 'nav', 'physics', 'render', 'runtime', 'math', 'kernel'],
   scenes: ['scenes', 'world', 'art', 'nav', 'physics', 'render', 'runtime', 'math', 'kernel'],
@@ -43,6 +45,7 @@ const PACKAGES: Record<Layer, readonly string[]> = {
   input: [],
   nav: [],
   physics: [],
+  play: [],
   art: ['three'],
   world: ['three'],
   scenes: ['three'],
@@ -51,7 +54,7 @@ const PACKAGES: Record<Layer, readonly string[]> = {
   icons: ['lit'],
 }
 
-const PURE: readonly Layer[] = ['kernel', 'math', 'pixel', 'nav', 'physics', 'terrain', 'icons']
+const PURE: readonly Layer[] = ['kernel', 'math', 'pixel', 'nav', 'physics', 'play', 'terrain', 'icons']
 
 /** `import x from`, `export ... from`, dynamic `import()`, and side-effect `import 'x'`. */
 const IMPORT = /^\s*(import|export)\s+(type\s+)?[^'"]*?from\s+['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)|^\s*import\s+['"]([^'"]+)['"]/gm

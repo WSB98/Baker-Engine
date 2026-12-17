@@ -216,14 +216,14 @@ const HEM_BODY = /* glsl */ `
     vec3 sa[6];
     vec3 sb[6];
     float hemTall = act.w / ${f(JOINT.hip)};
-    float hemC = cos(gait.y + 0.35);
     vec3 hemHip = vec3(0.0, act.w, 0.0);
     vec3 hemKnee = vec3(0.0, ${f(JOINT.knee)} * hemTall, 0.0);
     for (int k = 0; k < 2; k++) {
       float s = k == 0 ? -1.0 : 1.0;
-      mat3 L = rotX((k == 0 ? swing : -swing) - legs);
-      float u = max(0.0, k == 0 ? -hemC : hemC);
-      mat3 K = rotX(knees + 1.8 * gait.z * u * sqrt(u));
+      // Each leg as the pose has it (gait.ts).
+      vec3 g = k == 0 ? legR : legL;
+      mat3 L = rotX(-g.x - legs);
+      mat3 K = rotX(knees + g.y);
       vec3 hip = vec3(s * aPivot.z, act.w, 0.0);
       vec3 knee = vec3(s * aPivot.z, hemKnee.y, 0.0);
       vec3 ankle = vec3(s * aPivot.z, 0.1 * hemTall, 0.0);

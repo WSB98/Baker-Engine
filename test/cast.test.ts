@@ -9,10 +9,10 @@ const figure = () => new BoxGeometry()
 const castOf = (fade?: number, street = 4) =>
   new Cast(toonLook(), { slots: { far: { count: 4, vertices: 24 }, street: { count: street, vertices: 24 } }, ...(fade === undefined ? {} : { fade }) })
 
-/** Floats in a figure's row: six texels of four. */
-const ROW = 24
+/** Floats in a figure's row: eight texels of four. */
+const ROW = 32
 
-/** Each instance drawn, and the fade its row holds (the fifth texel of six). */
+/** Each instance drawn, and the fade its row holds (the fifth texel of eight). */
 function fadesOf(c: Cast): Map<number, number> {
   const rows = (c.material.uniforms['uRows']!.value as DataTexture).image.data as Float32Array
   const out = new Map<number, number>()
