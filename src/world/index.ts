@@ -6,4 +6,5 @@ export { createHeightMesh, HEIGHT_MORPH, type HeightMesh, type HeightMeshOptions
 export { Hopper, type HopperOptions } from './hopper'
 export { BRANDS, HOUSE, houseAds, parkBrands, rotation } from './house'
 export { between, chance, pedestrians, pick, Spawner, walk, type PedestrianOptions, type SpawnerOptions, type Walker } from './spawner'
+export { WakeField, type WakeFieldOptions } from './wake-field'
 export { aim, Billboards, brandedBoxes, frameBack, screenMaterial, withRects, type Board } from './screens'

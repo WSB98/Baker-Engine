@@ -2,4 +2,5 @@ export { CLOTH, Lattice, LATTICE_ACROSS, LATTICE_DOWN, LATTICE_POINTS, type Clot
 export { bakeFlight, sampleFlight, type Flight, type FlightOptions, type Vec3 } from './flight'
 export { boxBrush, brushContains, brushFaces, brushFromPlanes, brushVertices, prismBrush, type Brush, type Plane } from './brush'
 export { CollisionWorld, emptyTrace, TRACE_EPSILON, type Hull, type Trace } from './trace'
+export { CUSP, cuspOf, KELVIN, STRIP, wakeBuffers, wakeStrips, WakeTrail, type WakeBuffers, type WakeMoment, type WakeOptions, type WakeRow, type WakeStyle } from './wake'
 export { clipVelocity, emptyContacts, fits, groundTrace, MAX_CONTACTS, slideMove, stepSlideMove, type Body, type Contacts } from './move'

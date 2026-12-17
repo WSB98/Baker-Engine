@@ -183,6 +183,7 @@ src/
     trace.ts             CollisionWorld: box traces through brushes on a uniform grid; TRACE_EPSILON; touching is inside
     move.ts              clipVelocity, slideMove, stepSlideMove, groundTrace, fits: the Quake-lineage character slide
     cloth.ts             Lattice, CLOTH: capes as 4 by 4 lattices, Verlet with tethers, stepped on a fixed step
+    wake.ts              WakeTrail, cuspOf, wakeStrips: Kelvin wakes laid along the path a hull sailed
   art/                   THREE.JS. Characters built in code.
     toon.ts              toonLook, toon(): the house toon surface and its ink outline, with GLSL hooks
     rig.ts               assemble, ellipsoid, Rig, hinge: many pieces, one geometry, posed by part
@@ -201,6 +202,7 @@ src/
     house.ts             HOUSE and BRANDS creatives painted in code; houseAds, parkBrands
     screens.ts           Billboards, brandedBoxes, screenMaterial
     capes.ts             Capes: the nearest capes simulated as cloth, stepped up to the clock and handed to the cast
+    wake-field.ts        WakeField: hulls' wakes drawn into a texture over the near water, for the water's shader
     heightmesh.ts        createHeightMesh: land as quadtree tiles whose vertices slide between levels (CDLOD), skirted, cut
                          under the sea; HEIGHT_MORPH for the game's own material; LandField
   scenes/                BROWSER. Ready-made worlds around a play area.
@@ -291,6 +293,18 @@ Done is decided by these, not by judgment:
 4. **A consumer still passes its own gates** when an engine change affects it (M1 onward): Churn's typecheck, tests and `npm run sim`.
 
 ## Decisions log
+
+- **2026-12-17 (wakes that bend with the course: two additions).** Ensonya RTS's ships drew their
+  wakes as three straight lines turned about the hull, so a turning ship swung the whole wake round
+  with it. Added: `physics/wake.ts` (`WakeTrail`, a ring of where the bow has been; `cuspOf` and
+  `wakeStrips`, Kelvin's arms at 19.47 degrees laid from each moment's cusp waves moving on at their
+  group velocity, so a turn bends the arms and a stopped hull's wake spreads and fades; pure, 0.026
+  ms a frame for 8 trails of 18 moments in Node) and `world/wake-field.ts` (`WakeField`, the strips
+  drawn once a frame, added together, into a half-float texture over the water near the camera; the
+  game's shader samples it once a pixel). The texture replaced a first version that walked every
+  trail's segments in the water's fragment shader: 0.2 to 0.6 ms of GPU at 2252 by 1689, against
+  0.034 ms for the field's pass. No export changed; Churn and Wave Dash do not import either, and
+  their gates were run (`docs/modules/physics.md`, wake.ts; `world.md`, Wake field).
 
 - **2026-12-16 (`audio/music`: a finished note leaves the graph, and the deck watches the audio
   thread; a fix inside the module, no export changed).** Ensonya's owner reported the radio

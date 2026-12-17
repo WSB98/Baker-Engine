@@ -12,6 +12,7 @@
 | `house.ts` | Creatives painted in code: `HOUSE` (Spellbox, Baker Games, Churn; labelled "Ad") and `BRANDS` (invented park brands; unlabelled set dressing). `houseAds(links, exclude)` leaves out the game it's shown in |
 | `heightmesh.ts` | `createHeightMesh`: land as tiles in a quadtree whose vertices slide between detail levels (CDLOD), skirted, cut where the sea is deep and kept wherever any sample is dry; `HEIGHT_MORPH`, the vertex stage's slide for the game's own material; `LandField`. Below, "Height mesh" |
 | `capes.ts` | `Capes`: the capes a game simulates as cloth (below, "Capes") |
+| `wake-field.ts` | `WakeField`: hulls' wakes drawn into a texture over the water near the camera, for the water's shader to sample (below, "Wake field") |
 | `screens.ts` | `Billboards` (every flat screen in one instanced draw, each also `Measured`; a board has a yaw and an optional back-lean, `tilt`; a face stands proud of its frame by 2% of its height, up to 30 cm, and the frame material it's given is pushed back in depth with `polygonOffset`, so distant boards never flicker; `frameBack(board)` is where the frame's back stands, for legs and posts), a two-sided screen reads the right way round from behind, `aim(at, eye)` (the yaw and tilt that face a board head-on to an eye), `brandedBoxes`, `screenMaterial` (self-lit, fogged, an optional banner ripple), `withRects` |
 
 ## Capes
@@ -29,6 +30,22 @@ capes.advance(stageTime, wind)                             // once a frame, afte
 - **`add`** takes a slot (false if none is free: the cape keeps the closed form) and seeds the lattice where the closed form has the cape now, less the gait's sway, so it does not jump: under 2 cm at the hem walking, 5 cm at a run across a full wind. It writes the slot to `actor.cloth[0]`; `remove` writes -1 and holds the slot still and unused for `hold` seconds (1 by default): a cast's copy of a figure fading out keeps the slot it had (`Cast.remove`), so a figure leaving the cast is removed from it first, with a `hold` as long as the cast's fade, and one changing level, which fades on its own actor, with 0.
 - **`advance`** reads how each figure moved since the last frame (its velocity and turn in its own frame, divided by its scale into the reference body's metres; a move past 15 metres or 20 radians a second is a placing, not a move), then steps every lattice on `CAPE_STEP` (1/30 s) up to the clock, at most 4 a frame, as a `FixedStep` loop does: a faster screen steps them no faster, and a slower one (7 frames a second, a stall) runs the 4 and lets the rest of the time go, so the capes still move and settle. A held clock steps nothing; a clock gone back starts afresh. A wind change on an idle stage moves nothing by itself: render on demand, the game requests a frame when it changes the wind (`restless` keeps a stage drawing only while a cape moves). The wind is `uCapeWind`'s, `CAPE_AIR` (4.2) metres a second a unit of the closed form's push (`capePush`, with its gusts), scaled and shifted by the wearer's own stiffness and gust lag (`capeSeeds`): a lattice in it hangs about as far downwind as the closed form. The gusts are read in metres: `new Capes(n, { metre })` takes the world units a metre and gives the cast `uWindMetre` with `uCapeLattice` in `uniforms`. Each frame draws a cape between its last two steps by how far the clock is past the last ("Fix Your Timestep!"), a step behind, so a screen faster than 30 frames a second never repeats a pose and then jumps (written to the texture each frame a cape moves; a still one is written once).
 - **`restless`**: whether any lattice is awake, for a game that draws on demand.
+
+## Wake field
+
+`WakeField` (`wake-field.ts`, 2026-12-17, for Ensonya RTS's ships; tested through Ensonya's `test/water-near.test.ts`): the glue between `physics/wake.ts`'s strips and a water shader.
+
+```ts
+const field = new WakeField(renderer, { size: 1024, rows: 8, most: 18, style, head, shade, uniforms })
+water.uniforms.uWakeField = { value: field.texture }
+water.uniforms.uWakeRect = { value: field.rect }      // corner x, z, then the side twice; side 0 when nothing is drawn
+field.draw(renderer, rows, stageTime, centre, side)   // once a frame, before the stage renders
+```
+
+- **Why a texture.** Walking every trail's segments for every water pixel cost 0.2 to 0.6 ms of GPU at 2252 by 1689 on the owner's desktop, most of it the walk itself. Drawn once as strips into a `size` square half-float target, added together (blending one plus one, so crossing wakes sum), the water reads it in one texture sample a pixel: the pass measured 0.034 ms and the water no more than noise.
+- **The game's part.** `shade` is GLSL that writes the field's `vec4` from each vertex's strip kind, `vA` and `vB` (`WakeBuffers.a` and `b`) and `uTexel`; `head` and `uniforms` are its own. Ensonya writes the slope of the arms' ridges in `xy`, their foam in `z` and the churn in `w`, so the water bends its normals, reflections and foam with it.
+- **`draw`** centres the square on `centre`, `side` world units across, snapped to the field's texels so it does not shimmer as the camera moves; it sets `rect`, uploads only the vertices laid, keeps and restores the renderer's target and clear colour, and returns the rows laid. With nothing to lay it draws nothing and sets `rect`'s side to 0, which the shader reads as no wakes.
+- **`ok`** is false where the browser can't draw into a float texture (no `EXT_color_buffer_float` or `_half_float`): `draw` then always draws nothing, and the game shows no wakes.
 
 ## The ad model
 

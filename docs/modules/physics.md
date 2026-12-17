@@ -1,12 +1,13 @@
-# physics: baked flights, swept boxes and cloth
+# physics: baked flights, swept boxes, cloth and wakes
 
-`baker-engine/physics` · pure · `src/physics/` · tests: `test/physics.test.ts`, `test/collision.test.ts`, `test/cloth.test.ts`
+`baker-engine/physics` · pure · `src/physics/` · tests: `test/physics.test.ts`, `test/collision.test.ts`, `test/cloth.test.ts`, `test/wake.test.ts`
 
-Three kinds of motion, all deterministic and all pure, so a server, a bot and a test run them exactly as the client does.
+Four kinds of motion, all deterministic and all pure, so a server, a bot and a test run them exactly as the client does.
 
 - **Baked flights** (`flight.ts`): a throw simulated once and played back from samples. It costs a lookup a frame however many things are in the air, and it freezes, rewinds and replays with whatever clock reads it, exactly like a closed-form motion.
 - **Swept boxes** (`brush.ts`, `trace.ts`, `move.ts`): a box moved through a world of convex solids, sliding along what it hits. This is a kinematic character controller in the Quake lineage, for games whose movement is the product. Wave Dash is the first user.
 - **Cloth** (`cloth.ts`): capes as small lattices of points stepped on a fixed step. Ensonya RTS is the first user.
+- **Wakes** (`wake.ts`): the water a hull leaves behind, from the path it sailed, so a turn bends the wake. Ensonya RTS is the first user.
 
 ## flight.ts
 
@@ -91,6 +92,24 @@ Added 2026-12-15 for the capes nearest the camera (`modules/art.md`, Capes; `mod
 - **Sleep**: a cape whose points all moved under 0.5 mm a step for 15 steps, and that nothing new has stirred (`stirred`: the figure speeding, slowing, turning, or the air past it changing), is left alone until something does.
 - **Cost** (Node 24 on the owner's desktop, every cape awake, walking, turning in gusts, with the glue in `world/capes.ts`): 48 capes 0.18 ms a step, 16 capes 0.07 ms. Doubles, not floats: a `Float32Array` read converts, and the step is all reads.
 
+## wake.ts: wakes that bend with the course
+
+Added 2026-12-17 for Ensonya RTS's ships, whose wakes were three straight lines turned about the hull.
+
+```ts
+const trail = new WakeTrail({ every: 0.5, life: 8, jump: 2 })   // a moment kept every 0.5 s for 8 s
+trail.record(t, bowX, bowZ, heading, speed)                     // once a frame
+cuspOf(moment, side, beam, t, out)                              // where that moment's cusp has got to
+const out = wakeBuffers(rows, most)                             // sized once
+wakeStrips([{ trail, beam, hull: [halfLength, halfBeam] }], t, style, out, most)
+```
+
+- **The physics.** A hull at speed `U` in deep water makes Kelvin's pattern: two arms at 19.47 degrees to its course (`KELVIN`, asin 1/3), with cusp waves along them. A cusp is water the hull disturbed at one place and moment, and it keeps moving at its group velocity after the hull has gone: 1/3 of `U` forward along the course it had then, and sqrt(2)/6 of `U` (0.236) sideways (`CUSP`). Laid out over a straight course that is the 19.47-degree V; over a turn each cusp keeps the heading it was made at, so the arms bend, and after a stop they keep spreading and fading.
+- **`WakeTrail`** is a ring of moments (time, bow x and z, heading, speed), one kept every `every` seconds while the hull moves faster than `still`, for `life` seconds, plus the moment now. A clock gone back, or a move past `jump` in one record (a placing, not a sail), starts it again; a frozen clock only updates the moment now. A hull at rest keeps nothing, so a moored ship has no wake once its old moments age out. `alive(t)` says whether any of it still shows.
+- **`wakeStrips`** lays each trail as four strips into `WakeBuffers`, eight vertices a moment: each arm along its line of cusps, the fill across the V between them, and the churned water along the bow's path. Each vertex carries its strip (`STRIP`), its place across the strip, the moment's age, speed and distance along the path, a direction and the hull's size, for the game's own shader to shade. A strip's sides lie along the line's normal averaged across each joint; on the inside of a bend a side is held narrower than the bend's radius, and where the line kinks past 60 degrees (the inner arm where a turn began) both are, so the strip pinches rather than folds over. `stride` takes every nth moment, for a cheaper tier.
+- **Cost** (Node 24 on the owner's desktop): 8 trails of 18 moments, 0.026 ms a frame. Doubles in a scratch array; no allocation a frame.
+- **Drawing it** is `world/wake-field.ts` (`modules/world.md`, Wake field): the strips drawn into a texture the water samples.
+
 ## Lineage
 
 The swept-box code is new. It was written from the published design of the Quake III collision model and player movement, as players and modders have long described it:
@@ -105,6 +124,7 @@ No id Software or Valve source was copied. Quake III's source is GPL-2.0, and no
 
 - **`physics.test.ts`:** flights land on the mark, bounce, settle and lean.
 - **`cloth.test.ts`:** a cape is the same to the bit from the same inputs; its strands hold within 2%; it trails a walker, swings forward at a stop and sleeps within 3 s; it keeps off the back and a leg; with `world/capes.ts`, it starts where the closed form has it, hangs as far downwind, ignores a figure placed across the map, is the same at any scale and at 30 or 144 frames a second (through the swing, at the instants both draw), still moves and sleeps at 7, and keeps a row let go still while a fading copy may draw it. `test/cape-wind.test.ts` adds the wind: a lattice in a storm drawn between its steps at 60 and 144 frames a second, its movement never changing by over 5 mm a frame.
+- **`wake.test.ts`:** the Kelvin numbers; moments kept a spacing apart for a life; cusps on the Kelvin lines on a straight course; a turn bends the arms; a stop ages the wake out and a hull at rest makes none; a frozen clock, a clock gone back and a jump; strip counts, arms straddling their cusps at the style's widths, the fill spanning them, the churn straddling the path; a hard turn stays finite, and a sea turn and a berth turn fold under 2% and 3% of their area; stride, short trails and full buffers; the same buffers to the bit from the same inputs.
 - **`collision.test.ts`:**
   - box and prism brushes, bevels and winding;
   - traces against faces and slopes;
