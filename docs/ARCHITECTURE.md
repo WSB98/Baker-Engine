@@ -154,6 +154,8 @@ src/
                          pipelines (setPipeline)
     post.ts              PostPipeline: low internal resolution upscaled crisp, outlines from depth, fog, tone mapping,
                          vignette, grain, posterize with Bayer dither; one extra draw
+    screen-reflections.ts ScreenReflections, screenRayGlsl: a frame split so a surface reflects what is on screen; the
+                         canvas blitted into textures of its own, no extra draw
     instanced-layer.ts   InstancedLayer: one draw call per family; sync and ring modes
     picking.ts           rayAt, pickGround
     painter.ts           Painter, offscreenRenderer, webglPainter: one offscreen renderer for pictures in the UI, jobs queued
@@ -431,6 +433,23 @@ Done is decided by these, not by judgment:
   914, Churn 481 and Wave Dash 173 pass with it; in a browser, Ensonya's music lab rendered a song
   offline to the same levels as before the move (peak -1.3, mean -14.8 dBFS, no clipped sample)
   and played one live. Not verified: the voices have been measured, never heard by their author.
+
+- **2026-12-16 (`render/screen-reflections.ts`: an addition):** for Ensonya RTS's water, which now
+  reflects what stands over it (its `docs/research/2026-12-16-water-reflections.md` and
+  `docs/ARCHITECTURE.md`). `ScreenReflections` draws a frame in two through the stage's pipeline:
+  everything but the late objects (moved to layer 31 for the frame only), a `blitFramebuffer` of the
+  canvas's colour and depth into two textures and a framebuffer the module makes with
+  `renderer.getContext()` and owns, then the late objects over it. three is handed the textures as
+  `ExternalTexture`s; after each blit the canvas is bound back to read and draw, as three's state
+  cache holds it, and `resetState` runs only when the textures are made. Public three APIs only, on
+  the owner's word: a first version that reached a render target's framebuffer through three's
+  `properties` was timed beside it and replaced (the same shots to the byte, the same GPU time within
+  the noise). `screenRayGlsl` is the march a material adds. No draw call added; under a camera that is
+  not perspective, or while the context is lost, the frame is the stage's. Where the first blit is
+  refused, or the framebuffer will not complete, the stage's frame comes back for good and
+  `onRefused` runs. Nothing Baker had changed: one new export in `render/index.ts`. Gates: typecheck
+  clean, 465 tests (13 in `test/screen-reflections.test.ts`); Ensonya 1206, Churn 481 and Wave Dash
+  173 pass with it.
 
 - **2026-12-15 (a battle's acts: a change to `art` approved by the owner, and an addition):**
   Ensonya RTS's battles (its `docs/research/2026-12-16-battles.md`, decision 8, approved with "Yes,

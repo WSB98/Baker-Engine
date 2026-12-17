@@ -1,6 +1,6 @@
-# render: Stage, InstancedLayer, picking, post, surfaces, level blending, strategy camera
+# render: Stage, InstancedLayer, picking, post, screen reflections, surfaces, level blending, strategy camera
 
-`baker-engine/render` · browser, Three.js · `src/render/` · tests: `test/render.test.ts`, `test/post.test.ts`, `test/surfaces.test.ts`, `test/blend.test.ts`, `test/strategy-rig.test.ts` · dev pages: `dev/stage.html`, `dev/post.html`
+`baker-engine/render` · browser, Three.js · `src/render/` · tests: `test/render.test.ts`, `test/post.test.ts`, `test/screen-reflections.test.ts`, `test/surfaces.test.ts`, `test/blend.test.ts`, `test/strategy-rig.test.ts` · dev pages: `dev/stage.html`, `dev/post.html`
 
 The engine draws with Three.js `WebGLRenderer` and an orthographic camera. 3D and 2D are the same renderer: a three-quarter view (`ISO`) for 3D scenes, a fixed straight-down camera (`TOP`) for 2D, and, in M2, a pixel preset on top of `TOP` (integer-scaled virtual resolution, indexed sprites). There is deliberately no renderer abstraction over Canvas 2D: see ARCHITECTURE.md, "Locked decisions".
 
@@ -143,6 +143,92 @@ post.dispose()                             // off the stage, GPU resources freed
 - **Warm through it.** three compiles a material differently for a render target than for the canvas, so `stage.warm()` would compile variants the pass never draws; `post.warm(object)` compiles the right ones, and the pass.
 - **Measured 2026-11-18** (`dev/post.html`, 155 draws of scene): on an RTX 3080 (Chrome, ANGLE D3D11) at 924x558, a synced frame took 1.9 ms direct and 1.5 to 1.7 ms through the pass with every effect on: the pass is lost in the noise. Under headless swiftshader at 1400x820 it adds about 30 to 50 ms, which is the software rasterizer filling a full-screen pass, not a GPU number.
 - **Tests:** `test/post.test.ts` (sizes, option merging). The shader is checked by eye on the dev page.
+
+## Screen reflections
+
+```ts
+const reflections = new ScreenReflections(stage, {
+  late: [sea, pools],                      // the reflecting surfaces, drawn after the copy
+  onRefused: () => (strength.value = 0),   // once, if this browser refuses the copy
+})
+reflections.start()                        // false if refused; the frames go through it from now on
+reflections.stop()                         // the stage's own frame again (a band's hand-over, not per frame)
+// In the surface's shader: screenRayGlsl() in its head, its uniforms in its uniforms:
+//   vec4 hit = screenHit(p, reflect(-V, vec3(0.0, 1.0, 0.0)), 1.5);
+//   vec3 seen = sceneColorAt(hit.xy);    // hit.z: 1 a hit; hit.w: the share of the reach it took
+```
+
+`screen-reflections.ts` (`ScreenReflections`, `screenRayGlsl`). A surface that mirrors what is on screen (screen-space reflection), for one copy of the canvas a frame and no draw call. Its first user is Ensonya's water (2026-12-16), whose research note has the techniques weighed, the prototypes and the shots (`docs/research/2026-12-16-water-reflections.md` in Ensonya RTS).
+
+### How the frame is split
+
+`ScreenReflections` draws the stage's frame through its `Pipeline`, in three steps:
+
+1. Everything but the late objects, on the canvas, as the stage draws it.
+2. `blitFramebuffer` copies the canvas's colour and depth into two textures the module owns. A blit is a copy, not a draw: no draw call, no full-screen pass, and the canvas's MSAA is resolved on the way.
+3. The late objects, on the canvas over step 1, depth-tested against it and nothing cleared. A reflecting surface among them reads the copy (`uniforms`) to march its reflected rays (`screenRayGlsl`).
+
+- **Late objects**: the ones named in `late`, and anything with a transparent material (lights, smoke, weather, a chunk mid-fade), found by a scan every 30 frames. They move to layer 31 for the frame alone and back after it, so a raycast between frames sees every object where it was (Ensonya checked 2,400 objects across 10 frames, and clicks on ships and people with the split running).
+- **Every object is still drawn once**, in one of the two draws; `stage.drawn` counts both.
+- **Start and stop at a hand-over, not per frame.** `start` sets the stage's pipeline and `stop` clears it. A game runs it only where the reflection shows (Ensonya: the local and street bands, its strength eased to 0 before the hand-over).
+
+### Why the copy is a WebGL blit into textures of its own
+
+three has no copy from the canvas's depth, so the copy is raw WebGL, made with the renderer's own context (`renderer.getContext()`): an RGBA8 colour texture, a DEPTH24_STENCIL8 depth texture and a framebuffer holding the two. They are made on the first frame and again whenever the drawing buffer's size changes (the old ones deleted), and freed by `dispose`. three is handed them as `ExternalTexture`s (`uSceneColor`, `uSceneDepth`): three binds an external texture where a shader samples it and never uploads, sizes or frees it. Only public three APIs are used (`getContext`, `ExternalTexture`, `resetState`, `getDrawingBufferSize`, `render`, `setRenderTarget`), so a three upgrade cannot move anything the module reaches into; a test fails if the module's source names one of three's internal fields.
+
+The first version (2026-12-16, the same day) blitted into a `WebGLRenderTarget` and reached its framebuffer through `renderer.properties.get(target).__webglFramebuffer`, three's own bookkeeping. The owner asked for the public route. Timed side by side in the game at 2560 by 1440 (eight timings a view, both orders) the two cost the same within the run-to-run noise, and their shots are identical to the byte, so the internal route is gone.
+
+### Handing three's state back
+
+three keeps a cache of the GL state it last set, and skips a call it thinks is already made. So anything bound outside three must be left as three believes it is:
+
+- **After each blit**: the module binds the draw framebuffer to its own and the read framebuffer to the canvas, blits, then binds both back to the canvas. That is what three's cache holds after drawing to the canvas: three binds its read framebuffer back to the canvas after each of its own uses. No texture unit is touched in a frame. Checked in the game: right after a split frame three drew into a target of its own and read it back correctly, no GL error.
+- **When the copy is made** (the first frame and a new size): making textures binds them, so the module calls `renderer.resetState()` after, and three sets every state again on its next draw.
+- **Rebinding was timed against `resetState` after every blit**: the same GPU time, and resetState took up to 0.4 ms more of the CPU's frame at 2560 by 1440. So rebinding it is.
+
+### When it does not run
+
+- **The blit is refused.** A blit copies depth only between the same formats, and the canvas's depth format is the browser's choice: Chrome on Windows keeps it as DEPTH24_STENCIL8 though the context asks for no stencil (a blit to DEPTH_COMPONENT16, 24 or 32F was refused there). The first blit is checked with `gl.getError`, and a framebuffer the context will not complete counts the same. Refused, the stage's frame is back for good and `onRefused` runs before the late objects draw, so the caller can put its surface back that same frame. There is no fallback that draws the scene into a target and copies it with a full-screen pass: that cost over 1 ms at 2560 by 1440.
+- **The context is lost.** Every frame while it is lost is drawn the stage's way and nothing is refused. The copy's textures are forgotten (`sourceTexture` null); after the context is restored, the next frame makes them anew and checks its first blit again. Checked in the game with `WEBGL_lose_context`: the reflection came back with no GL error.
+- **A weaker GPU.** The module has no guard of its own: a game drops it with its other costly extras. Ensonya builds it on its desktop tier only.
+- **Under a camera that is not perspective** (the depth's distance is the perspective one): the frame is the stage's.
+- **Next to another pipeline**: the stage takes one, so it cannot run with `PostPipeline`. Joining the two would change the Stage contract: ask first.
+- **The scissor test**: a blit is clipped by it, so a game that leaves it on gets a part copy. Nothing in Baker leaves it on.
+
+### What it cannot reflect
+
+- **What is off screen**, above the top edge or behind something nearer the eye. The ray leaves the screen or passes behind a surface by more than its step, and the surface keeps its own colour there.
+- **The late objects themselves**: anything transparent, such as a lamp's glow at night, is drawn after the copy, so the water does not show it.
+- **Undersides** (a jetty's deck from below): the screen never saw them.
+
+### The march and the colour
+
+- **The march** (`screenRayGlsl(steps = 20, halvings = 4)`): steps that grow with distance, then halvings where the ray first passes behind a surface; behind by more than its step is hidden, not hit. The ray is projected once into clip space, where it is still a straight line, and depth is read with `textureLod`: written with a matrix per step and `texture()`, D3D's compiler likely unrolled the loop and the shader cost 0.24 to 0.74 ms more at 2560 by 1440 even with the march skipped.
+- **Colour.** The copy is the canvas's, tone-mapped and sRGB-encoded; `sceneColorAt` decodes it (`uSceneEncoded`, from the renderer's output colour space). With `NeutralToneMapping` the colour is the scene's own below 0.76.
+
+### Cost
+
+Ensonya's water in the game, the public route, GPU timer queries in a visible full-screen window at 2560 by 1440 (RTX 3080, Chrome through D3D11), 12 timings a view, medians and the range:
+
+| View | Frame without | Added | Of which the split and blit | Of which the march | CPU added |
+|---|---|---|---|---|---|
+| Street | 1.25 ms | +0.31 (0.06 to 0.47) | 0.20 | 0.08 | 0.15 |
+| Local, 4 units | 1.30 | +0.41 (0.28 to 0.68) | 0.21 | 0.19 | 0.10 |
+| Local, 16 units | 1.12 | +0.37 (0.21 to 0.89) | 0.21 | 0.16 | 0.15 |
+| A lake, 6 units | 1.28 | +0.28 (0.06 to 0.42) | 0.20 | 0.07 | 0.15 |
+
+No draw call is added. The lab, with less drawn after the split, read 0.22 to 0.29 ms at the same size, and 0.17 at 1920 by 1080. On a GPU kept busy by other programs, an earlier round in the game read 0.40 to 0.62.
+
+### Wiring it into a game
+
+1. Make it once the reflecting surfaces exist, on the tiers that can afford it: `new ScreenReflections(stage, { late: [surfaces], onRefused })`. `onRefused` turns the surface's reflection off.
+2. Add `screenRayGlsl()` to the surface's shader head and spread `reflections.uniforms` into its uniforms. In its fragment, `screenHit(p, r, reach)` and `sceneColorAt(hit.xy)` give what the ray met; blend it by a strength the game owns.
+3. Each frame, from the game's own state (a band, a distance): `start()` where the reflection shows, `stop()` where it does not, and ease the strength to 0 before stopping, so the hand-over is not seen.
+4. `dispose()` with the surface.
+
+Packaging, three upgrades and what to test on each platform before a release: Ensonya's research note, "Packaging, long term".
+
+- **Tests:** `test/screen-reflections.test.ts`, with a stand-in renderer and GL: draw order and layers; the copy's textures are external, sized with the drawing buffer, the old ones freed; the framebuffers bound to the canvas after a frame, no texture unit touched in a steady frame, the state cache reset only when the copy is made; a refused blit and an incomplete framebuffer; a lost and restored context; dispose; the orthographic pass-through; none of three's internals named; the GLSL. The picture, the state hand-back and the context loss are checked in Ensonya in a browser.
 
 ## Surfaces: what a face is made of
 
