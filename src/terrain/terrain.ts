@@ -126,6 +126,14 @@ export type Stamp =
   | { readonly kind: 'scar'; readonly path: readonly (readonly [number, number])[]; readonly closed?: boolean; readonly width: number; readonly bank: number; readonly depth: number; readonly rough?: number; readonly hard?: number }
   /** A rim: spoil heaped `height` along a path (`closed` rings a pit), `width` across its crest, falling away over `bank`. */
   | { readonly kind: 'rim'; readonly path: readonly (readonly [number, number])[]; readonly closed?: boolean; readonly width: number; readonly bank: number; readonly height: number; readonly rough?: number }
+  /**
+   * A ramp: a way cut into the land and built out from it along a path, level across and at an even
+   * grade along, `width` across its floor, its sides easing into the land over `bank`. It runs from
+   * the land's height at its first point to the land's at its last, as the stamps before it left them
+   * (`ends` gives the two heights instead), by distance along the path: a road wound up a plateau's
+   * side, or switchbacks, climbs evenly however the ground under it lies.
+   */
+  | { readonly kind: 'ramp'; readonly path: readonly (readonly [number, number])[]; readonly width: number; readonly bank: number; readonly ends?: readonly [number, number] }
 
 export interface TerrainSpec {
   /** The area covered, world units, centered on the origin. */
@@ -176,6 +184,18 @@ export interface Rain {
   readonly radius: number
   /** Most a single step may cut or lay, world units: keeps a droplet from digging a pit. */
   readonly most: number
+  /**
+   * Samples on a side of the squares the rain falls in apart, for a land that is edited and must
+   * change only near the edit. Each square's droplets start from its own samples (seeded by the
+   * sample, not by a count over the whole land) and run one after another on their own copy of the
+   * land as it stood before the rain, so they still cut into each other's gullies; what each square's
+   * rain cut and laid is then added to the land. A change to the land then changes the rain's work
+   * only in the squares whose droplets reach it, and only as far as those droplets run: at most
+   * `tile` plus twice a droplet's reach (`life` plus `radius`) samples from the change.
+   * Left out, every droplet falls in one seeded order over the whole land, each on what the ones
+   * before it left, and a change anywhere changes the rain everywhere after it.
+   */
+  readonly tile?: number
 }
 
 export interface Terrain {
@@ -487,6 +507,60 @@ function pathStamp(
 }
 
 /**
+ * A ramp (`Stamp` ramp): every sample near the path drawn to the way's height at the nearest point
+ * along it, fully over its floor and easing out over its banks, by the land share as the other
+ * stamps are. Where two legs of a switchback pass near each other, the nearer leg holds the sample.
+ */
+function ramp(t: { heights: Float32Array; nx: number; nz: number; spacing: number; x0: number; z0: number }, s: Extract<Stamp, { kind: 'ramp' }>, land: Float32Array): void {
+  const { nx, nz, spacing, x0, z0, heights } = t
+  if (s.path.length < 2) return
+  const core = Math.max(s.width / 2, spacing * 0.5)
+  const reach = core + s.bank
+  // Distance along the path to each point.
+  const at = [0]
+  for (let k = 1; k < s.path.length; k++) {
+    const dx = s.path[k]![0] - s.path[k - 1]![0]
+    const dz = s.path[k]![1] - s.path[k - 1]![1]
+    at.push(at[k - 1]! + Math.sqrt(dx * dx + dz * dz))
+  }
+  const length = at[at.length - 1]!
+  const ground = (p: readonly [number, number]) => bilinear(heights, nx, nz, (p[0] - x0) / spacing, (p[1] - z0) / spacing)
+  const [from, to] = s.ends ?? [ground(s.path[0]!), ground(s.path[s.path.length - 1]!)]
+  const xs = s.path.map((p) => p[0])
+  const zs = s.path.map((p) => p[1])
+  const i0 = Math.max(0, Math.floor((Math.min(...xs) - reach - x0) / spacing))
+  const i1 = Math.min(nx - 1, Math.ceil((Math.max(...xs) + reach - x0) / spacing))
+  const j0 = Math.max(0, Math.floor((Math.min(...zs) - reach - z0) / spacing))
+  const j1 = Math.min(nz - 1, Math.ceil((Math.max(...zs) + reach - z0) / spacing))
+  for (let j = j0; j <= j1; j++) {
+    for (let i = i0; i <= i1; i++) {
+      const px = x0 + i * spacing
+      const pz = z0 + j * spacing
+      // The nearest point of the path, and how far along it lies.
+      let best = Infinity
+      let along = 0
+      for (let k = 0; k + 1 < s.path.length; k++) {
+        const [ax, az] = s.path[k]!
+        const [bx, bz] = s.path[k + 1]!
+        const dx = bx - ax
+        const dz = bz - az
+        const l = dx * dx + dz * dz
+        const u = l > 0 ? Math.min(1, Math.max(0, ((px - ax) * dx + (pz - az) * dz) / l)) : 0
+        const ex = px - ax - dx * u
+        const ez = pz - az - dz * u
+        // sqrt, not hypot: terrain must match everywhere (`toPath`).
+        const d = Math.sqrt(ex * ex + ez * ez)
+        if (d < best) [best, along] = [d, at[k]! + u * (at[k + 1]! - at[k]!)]
+      }
+      if (best > reach) continue
+      const k = j * nx + i
+      const way = length > 0 ? from + ((to - from) * along) / length : from
+      heights[k] = heights[k]! + (way - heights[k]!) * (1 - smoothstep(core, reach, best)) * land[k]!
+    }
+  }
+}
+
+/**
  * The digging stamps' samples the open sea reaches: a flood from every water sample (the water
  * classes and carved channels) through dug samples lying below the sea level. A pit beside the
  * shore whose floor is below the sea, and whose lip is broken, fills; one behind a wall of land does not.
@@ -557,6 +631,17 @@ function erode(heights: Float32Array, nx: number, nz: number, spacing: number, e
 const FASTEST_DROPLET = 2
 
 /**
+ * Heights a droplet runs over: the whole land, or a window of it (`Rain.tile`). `heights` holds the
+ * window's samples row by row, `width` to a row, its first at sample (`i0`, `j0`) of the land.
+ */
+interface Field {
+  readonly heights: Float32Array
+  readonly width: number
+  readonly i0: number
+  readonly j0: number
+}
+
+/**
  * Hydraulic erosion (`Rain`): droplets fall on every land sample in a seeded order, run downhill and
  * carve gullies down the slopes, laying fans of soil where the land flattens. Positions are in
  * sample units; heights in world units. Only samples where `land` (0 sea to 1 land) is over a half
@@ -577,14 +662,6 @@ function flow(heights: Float32Array, nx: number, nz: number, spacing: number, la
     }
   }
   for (const b of brush) b[2] /= total
-  const height = (x: number, z: number) => {
-    const i = Math.floor(x)
-    const j = Math.floor(z)
-    const u = x - i
-    const v = z - j
-    const k = j * nx + i
-    return (heights[k]! * (1 - u) + heights[k + 1]! * u) * (1 - v) + (heights[k + nx]! * (1 - u) + heights[k + nx + 1]! * u) * v
-  }
   const salt = (seed | 0) ^ 0x7a1d
   // A sample takes rain at its share (`Recipe.rain`): a dry one is left out of the list droplets
   // start from by a seeded coin, so it gets that share of the droplets the others get.
@@ -596,73 +673,130 @@ function flow(heights: Float32Array, nx: number, nz: number, spacing: number, la
     if (share && hash(k, 4, salt) / 4294967296 >= share[k]!) continue
     cells.push(k)
   }
-  const count = Math.round(cells.length * rain.droplets)
-  for (let n = 0; n < count; n++) {
-    const start = cells[hash(n, 1, salt) % cells.length]!
-    let x = (start % nx) + hash(n, 2, salt) / 4294967296
-    let z = Math.floor(start / nx) + hash(n, 3, salt) / 4294967296
-    let dx = 0
-    let dz = 0
-    let speed = 1
-    let water = 1
-    let soil = 0
-    for (let step = 0; step < rain.life; step++) {
-      const i = Math.floor(x)
-      const j = Math.floor(z)
-      const u = x - i
-      const v = z - j
-      const k = j * nx + i
-      const h00 = heights[k]!
-      const h10 = heights[k + 1]!
-      const h01 = heights[k + nx]!
-      const h11 = heights[k + nx + 1]!
-      const gx = (h10 - h00) * (1 - v) + (h11 - h01) * v
-      const gz = (h01 - h00) * (1 - u) + (h11 - h10) * u
-      const here = (h00 * (1 - u) + h10 * u) * (1 - v) + (h01 * (1 - u) + h11 * u) * v
-      dx = dx * rain.inertia - gx * (1 - rain.inertia)
-      dz = dz * rain.inertia - gz * (1 - rain.inertia)
-      // A square root, which every engine rounds alike: the land must be the same everywhere.
-      const len = Math.sqrt(dx * dx + dz * dz)
-      if (len < 1e-9) break
-      dx /= len
-      dz /= len
-      x += dx
-      z += dz
-      if (x < r + 1 || z < r + 1 || x >= nx - r - 2 || z >= nz - r - 2) break
-      const ahead = height(x, z)
-      // At the water it is gone, soil and all: lakes and the sea keep the depths they were drawn with.
-      if (ahead < sea) break
-      const drop = ahead - here
-      const capacity = Math.max(-drop, 0.01) * speed * water * rain.capacity
-      if (soil > capacity || drop > 0) {
-        // Uphill, it fills the hollow behind it (never more than the rise); else lays the excess.
-        const laid = drop > 0 ? Math.min(drop, soil) : Math.min((soil - capacity) * rain.deposit, rain.most)
-        soil -= laid
-        heights[k] = h00 + laid * (1 - u) * (1 - v)
-        heights[k + 1] = h10 + laid * u * (1 - v)
-        heights[k + nx] = h01 + laid * (1 - u) * v
-        heights[k + nx + 1] = h11 + laid * u * v
-      } else {
-        // Never cut deeper than the fall, or the droplet would dig a hole it can't leave.
-        const cut = Math.min((capacity - soil) * rain.erode, -drop, rain.most)
-        for (const [di, dj, w] of brush) {
-          const b = k + dj * nx + di
-          heights[b] = heights[b]! - cut * w
-          soil += cut * w
-        }
+  const fall = (field: Field, x: number, z: number) => droplet(field, x, z, nx, nz, spacing, sea, rain, brush)
+  if (rain.tile === undefined) {
+    const whole: Field = { heights, width: nx, i0: 0, j0: 0 }
+    const count = Math.round(cells.length * rain.droplets)
+    for (let n = 0; n < count; n++) {
+      const start = cells[hash(n, 1, salt) % cells.length]!
+      fall(whole, (start % nx) + hash(n, 2, salt) / 4294967296, Math.floor(start / nx) + hash(n, 3, salt) / 4294967296)
+    }
+    return
+  }
+  // In squares: each square's droplets from its own samples, `droplets` a sample (the fraction by a
+  // seeded coin), on a copy of the land before the rain wide enough that no droplet leaves it.
+  const tile = Math.max(1, Math.round(rain.tile))
+  const reach = Math.ceil(rain.life) + Math.ceil(r) + 2
+  const across = Math.ceil(nx / tile)
+  const squares = new Map<number, number[]>()
+  for (const k of cells) {
+    const key = Math.floor(Math.floor(k / nx) / tile) * across + Math.floor((k % nx) / tile)
+    const list = squares.get(key)
+    if (list) list.push(k)
+    else squares.set(key, [k])
+  }
+  const before = heights.slice()
+  const each = Math.floor(rain.droplets)
+  const part = rain.droplets - each
+  for (const key of [...squares.keys()].sort((a, b) => a - b)) {
+    const ti = key % across
+    const tj = Math.floor(key / across)
+    const i0 = Math.max(0, ti * tile - reach)
+    const j0 = Math.max(0, tj * tile - reach)
+    const i1 = Math.min(nx, (ti + 1) * tile + reach)
+    const j1 = Math.min(nz, (tj + 1) * tile + reach)
+    const width = i1 - i0
+    const window = new Float32Array(width * (j1 - j0))
+    for (let j = j0; j < j1; j++) window.set(before.subarray(j * nx + i0, j * nx + i1), (j - j0) * width)
+    const field: Field = { heights: window, width, i0, j0 }
+    for (const k of squares.get(key)!) {
+      const drops = each + (hash(k, 5, salt) / 4294967296 < part ? 1 : 0)
+      for (let d = 0; d < drops; d++) fall(field, (k % nx) + hash(k, 6 + 2 * d, salt) / 4294967296, Math.floor(k / nx) + hash(k, 7 + 2 * d, salt) / 4294967296)
+    }
+    for (let j = j0; j < j1; j++) {
+      for (let i = i0; i < i1; i++) {
+        const k = j * nx + i
+        heights[k] = heights[k]! + (window[(j - j0) * width + (i - i0)]! - before[k]!)
       }
-      // Speed from the fall (in world units over sample steps: spacing turns it to a grade), less
-      // friction, so a droplet on the flat slows and lays its load in a fan at the slope's foot
-      // instead of carrying it across the plain.
-      speed = Math.min(FASTEST_DROPLET, Math.sqrt(Math.max(0, speed * speed + (-drop / spacing) * 4)) * (1 - rain.friction))
-      water *= 1 - rain.evaporate
-      if (water < 0.01) break
-      if (speed < 0.05) {
-        const laid = Math.min(soil, rain.most)
-        const at = Math.floor(z) * nx + Math.floor(x)
-        heights[at] = heights[at]! + laid
-        break
+    }
+  }
+}
+
+/** One droplet of `flow`'s, from (`x`, `z`) in the land's sample units, cutting and laying in `field`. */
+function droplet(field: Field, x: number, z: number, nx: number, nz: number, spacing: number, sea: number, rain: Rain, brush: readonly (readonly [number, number, number])[]): void {
+  const r = rain.radius
+  const { heights, i0, j0 } = field
+  const stride = field.width
+  const indexOf = (i: number, j: number) => (j - j0) * stride + (i - i0)
+  const height = (x: number, z: number) => {
+    const i = Math.floor(x)
+    const j = Math.floor(z)
+    const u = x - i
+    const v = z - j
+    const k = indexOf(i, j)
+    return (heights[k]! * (1 - u) + heights[k + 1]! * u) * (1 - v) + (heights[k + stride]! * (1 - u) + heights[k + stride + 1]! * u) * v
+  }
+  let dx = 0
+  let dz = 0
+  let speed = 1
+  let water = 1
+  let soil = 0
+  for (let step = 0; step < rain.life; step++) {
+    const i = Math.floor(x)
+    const j = Math.floor(z)
+    const u = x - i
+    const v = z - j
+    const k = indexOf(i, j)
+    const h00 = heights[k]!
+    const h10 = heights[k + 1]!
+    const h01 = heights[k + stride]!
+    const h11 = heights[k + stride + 1]!
+    const gx = (h10 - h00) * (1 - v) + (h11 - h01) * v
+    const gz = (h01 - h00) * (1 - u) + (h11 - h10) * u
+    const here = (h00 * (1 - u) + h10 * u) * (1 - v) + (h01 * (1 - u) + h11 * u) * v
+    dx = dx * rain.inertia - gx * (1 - rain.inertia)
+    dz = dz * rain.inertia - gz * (1 - rain.inertia)
+    // A square root, which every engine rounds alike: the land must be the same everywhere.
+    const len = Math.sqrt(dx * dx + dz * dz)
+    if (len < 1e-9) break
+    dx /= len
+    dz /= len
+    x += dx
+    z += dz
+    if (x < r + 1 || z < r + 1 || x >= nx - r - 2 || z >= nz - r - 2) break
+    const ahead = height(x, z)
+    // At the water it is gone, soil and all: lakes and the sea keep the depths they were drawn with.
+    if (ahead < sea) break
+    const drop = ahead - here
+    const capacity = Math.max(-drop, 0.01) * speed * water * rain.capacity
+    if (soil > capacity || drop > 0) {
+      // Uphill, it fills the hollow behind it (never more than the rise); else lays the excess.
+      const laid = drop > 0 ? Math.min(drop, soil) : Math.min((soil - capacity) * rain.deposit, rain.most)
+      soil -= laid
+      heights[k] = h00 + laid * (1 - u) * (1 - v)
+      heights[k + 1] = h10 + laid * u * (1 - v)
+      heights[k + stride] = h01 + laid * (1 - u) * v
+      heights[k + stride + 1] = h11 + laid * u * v
+    } else {
+      // Never cut deeper than the fall, or the droplet would dig a hole it can't leave.
+      const cut = Math.min((capacity - soil) * rain.erode, -drop, rain.most)
+      for (const [di, dj, w] of brush) {
+        const b = k + dj * stride + di
+        heights[b] = heights[b]! - cut * w
+        soil += cut * w
       }
+    }
+    // Speed from the fall (in world units over sample steps: spacing turns it to a grade), less
+    // friction, so a droplet on the flat slows and lays its load in a fan at the slope's foot
+    // instead of carrying it across the plain.
+    speed = Math.min(FASTEST_DROPLET, Math.sqrt(Math.max(0, speed * speed + (-drop / spacing) * 4)) * (1 - rain.friction))
+    water *= 1 - rain.evaporate
+    if (water < 0.01) break
+    if (speed < 0.05) {
+      const laid = Math.min(soil, rain.most)
+      const at = indexOf(Math.floor(x), Math.floor(z))
+      heights[at] = heights[at]! + laid
+      break
     }
   }
 }
@@ -773,6 +907,7 @@ export function generateTerrain(spec: TerrainSpec): Terrain {
   for (const s of stamps) {
     if (s.kind === 'carve') carve(grid, s, level, wet)
     else if (s.kind === 'scar' || s.kind === 'rim') pathStamp(grid, s, land, seed, digs)
+    else if (s.kind === 'ramp') ramp(grid, s, land)
     else applyStamp(grid, s, land, seed, digs)
   }
   if (spec.erosion) {

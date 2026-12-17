@@ -47,6 +47,19 @@ slopeAt(land, x, z)                                    // rise over run
 - **Order:** classes (bent by `edgeWarp`), blended weights, relief and rise, terraces, rain (on the
   raw relief, so stamps keep their exact shapes), stamps, thermal erosion (talus blended per class,
   raised to a stamp's `hard` on its walls), then the coast rule.
+- **Ramps** (added 2026-12-17): `ramp`, a way cut and built along a path at an even grade, level
+  across, `width` across its floor and easing into the land over `bank`. It climbs from the land's
+  height at its first point to the land's at its last, as the stamps before it left them (`ends`
+  sets them), by distance along the path, so a road wound round a plateau or up switchbacks climbs
+  evenly. The nearer leg holds a sample where two pass close. Ensonya's first user: the climbs to
+  its plateaus and hill places.
+- **Rain in squares:** `Rain.tile` (samples a side) lets the rain fall square by square, each
+  square's droplets started from its own samples and run on their own copy of the land before the
+  rain, their cuts and fans then added together. An edit to the land then changes the rain's work
+  only near it: on Ensonya at 16 a one-hex coast edit changed 2,754 of 172,710 samples, none past
+  12.4 units, where the one order over the whole land changes 71,025 across all of it. Squares do
+  not see each other's gullies, so they cut a little more (7% more in all on Ensonya, 23% more
+  samples cut over 0.3). Left out, the rain is exactly as before the option.
 - **The coast rule:** water classes are held below the sea and land above it, carved channels stay
   water; samples a pit or scar dug below the sea are flooded only if the open sea reaches them
   through other such samples (a flood fill from every water sample), and otherwise stay dry

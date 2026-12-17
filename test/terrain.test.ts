@@ -239,6 +239,44 @@ describe('terrain', () => {
     expect(steepest(eroded.heights, eroded.nx)).toBeLessThan(steepest(raw.heights, raw.nx))
   })
 
+  describe('ramps', () => {
+    test('a ramp climbs at an even grade along its path, level across it, from the land at its foot to the land at its top', () => {
+      // A plateau 2.5 high and a way wound half round its side, from the plain to its top.
+      const plateau = { kind: 'plateau' as const, x: 0, z: 0, radius: 4, edge: 2, raise: 2.5 }
+      const path = Array.from({ length: 13 }, (_, k): [number, number] => {
+        const a = -Math.PI / 2 + (k / 12) * Math.PI
+        const r = 7 - (k / 12) * 4
+        return [r * Math.cos(a), r * Math.sin(a)]
+      })
+      const way = { kind: 'ramp' as const, path, width: 0.8, bank: 0.6 }
+      const bare = generateTerrain(spec({ stamps: [plateau] }))
+      const cut = generateTerrain(spec({ stamps: [plateau, way] }))
+      const foot = heightAt(bare, ...path[0]!)
+      const top = heightAt(bare, ...path[12]!)
+      expect(top - foot).toBeGreaterThan(1)
+      let along = 0
+      let total = 0
+      for (let k = 1; k < path.length; k++) total += Math.hypot(path[k]![0] - path[k - 1]![0], path[k]![1] - path[k - 1]![1])
+      for (let k = 0; k < path.length; k++) {
+        if (k > 0) along += Math.hypot(path[k]![0] - path[k - 1]![0], path[k]![1] - path[k - 1]![1])
+        const [x, z] = path[k]!
+        expect(heightAt(cut, x, z)).toBeCloseTo(foot + ((top - foot) * along) / total, 1)
+        // Level across, a quarter of its width either side toward and away from the plateau's middle, as
+        // far as samples 0.5 apart can draw it: the plateau's side alone rises about 0.5 over that.
+        const r = Math.hypot(x, z)
+        const side = (d: number) => heightAt(cut, (x / r) * (r + d), (z / r) * (r + d))
+        expect(Math.abs(side(0.2) - side(-0.2))).toBeLessThan(0.1)
+      }
+    })
+
+    test('ends, when given, are its heights at its first and last points', () => {
+      const cut = generateTerrain(spec({ stamps: [{ kind: 'ramp', path: [[-6, -4], [6, -4]], width: 1, bank: 0.5, ends: [0.5, 1.7] }] }))
+      expect(heightAt(cut, -6, -4)).toBeCloseTo(0.5, 1)
+      expect(heightAt(cut, 0, -4)).toBeCloseTo(1.1, 1)
+      expect(heightAt(cut, 6, -4)).toBeCloseTo(1.7, 1)
+    })
+  })
+
   describe('terraces', () => {
     test('a band is a nearly flat bench, then a cliff up to the next', () => {
       const step = 1
@@ -302,6 +340,27 @@ describe('terrain', () => {
       const wet = generateTerrain(spec({ rain }))
       const dry = generateTerrain(spec({ rain, recipes: [WATER, HILLY, { ...PEAKS, rain: 0.2 }] }))
       expect(change(raw.heights, dry.heights, raw.nx, 10, 20)).toBeLessThan(change(raw.heights, wet.heights, raw.nx, 10, 20) * 0.6)
+    })
+
+    test('in squares, an edit to the land changes the rain only within a square and two droplet reaches of the change', () => {
+      // A short-lived rain in squares of 4 samples (2 units): a droplet reaches 6 steps, and its brush 2 more.
+      const squared: Rain = { ...rain, life: 6, tile: 4 }
+      const reach = (squared.tile! + 2 * (squared.life + squared.radius + 2)) * 0.5
+      // The edit: new land, an islet of hills 6 units across in the sea at (-16, 0). It adds samples
+      // the rain falls on, which in one order over the whole land moves every droplet's start.
+      const edited = (over: Partial<TerrainSpec>) => spec({ classAt: (x, z) => (Math.hypot(x + 16, z) < 3 ? 1 : x < -10 ? 0 : x < 8 ? 1 : 2), ...over })
+      const farthest = (a: Float32Array, b: Float32Array) => {
+        let most = 0
+        for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) most = Math.max(most, Math.hypot((k % 81) * 0.5 - 20 + 16, Math.floor(k / 81) * 0.5 - 15))
+        return most
+      }
+      const dry = farthest(generateTerrain(spec()).heights, generateTerrain(edited({})).heights)
+      const squares = farthest(generateTerrain(spec({ rain: squared })).heights, generateTerrain(edited({ rain: squared })).heights)
+      const unsquared: Rain = { ...rain, life: squared.life }
+      const oneOrder = farthest(generateTerrain(spec({ rain: unsquared })).heights, generateTerrain(edited({ rain: unsquared })).heights)
+      expect(squares).toBeLessThanOrEqual(dry + reach)
+      expect(oneOrder).toBeGreaterThan(dry + reach)
+      expect(generateTerrain(spec({ rain: squared })).heights).toEqual(generateTerrain(spec({ rain: squared })).heights)
     })
 
     test('runs before the stamps: a pad stays level, rain or no rain', () => {
