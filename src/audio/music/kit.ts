@@ -96,6 +96,12 @@ const WANDER_SECONDS = 4
 const WANDER_BANDS = [[1, 10, 1, 1, 0.5], [16, 48, 2, 0.45, 0], [56, 160, 4, 0.6, 0]] as const
 /** A marimba's bar is cut so its second mode is two octaves up, which is why it sings where an anvil clanks: [ratio, share, life in seconds]. */
 const MARIMBA_MODES = [[1, 1, 0.45], [4, 0.28, 0.12], [10, 0.07, 0.04]] as const
+/**
+ * A supersaw's seven saws: [cents off the note, side (0 left, 1 middle, 2 right), share]. The
+ * spread widens toward the outside and the outer saws are quieter, as on the JP-8000; about a
+ * quarter of a semitone each way at the edge.
+ */
+const SAWS = [[-38, 0, 0.55], [-24, 2, 0.75], [-11, 0, 0.9], [0, 1, 1], [11, 2, 0.9], [24, 0, 0.75], [38, 2, 0.55]] as const
 /** A struck bar of metal's first modes, as ratios of its lowest, with each one's share and life, seconds: uneven, so it clanks and does not ring a note. */
 const BAR_MODES = [[1, 1, 0.22], [2.76, 0.6, 0.16], [5.4, 0.35, 0.09], [8.93, 0.2, 0.05]] as const
 
@@ -1293,6 +1299,222 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
       osc.start(t)
       osc.stop(until(stop))
     },
+
+    /**
+     * The trance lead and pad, a supersaw: seven saws for each note spread over and under it, the
+     * outer ones furthest and quietest as Roland's JP-8000 spread them (`SAWS`), three left, three
+     * right and one in the middle, behind a low-pass that `sweep` opens (the filter-swept build and
+     * the drop) and a high-pass that keeps it off the bass. The saws start up to 4 ms apart, so they
+     * are out of phase from the first cycle and do not set off together as one click. `thin` is the
+     * middle three, for a busy chord. `attack` swells it in, a pad; a short `gate` chops it, the
+     * gated pad.
+     */
+    supersaw(part, dest, t, note) {
+      const [from, to] = note.open ?? [0.75, 0.75]
+      const attack = part.attack ?? 0.005
+      const pitches = note.arp ? [note.pitches[0]!] : note.pitches
+      const out = quiet()
+      // At 0.3 a riff measured 12 dB under a four-to-the-floor kit at the levels every other lead sits at (Ensonya's music lab, 2026-12-17).
+      const stop = shape(out.gain, t, attack, (note.vel * 0.6) / Math.sqrt(pitches.length), 0.9, 0.25, t + note.d, Math.max(0.08, attack * 0.6))
+      const tone = filter('lowpass', opening(from, 350, 12000), 1.1)
+      tone.frequency.setValueAtTime(opening(from, 350, 12000), t)
+      tone.frequency.exponentialRampToValueAtTime(opening(to, 350, 12000), Math.max(t + 0.01, t + note.d))
+      tone.connect(filter('highpass', 140)).connect(out).connect(dest)
+      const sides = [-0.6, 0, 0.6].map((pan) => {
+        const side = ctx.createStereoPanner()
+        side.pan.value = pan
+        side.connect(tone)
+        return side
+      })
+      const saws = part.thin ? SAWS.slice(2, 5) : SAWS
+      const each = 1 / Math.sqrt(saws.length)
+      for (const midi of pitches) {
+        for (const [cents, side, share] of saws) {
+          const osc = ctx.createOscillator()
+          osc.type = 'sawtooth'
+          if (note.arp) pitch(osc, t, note)
+          else osc.frequency.setValueAtTime(hz(midi), t)
+          osc.detune.value = cents
+          osc.connect(level(share * each)).connect(sides[side]!)
+          osc.start(t + rand() * 0.004)
+          osc.stop(until(stop))
+        }
+      }
+    },
+
+    /**
+     * The hardstyle screech: a saw and a square a little apart into a hard clip, then a tall
+     * resonant peak that rises through each note as a mouth opening, and a wobble on that peak and
+     * on the pitch, fast and wide. A new note screams in from a fifth above and falls onto its
+     * pitch in 50 ms. `4>5` glides as the lead's bend does. `sweep` sets where the peak opens to,
+     * dark (0) to piercing (1).
+     */
+    screech(_part, dest, t, note) {
+      const [from, to] = note.open ?? [0.6, 0.6]
+      const end = t + note.d
+      const out = quiet()
+      const stop = shape(out.gain, t, 0.004, (note.vel * 0.2) / Math.sqrt(note.arp ? 1 : note.pitches.length), 0.9, 0.2, end, 0.07)
+      const mouth = peaking(opening(from - 0.35, 500, 4200), 3, 15)
+      mouth.frequency.setValueAtTime(opening(from - 0.35, 500, 4200), t)
+      mouth.frequency.exponentialRampToValueAtTime(opening(to, 500, 4200), t + Math.min(0.22, Math.max(0.02, note.d * 0.7)))
+      const into = level(0.9)
+      into
+        .connect(drive(16))
+        .connect(mouth)
+        .connect(filter('highpass', 260))
+        .connect(filter('lowpass', 7000, 0.7))
+        .connect(out)
+        .connect(dest)
+      const wobble = ctx.createOscillator()
+      wobble.frequency.value = 7.5
+      wobble.connect(level(500)).connect(mouth.detune)
+      wobble.start(t)
+      wobble.stop(until(stop))
+      const paths = note.arp ? [note.pitches.map(hz)] : note.pitches.map((p) => [hz(p)])
+      const detunes: AudioParam[] = []
+      for (const path of paths) {
+        const span = note.d / Math.max(1, path.length - 1)
+        for (const [type, cents, share] of [['sawtooth', -9, 0.7], ['square', 9, 0.5]] as const) {
+          const osc = ctx.createOscillator()
+          osc.type = type
+          osc.detune.value = cents
+          osc.frequency.setValueAtTime(path[0]! * 1.5, t)
+          osc.frequency.exponentialRampToValueAtTime(path[0]!, t + Math.min(0.05, note.d * 0.5))
+          for (let i = 1; i < path.length; i++) {
+            const at = t + (i - 1) * span + Math.min(0.05, span * 0.3)
+            osc.frequency.setValueAtTime(path[i - 1]!, at)
+            osc.frequency.exponentialRampToValueAtTime(path[i]!, at + Math.min(0.12, span * 0.5))
+          }
+          osc.connect(level(share / paths.length)).connect(into)
+          osc.start(t)
+          osc.stop(until(stop))
+          detunes.push(osc.detune)
+        }
+      }
+      vibrato(detunes, t, stop, 40, 7.5, 0.12)
+    },
+
+    /**
+     * An 808, the long distorted boom under phonk and trap, and the tuned tail of a hardstyle kick:
+     * a sine that falls an octave onto its note in 40 ms, a click in front, and a clip that grows
+     * with the note's loudness, so a plain note is round and an accent (`!`) is the snarling,
+     * clipped boom, falling two octaves onto its note as a hardstyle kick's tail does. The clip's
+     * own harmonics are what a phone's speaker plays of it. `5,>1` (or `1>5>1`) glides from note
+     * to note, the drift-phonk slide. With `attack` it swells instead of striking and is cut dead
+     * at its end: the reverse bass of hardstyle, on the offbeat.
+     */
+    boom(part, dest, t, note) {
+      const end = t + note.d
+      const hot = note.vel >= 0.95
+      const swell = part.attack !== undefined
+      const out = quiet()
+      const peak = note.vel * (hot ? 0.3 : 0.4)
+      let stop: number
+      if (swell) {
+        out.gain.setValueAtTime(0, t)
+        out.gain.linearRampToValueAtTime(peak, Math.max(t + 0.005, Math.min(end, t + part.attack!)))
+        out.gain.setTargetAtTime(0, end, 0.006)
+        stop = end + 0.05
+      } else stop = shape(out.gain, t, 0.003, peak, 0.75, 0.6, end, 0.05)
+      // Rounded to halves so the clip's curves are shared between notes (`drive` keeps one each).
+      const clip = drive(hot ? 9 : Math.round((2 + note.vel * 3) * 2) / 2)
+      clip.connect(filter('lowpass', hot ? 2400 : 1100, 0.7)).connect(out).connect(dest)
+      const path = note.arp ? note.pitches.map(hz) : [hz(note.pitches[0]!)]
+      const osc = ctx.createOscillator()
+      // An accent falls two octaves over 90 ms, the hardstyle kick's tail (its tools default to 24 semitones over 120 ms); a plain note one octave in 40 ms.
+      osc.frequency.setValueAtTime(swell ? path[0]! : path[0]! * (hot ? 4 : 2), t)
+      osc.frequency.exponentialRampToValueAtTime(path[0]!, t + (hot ? 0.09 : 0.04))
+      // A glide waits until the note has sounded, then takes a fifth of it: slower than the sub's.
+      const span = note.d / Math.max(1, path.length - 1)
+      for (let i = 1; i < path.length; i++) {
+        const at = t + (i - 1) * span + span * 0.4
+        osc.frequency.setValueAtTime(path[i - 1]!, at)
+        osc.frequency.exponentialRampToValueAtTime(path[i]!, at + span * 0.35)
+      }
+      osc.connect(clip)
+      osc.start(t)
+      osc.stop(until(stop))
+      if (!swell) burst(dest, t, 'lowpass', 4000, 0.7, note.vel * (hot ? 0.09 : 0.05), 0.006)
+    },
+
+    /**
+     * The drum machine's cowbell played as a tune, the lead of drift phonk: the cowbell's two
+     * squares (as the `cowbell` drum's, the upper 1.48 times the lower), moved to each note so the
+     * lower is the note, through a band between them, with a fast first fall and a ring after it.
+     * Echo carries it.
+     */
+    cowbell(_part, dest, t, note) {
+      const end = t + note.d
+      for (const midi of note.pitches) {
+        const f = hz(midi)
+        const g = quiet()
+        // Its narrow band keeps little of the squares: at 0.3 a cowbell hook measured 14 dB under the 808 it rides on (Ensonya's music lab, 2026-12-17).
+        const peak = (note.vel * 0.6) / Math.sqrt(note.pitches.length)
+        g.gain.setValueAtTime(0, t)
+        g.gain.linearRampToValueAtTime(peak, t + 0.001)
+        g.gain.setTargetAtTime(peak * 0.4, t + 0.001, 0.012)
+        g.gain.setTargetAtTime(0, t + 0.04, 0.1)
+        // A short note is damped where it ends; a long one rings out by itself.
+        g.gain.setTargetAtTime(0, Math.max(t + 0.04, end), 0.025)
+        const stop = Math.min(t + 0.7, Math.max(t + 0.04, end) + 0.15)
+        // Between the upper square and the lower one's third harmonic: the 808's own band sits 4.5 times its lower square, too thin for a tune.
+        const band = filter('bandpass', f * 2.4, 1.2)
+        band.connect(g).connect(dest)
+        for (const [ratio, share] of [[1, 1], [1.48, 0.7]] as const) {
+          const osc = ctx.createOscillator()
+          osc.setPeriodicWave(waves.square)
+          osc.frequency.value = f * ratio
+          osc.connect(level(share)).connect(band)
+          osc.start(t)
+          osc.stop(until(stop))
+        }
+      }
+    },
+
+    /**
+     * An acid bass, the squelch of a 303: one saw through two low-passes at one cutoff, the first
+     * resonant, that jumps open on each note and falls back, further and with a louder ring on an
+     * accent (`!`), then a little overdrive. `sweep` sets where the cutoff rests, the knob turned
+     * through a whole track. `1>1'` is the 303's slide: the pitch glides and the filter is not
+     * struck again.
+     */
+    acid(_part, dest, t, note) {
+      const [from, to] = note.open ?? [0.35, 0.35]
+      const hot = note.vel >= 0.95
+      const end = t + note.d
+      const out = quiet()
+      const stop = shape(out.gain, t, 0.003, note.vel * (hot ? 0.2 : 0.24), 0.85, 0.2, end, 0.03)
+      const rest = opening(from, 160, 3200)
+      const later = opening(to, 160, 3200)
+      const struck = Math.min(9000, rest * (hot ? 7 : 3.5))
+      const decay = Math.min(end, t + (hot ? 0.16 : 0.11))
+      const shaped = [filter('lowpass', rest, hot ? 17 : 12), filter('lowpass', rest, 0)]
+      for (const node of shaped) {
+        node.frequency.setValueAtTime(struck, t)
+        node.frequency.exponentialRampToValueAtTime(rest, Math.max(t + 0.01, decay))
+        node.frequency.exponentialRampToValueAtTime(later, Math.max(t + 0.02, end))
+      }
+      shaped[0]!
+        .connect(shaped[1]!)
+        .connect(drive(2.5))
+        .connect(filter('highpass', 45))
+        .connect(out)
+        .connect(dest)
+      const path = note.arp ? note.pitches.map(hz) : [hz(note.pitches[0]!)]
+      const osc = ctx.createOscillator()
+      osc.type = 'sawtooth'
+      osc.frequency.setValueAtTime(path[0]!, t)
+      const span = note.d / Math.max(1, path.length - 1)
+      for (let i = 1; i < path.length; i++) {
+        // The 303's slide takes the same 60 ms whatever the tempo.
+        const at = t + i * span - Math.min(0.06, span * 0.5)
+        osc.frequency.setValueAtTime(path[i - 1]!, at)
+        osc.frequency.exponentialRampToValueAtTime(path[i]!, t + i * span)
+      }
+      osc.connect(shaped[0]!)
+      osc.start(t)
+      osc.stop(until(stop))
+    },
   }
 
   const HITS: Readonly<Record<Drum, (dest: AudioNode, t: number, vel: number) => void>> = {
@@ -1481,6 +1703,23 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
       burst(dest, t, 'highpass', 2000, 0.7, hit * 0.55, 0.09)
       const rim = Math.max(0, vel - 0.85)
       if (rim > 0) thump(dest, t, 620, 560, 0.01, rim * 1.4, 0.035)
+    },
+    /**
+     * A record's surface: a faint hiss for 0.45 s and dust clicks at random through it, one in five
+     * louder. Struck once a beat it is a record turning under the whole song, drift phonk's grit;
+     * the hiss overlaps the next hit at any tempo over 135.
+     */
+    crackle(dest, t, vel) {
+      const bed = quiet()
+      const stop = shape(bed.gain, t, 0.03, vel * 0.018, 1, 0.1, t + 0.42, 0.04)
+      noise(t, stop - t)
+        .connect(filter('bandpass', 2600, 0.5))
+        .connect(bed)
+        .connect(dest)
+      for (let i = 0; i < 5; i++) {
+        const dust = vel * (0.05 + rand() * 0.12) * (rand() < 0.2 ? 2.5 : 1)
+        burst(dest, t + rand() * 0.44, 'bandpass', 1500 + rand() * 5000, 1.2, dust, 0.0015)
+      }
     },
   }
 

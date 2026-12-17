@@ -57,6 +57,8 @@ const TONICS: readonly Tonic[] = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab
 
 /** The instruments (`kit.ts` makes each). */
 export type Voice =
+  // Racing music: a trance supersaw, a hardstyle screech, an 808, the 808's cowbell as a tune, and an acid bass.
+  | 'supersaw' | 'screech' | 'boom' | 'cowbell' | 'acid'
   | 'pulse' | 'lute' | 'harp' | 'flute' | 'strings' | 'horn' | 'bell' | 'bass' | 'drone' | 'timpani' | 'siren' | 'riser'
   | 'reese' | 'fuzz' | 'braam' | 'choir' | 'sub' | 'keys'
   // The band: a lead guitar that bends (`4>5`), a rhythm guitar that palm-mutes its ghost notes (`?`), a picked bass, a drawbar organ.
@@ -71,6 +73,8 @@ export const DRUMS = [
   'conga', 'tumba', 'bongo', 'shaker', 'log', 'clave', 'cowbell', 'clap', 'ride', 'floor', 'blip', 'crunch',
   // A drumline's snare.
   'field',
+  // A record's surface, struck once a beat.
+  'crackle',
 ] as const
 export type Drum = (typeof DRUMS)[number]
 
@@ -92,14 +96,14 @@ export interface Part {
   readonly gate?: number
   /** Dips under each kick drum, so the low end has room. */
   readonly ducks?: boolean
-  /** Attack, seconds, for the voices that have one to choose (`strings`, `horn`). */
+  /** Attack, seconds, for the voices that have one to choose (`strings`, `horn`, `supersaw`; on `boom` a swell cut dead at the end). */
   readonly attack?: number
   /** One oscillator a note where the voice would use two (`pulse`, `strings`): a busy accompaniment at half the cost. On `choir`, one soloist with vibrato where it would be a section. */
   readonly thin?: boolean
   /**
    * How far the voice's filter is open, 0 shut to 1 wide, at a section's first step and after its
    * last: the slow build of a bass over 16 bars. A held note opens through its length. For the
-   * voices with a filter to open (`reese`, `fuzz`); without it they sit at their own setting.
+   * voices with a filter to open (`reese`, `fuzz`, `supersaw`, `screech`, `acid`); without it they sit at their own setting.
    */
   readonly sweep?: readonly [number, number]
 }

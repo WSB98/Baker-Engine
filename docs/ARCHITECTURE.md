@@ -177,7 +177,11 @@ src/
     walkway.ts           Walkway, sagAt: a deck and its sag, apart so building decks doesn't load the grid
     roads.ts             roadNetwork, roadLinks, roadField: roads between sites over a heightfield, bridges, cart routes
     steer.ts             Crowd, Steerer: walkers stepping aside or waiting for each other, a bounded give over a closed form
+    track.ts             RaceTrack: a closed race track from a seed over a game's ground, start grid, checkpoints, edges
+    laps.ts              Laps: lap and checkpoint timing and standings from the distance each racer covers round a loop
+    racer.ts             Racer, racingLine, speedProfile, racerStyles: computer racers following a racing line
   physics/               PURE. Things that move and hit.
+    vehicle.ts           stepVehicle, collideVehicles: an arcade vehicle with grip, drift, a boost on stamina, walls
     flight.ts            bakeFlight, sampleFlight: a throw simulated once, played back from samples
     brush.ts             Plane, Brush (convex, axial bevels), boxBrush, prismBrush, brushFaces for rendering
     trace.ts             CollisionWorld: box traces through brushes on a uniform grid; TRACE_EPSILON; touching is inside
@@ -216,7 +220,7 @@ src/
     radio.ts             Radio: a game's music over decks (files or synthesis), crossfades, holds, hotkeys
     music/               baker-engine/audio/music: songs as data, played by synthesis (its own subpath)
       notation.ts        Song, Part, Section; arrange: text patterns to timed notes; pure
-      kit.ts             createKit: 27 voices and 29 drums from oscillators and noise, no samples
+      kit.ts             createKit: 32 voices and 30 drums from oscillators and noise, no samples
       player.ts          createMix, liveDesk, createDeck: the mix and a radio Deck, scheduled on the audio clock
       analysis.ts        rub, tuneShape, endsOpen: numbers about a song's writing; pure
   input/                 BROWSER. Actions from keys, mouse, wheel and gamepad.
@@ -293,6 +297,19 @@ Done is decided by these, not by judgment:
 4. **A consumer still passes its own gates** when an engine change affects it (M1 onward): Churn's typecheck, tests and `npm run sim`.
 
 ## Decisions log
+
+- **2026-12-17 (racing: `nav` track, laps and racers, `physics` vehicle; additions).** For Ensonya
+  RTS's cart race (its `docs/OUTLINE.md` section 21), built general from the start, as `nav` and
+  the world layers were, because the owner asked for the race's systems to improve the engine and
+  Wave Dash is the second racer in line. New modules only, nothing existing changed: `nav/track.ts`
+  (`RaceTrack`), `nav/laps.ts` (`Laps`), `nav/racer.ts` (`Racer`, `racingLine`, `speedProfile`,
+  `racerStyles`) and `physics/vehicle.ts` (`stepVehicle`, `collideVehicles`), each pure and
+  deterministic (`dtrig`, `stream`), so a server can re-run a race. `nav` may not import `physics`,
+  so the racer's controls and the vehicle's match field for field rather than by one type.
+  Not a new layer: the pieces sit where their kind already lives. Wave Dash could adopt `Laps` for
+  its gates and splits and `Racer`'s pursuit and field spread for its bots (noted in each doc, not
+  done). Tests: `test/racing.test.ts`, 21 (a field of five computer racers finishes three laps on
+  12 seeds, never more than 5 cm over an edge, the same race twice).
 
 - **2026-12-17 (a walkway with a width: an addition).** Ensonya's humpback bridge is 4.3 m wide,
   but a `Walkway` was its line, one cell wide, so its walkers went single file and met head on.

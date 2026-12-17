@@ -16,6 +16,9 @@ export {
   type RoadSpec,
 } from './roads'
 export { sagAt, type Walkway } from './walkway'
+export { emptyContact, emptyPlace, emptyPoint, RaceTrack, type EdgeContact, type GridSlot, type RaceTrackOptions, type TrackGridOptions, type TrackPlace, type TrackPoint } from './track'
+export { Laps, type LapEvent, type LapOptions, type RacerLaps } from './laps'
+export { Racer, RACER_PUSH, racerStyles, racingLine, speedProfile, type RacerCar, type RacerContext, type RacerInput, type RacerStyle, type RacerView } from './racer'
 export { Crowd, Steerer, type Give, type Room, type Sample, type SteerScale } from './steer'
 export {
   WalkGrid,

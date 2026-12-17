@@ -1,13 +1,14 @@
-# physics: baked flights, swept boxes, cloth and wakes
+# physics: baked flights, swept boxes, cloth, wakes and vehicles
 
-`baker-engine/physics` · pure · `src/physics/` · tests: `test/physics.test.ts`, `test/collision.test.ts`, `test/cloth.test.ts`, `test/wake.test.ts`
+`baker-engine/physics` · pure · `src/physics/` · tests: `test/physics.test.ts`, `test/collision.test.ts`, `test/cloth.test.ts`, `test/wake.test.ts`, `test/racing.test.ts`
 
-Four kinds of motion, all deterministic and all pure, so a server, a bot and a test run them exactly as the client does.
+Five kinds of motion, all deterministic and all pure, so a server, a bot and a test run them exactly as the client does.
 
 - **Baked flights** (`flight.ts`): a throw simulated once and played back from samples. It costs a lookup a frame however many things are in the air, and it freezes, rewinds and replays with whatever clock reads it, exactly like a closed-form motion.
 - **Swept boxes** (`brush.ts`, `trace.ts`, `move.ts`): a box moved through a world of convex solids, sliding along what it hits. This is a kinematic character controller in the Quake lineage, for games whose movement is the product. Wave Dash is the first user.
 - **Cloth** (`cloth.ts`): capes as small lattices of points stepped on a fixed step. Ensonya RTS is the first user.
 - **Wakes** (`wake.ts`): the water a hull leaves behind, from the path it sailed, so a turn bends the wake. Ensonya RTS is the first user.
+- **Vehicles** (`vehicle.ts`): an arcade vehicle with grip, drift, a boost on stamina and walls, stepped on a fixed step. Ensonya RTS's cart race is the first user.
 
 ## flight.ts
 
@@ -109,6 +110,26 @@ wakeStrips([{ trail, beam, hull: [halfLength, halfBeam] }], t, style, out, most)
 - **`wakeStrips`** lays each trail as four strips into `WakeBuffers`, eight vertices a moment: each arm along its line of cusps, the fill across the V between them, and the churned water along the bow's path. Each vertex carries its strip (`STRIP`), its place across the strip, the moment's age, speed and distance along the path, a direction and the hull's size, for the game's own shader to shade. A strip's sides lie along the line's normal averaged across each joint; on the inside of a bend a side is held narrower than the bend's radius, and where the line kinks past 60 degrees (the inner arm where a turn began) both are, so the strip pinches rather than folds over. `stride` takes every nth moment, for a cheaper tier.
 - **Cost** (Node 24 on the owner's desktop): 8 trails of 18 moments, 0.026 ms a frame. Doubles in a scratch array; no allocation a frame.
 - **Drawing it** is `world/wake-field.ts` (`modules/world.md`, Wake field): the strips drawn into a texture the water samples.
+
+## vehicle.ts: an arcade vehicle on the ground
+
+```ts
+interface Vehicle { x, y, z, heading, speed, slip, stamina, burst, winded, drifting, boostHeld }   // mutated in place
+interface VehicleControls { throttle, steer, boost, drift }
+interface VehicleGround { height?(x, z), contact?(x, z, radius, out): boolean }                   // nav's RaceTrack.contact is one
+vehicleAt(x, z, heading, y?)   stepVehicle(v, controls, tuning, dt, ground?, out?): VehicleStep   collideVehicles(vs, tuning)   worldVelocity(v)
+```
+
+A kart racer's controller, on a game's fixed step: it drives on the plane and sits on the ground's height; it is not rigid-body physics. Added 2026-12-17 for Ensonya RTS's cart race. Every number is the game's (`VehicleTuning`).
+
+- **Grip and drift:** the velocity is held in the vehicle's frame, forward `speed` and sideways `slip`. Turning turns the frame and leaves the velocity, so a turn puts the old forward motion into slip, and `grip` bleeds it away a second (an exponential). Drifting uses `driftGrip` and turns `driftTurn` times as hard.
+- **Turning** needs speed, full at `turnSpeed`, and eases off toward top speed by `understeer`.
+- **Boost on stamina:** a press spends `boostCost` for `boostSeconds` at `boostSpeed` and `boostAccel` times the plain ones; held, it bursts again as each ends. Stamina comes back at `staminaRecover` a second between bursts. Short of a burst's cost the vehicle is `winded`: no bursts and `windedSpeed` of its top speed until stamina is back to `rested`. A press that finds no stamina says so (`balked`).
+- **Slopes:** the ground's height pulls along the grade by `slope`. Throttle from rolling back brakes and carries on forward in the same step: stopping at 0 there left a vehicle on any rise stuck for good, the slope pulling it below 0 every step (found in Ensonya's race lab, fixed before it shipped).
+- **Walls and each other:** `contact` puts the vehicle back on the road, bounces what ran into the wall by `bounce` and scrapes `scrape` off what runs along it. `collideVehicles` parts overlapping vehicles half each and trades the closing speed (equal weights), each pair once in index order.
+- Directions as `nav` has them: heading 0 faces +z, turning toward +x; + `steer` and + `slip` are left.
+
+Wave Dash's runners are a different body (a box through brushes, `move.ts`); a vehicle mode there (a cart, a sled) would take this one.
 
 ## Lineage
 

@@ -74,6 +74,11 @@ A part: `octave` (where degree 1 sits; 4 holds middle C), `level`, `pan`, `hall`
 | `reese` | two saws that roll | a bass that builds with `sweep` | 0.7 |
 | `drone`, `timpani` | a held low fifth, a tuned drum | under an introduction; hits on the root | 0.5, 0.8 |
 | `siren`, `riser` | a rising wail, a swell into a drop | one long note at the end of a build | 0.5, 0.6 |
+| `supersaw` | seven detuned saws a note, the trance lead and pad | riffs in sixteenths with `gate` 0.45; long leads; `attack` for a pad, `thin` for chords; `sweep` opens its filter | 0.6 to 0.9 lead, 0.3 pad |
+| `screech` | a clipped saw and square through a moving resonance, the hardstyle screech | riffs that scoop into each note; `4>5` bends; `sweep` sets how piercing | 0.6 to 0.7 |
+| `boom` | an 808: a sine falling onto its note, clipped harder the louder it is | phonk's bass on the beat, `1>1'` glides; an accent is a hardstyle kick's tail; with `attack` the reverse bass | 0.6 to 0.85 |
+| `cowbell` | the 808 cowbell as a tune | phonk's riff in sixteenths, short (`gate` 0.6) | 0.45 to 0.8 |
+| `acid` | a 303: a saw through a resonant filter struck open on each note | acid lines in sixteenths, accents on the climbs, `1>1'` slides; `sweep` sets the cutoff | 0.8 |
 
 Guitar writing. A riff is `chug` on the low strings (octave 2): accented power chords with palm-muted single notes between them, as `1+5:2! 1? 1? 3+7:2 1? 1?`. A solo is `lead` (octave 4, up to 5 at its peak) made of four things in turn: a run of fast notes, a bend held long (`4>5:8`), a phrase repeated with its ending changed, and a rest. The rest matters most. Give the lead `echo: 0.3` and `hall: 0.2`, and let the organ or the rhythm guitar hold the chord under it.
 
@@ -96,6 +101,7 @@ Voice writing. `choir` and `chant` have no words, so write what a voice does wit
 | `clank`, `hiss` | a hammer on iron, steam: the industrial kit |
 | `impact` | the hit a drop lands on |
 | `blip`, `crunch` | the chip's kick and snare |
+| `crackle` | a record's surface: hiss and dust clicks, struck once a beat |
 
 The parts marked `ducks` dip under `kick`, `taiko`, `stomp`, `impact` and `blip`.
 
