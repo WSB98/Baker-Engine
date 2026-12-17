@@ -137,6 +137,12 @@ export interface Song {
   /** Where in `form` a loop goes back to, so an introduction plays once. Default 0. */
   readonly loopFrom?: number
   /**
+   * Where in `form` the ending begins. A song played once runs on through it to its last chord; a
+   * loop goes back to `loopFrom` before it, so a song can close at home and still go round with no
+   * close inside the loop. Left out: no ending, and a loop goes round from the last bar.
+   */
+  readonly endFrom?: number
+  /**
    * How the parts that duck breathe with the kick: the level they dip to, and seconds to come
    * back. Deep and slow, it is the pumping of French house, the whole mix swelling between beats.
    * Default a light dip that only makes room for the kick.
@@ -194,6 +200,8 @@ export interface Arrangement {
   readonly duration: number
   /** Where a loop goes back to, seconds. */
   readonly loopAt: number
+  /** Where a loop goes round from, seconds: the start of the song's ending, or `duration` when it has none. */
+  readonly loopEnd: number
   /** The echo's delay, seconds. */
   readonly echo: number
 }
@@ -334,14 +342,18 @@ export function arrange(song: Song): Arrangement {
   const sections: { name: string; t: number; beats: number }[] = []
   let start = 0
   let loopAt = 0
+  let loopEnd: number | null = null
   const loopFrom = song.loopFrom ?? 0
   if (!song.form.length) throw new Error(`${song.title}: no form`)
   if (loopFrom < 0 || loopFrom >= song.form.length) throw new Error(`${song.title}: loopFrom is outside the form`)
+  if (song.endFrom !== undefined && (song.endFrom <= loopFrom || song.endFrom >= song.form.length))
+    throw new Error(`${song.title}: endFrom must fall after loopFrom and inside the form`)
 
   song.form.forEach((name, index) => {
     const section = song.sections[name]
     if (!section) throw new Error(`${song.title}: the form names "${name}", which is no section`)
     if (index === loopFrom) loopAt = start
+    if (index === song.endFrom) loopEnd = start
     const meter = section.meter ?? song.meter
     const mode = section.mode ?? song.mode
     const tonic = section.tonic ?? song.tonic
@@ -411,7 +423,7 @@ export function arrange(song: Song): Arrangement {
   notes.sort((a, b) => a.t - b.t)
   hits.sort((a, b) => a.t - b.t)
   const beat = 60 / (song.bpm * song.meter.steps)
-  return { notes, hits, chords, bars, sections, duration: start, loopAt, echo: (song.echoSteps ?? song.meter.steps * 0.75) * beat }
+  return { notes, hits, chords, bars, sections, duration: start, loopAt, loopEnd: loopEnd ?? start, echo: (song.echoSteps ?? song.meter.steps * 0.75) * beat }
 }
 
 /**

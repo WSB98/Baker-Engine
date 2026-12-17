@@ -112,6 +112,19 @@ describe('the notation', () => {
   it('marks where a loop goes back to', () => {
     const song = tiny({ sections: { i: { bars: 2, harmony: '1', parts: {} }, a: { bars: 1, harmony: '1', parts: { tune: '1' } } }, form: ['i', 'a'], loopFrom: 1 })
     expect(arrange(song).loopAt).toBe(8)
+    expect(arrange(song).loopEnd).toBe(arrange(song).duration)
+  })
+
+  it('marks an ending a loop leaves out, and checks where it falls', () => {
+    const sections = { i: { bars: 1, harmony: '1', parts: {} }, a: { bars: 1, harmony: '5', parts: { tune: '5' } }, end: { bars: 1, harmony: '1', parts: { tune: '1' } } }
+    const song = tiny({ sections, form: ['i', 'a', 'end'], loopFrom: 1, endFrom: 2 })
+    const arranged = arrange(song)
+    expect([arranged.loopAt, arranged.loopEnd, arranged.duration]).toEqual([4, 8, 12])
+    // The song closes at home; its loop is pulled round from the fifth.
+    expect(arranged.chords.at(-1)!.pcs[0]).toBe(0)
+    expect(endsOpen(arranged)).toBe(true)
+    expect(() => arrange({ ...song, endFrom: 1 })).toThrow(/endFrom/)
+    expect(() => arrange({ ...song, endFrom: 3 })).toThrow(/endFrom/)
   })
 })
 

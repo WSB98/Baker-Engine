@@ -81,8 +81,10 @@ export function tuneShape(arrangement: Arrangement, part: string): TuneShape {
 }
 
 /**
- * Whether the song's last chord is anything but its home chord. A loop that ends at home has
+ * Whether the loop's last chord is anything but its home chord. A loop that ends at home has
  * finished, and its restart is heard as a restart; one that ends away from home is pulled back
- * round, and the seam is not heard.
+ * round, and the seam is not heard. The loop's last chord is the song's last, or the one before
+ * its ending (`Song.endFrom`), which a loop leaves out and may close at home.
  */
-export const endsOpen = (arrangement: Arrangement): boolean => arrangement.chords.at(-1)?.pcs[0] !== 0
+export const endsOpen = (arrangement: Arrangement): boolean =>
+  arrangement.chords.filter((chord) => chord.t < arrangement.loopEnd - 1e-9).at(-1)?.pcs[0] !== 0

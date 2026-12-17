@@ -238,10 +238,14 @@ interface Rig {
 }
 
 export function createDeck(desk: Desk, song: Song, arrangement: Arrangement, options: DeckOptions = {}): SongDeck {
-  const { notes, hits, duration, loopAt, bars } = arrangement
+  const { duration, loopAt, bars } = arrangement
   const loop = options.loop === true
-  const lap = duration - loopAt
-  const rand = stream(song.title.length * 31 + notes.length)
+  /** Where this run goes round: a loop leaves the song's ending out, and its notes with it. */
+  const end = loop ? arrangement.loopEnd : duration
+  const notes = loop ? arrangement.notes.filter((n) => n.t < end - 1e-9) : arrangement.notes
+  const hits = loop ? arrangement.hits.filter((h) => h.t < end - 1e-9) : arrangement.hits
+  const lap = end - loopAt
+  const rand = stream(song.title.length * 31 + arrangement.notes.length)
   const plays = (name: string): boolean => !options.only || options.only.includes(name)
   const duck = song.pump ?? DUCK
 
@@ -356,7 +360,7 @@ export function createDeck(desk: Desk, song: Song, arrangement: Arrangement, opt
       const horizon = audio + AHEAD
       const bar = bars.find((start) => origin + start >= horizon)
       // Past the last bar, a deck going round moves as it comes round; one playing out has no notes left to move.
-      swapAt = bar !== undefined ? origin + bar : loop ? origin + duration : null
+      swapAt = bar !== undefined && bar < end - 1e-6 ? origin + bar : loop ? origin + end : null
       if (swapAt !== null) watch.rested = wall + WATCH.again
     }
     if (slipped || span > WATCH.window || ctx.state !== 'running') watch = { wall, audio, rested: watch.rested }
@@ -365,7 +369,7 @@ export function createDeck(desk: Desk, song: Song, arrangement: Arrangement, opt
   /** Song time at a context time, for this run. */
   const songTime = (now: number): number => {
     const t = now - began
-    return loop && t > duration ? loopAt + ((t - loopAt) % lap) : t
+    return loop && t > end ? loopAt + ((t - loopAt) % lap) : t
   }
 
   const from = <T extends { readonly t: number }>(list: readonly T[], t: number): number => {
@@ -391,7 +395,7 @@ export function createDeck(desk: Desk, song: Song, arrangement: Arrangement, opt
       }
       if (Math.min(noteAt, hitAt) >= horizon) {
         // Both lists done and the song's end in reach: go round.
-        if (note || hit || !loop || origin + duration >= horizon) return
+        if (note || hit || !loop || origin + end >= horizon) return
         origin += lap
         nextNote = from(notes, loopAt)
         nextHit = from(hits, loopAt)
@@ -502,7 +506,7 @@ export function createDeck(desk: Desk, song: Song, arrangement: Arrangement, opt
     },
     setVolume: (volume) => desk.setVolume(volume),
     seek(seconds) {
-      offset = barAt(Math.max(0, Math.min(seconds, duration - 1e-3)))
+      offset = barAt(Math.max(0, Math.min(seconds, end - 1e-3)))
       if (!rig || !chain) return
       halt()
       go(chain)
