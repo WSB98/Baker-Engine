@@ -38,7 +38,7 @@ describe("a battle's acts (Ensonya's step 6, 2026-12-15)", () => {
   })
 
   test('reel is appended after guard, and settles back into the guard by 0.62 s', () => {
-    expect(ACTS.slice(18)).toEqual(['reel'])
+    expect(ACTS[18]).toBe('reel')
     const at = (act: number, t: number) => actPoseOf({ phase: 0, stride: 0, armR: 0, armL: 0, turn: 0, act, beat: -5, hip: 0.86 }, t)
     const reel = ACTS.indexOf('reel')
     // Jolted back at the blow: leaning back where the guard leans in.
@@ -102,5 +102,27 @@ describe("a battle's acts (Ensonya's step 6, 2026-12-15)", () => {
     const at = (t: number) => actPoseOf({ phase: 0, stride: 0, armR: 0, armL: 0, turn: 0, act: fall, beat: -5, hip: 0.86 }, t)
     expect(at(5.45).knees).toBeGreaterThan(1)
     expect(at(6)).toEqual(at(60))
+  })
+})
+
+describe("a carnival's acts (Ensonya's Fey carnival, 2026-12-17)", () => {
+  test('juggle and tumble are appended after reel', () => {
+    expect(ACTS.slice(18)).toEqual(['reel', 'juggle', 'tumble'])
+  })
+
+  test('a juggler tosses with one hand, then the other', () => {
+    const at = (t: number) => actPoseOf({ phase: 0, stride: 0, armR: 0, armL: 0, turn: 0, act: ACTS.indexOf('juggle'), beat: 0, hip: 0.86 }, t)
+    // A quarter of a toss after it begins the right hand is up and the left at rest; half a toss on, the other way.
+    const r = at(Math.PI / 14)
+    const l = at((3 * Math.PI) / 14)
+    expect(r.raiseR).toBeGreaterThan(r.raiseL + 0.25)
+    expect(l.raiseL).toBeGreaterThan(l.raiseR + 0.25)
+  })
+
+  test('a tumbler keeps its arms up through the turn and bends its knees only on its hands', () => {
+    const at = (t: number) => actPoseOf({ phase: 0, stride: 0, armR: 0, armL: 0, turn: 0, act: ACTS.indexOf('tumble'), beat: 0, hip: 0.86 }, t)
+    for (let t = 0; t < 6; t += 0.1) expect(at(t).raiseR).toBeCloseTo(2.6)
+    expect(at(6 * 0.83).knees).toBeCloseTo(0.25)
+    expect(at(6 * 0.2).knees).toBe(0)
   })
 })

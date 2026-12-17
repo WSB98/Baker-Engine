@@ -103,10 +103,14 @@ export type Frame = 'biped' | 'dragon'
  * - `reel`: struck, jolted back with the head snapping back and the guard thrown open, then back
  *   into the guard over 0.6 s from `uTime + beat` = 0, and holding it: a game sets `beat` to minus
  *   the clock when the blow lands, as for `fall`.
+ * - `juggle`: the forearms up before the chest, each hand tossing in turn a little over twice a
+ *   second, the head tipped up; the balls are the game's to draw.
+ * - `tumble`: a 6 s turn: arms up, a cartwheel 1.6 m to the figure's right and one back, arms up,
+ *   then a handstand held and back down, the whole body turned about a point over the hips.
  *
  * Appended only: a game stores these indices (`Actor.act`), so a new act goes on the end.
  */
-export const ACTS = ['none', 'idle', 'hammer', 'carry', 'pray', 'read', 'hoe', 'look', 'sit', 'lean', 'talk', 'scratch', 'sneeze', 'thrust', 'shoot', 'cast', 'fall', 'guard', 'reel'] as const
+export const ACTS = ['none', 'idle', 'hammer', 'carry', 'pray', 'read', 'hoe', 'look', 'sit', 'lean', 'talk', 'scratch', 'sneeze', 'thrust', 'shoot', 'cast', 'fall', 'guard', 'reel', 'juggle', 'tumble'] as const
 export type Act = (typeof ACTS)[number]
 
 const ROWS = 6
@@ -209,6 +213,10 @@ const poseOf = (hook: string) => /* glsl */ `
   // The whole figure turned over backward about its feet, radians (falling): after the hook, as the
   // hips' sink is, so a cape is worked out on the body standing and goes over with it.
   float lie = 0.0;
+  // A tumbler's whole body turned about a point a little over the hips, where its hands and feet are
+  // as far as each other (tumble): sideways (a cartwheel) and over forward (a handstand), radians,
+  // and how far along its own x it has wheeled, metres. After the hook, as lying is.
+  float spin = 0.0, flip = 0.0, slide = 0.0;
   if (gait.w < 0.5) {
     int what = int(act.x + 0.5);
     float b = uTime + act.y;
@@ -383,6 +391,22 @@ const poseOf = (hook: string) => /* glsl */ `
         raiseR += 0.3 * hit; elbowR -= 0.4 * hit; inR -= 0.3 * hit;
         bend -= 0.25 * hit; nod -= 0.4 * hit; knees += 0.3 * hit;
       }
+    } else if (what == 19) {
+      // Three balls (a game draws them, or none): the forearms up before the chest, each hand tossing
+      // in turn a little over twice a second, the head tipped up to follow them.
+      float tossR = max(0.0, sin(b * 7.0)), tossL = max(0.0, sin(b * 7.0 + 3.14159));
+      raiseR = 0.35 + 0.3 * tossR; raiseL = 0.35 + 0.3 * tossL;
+      elbowR = 1.25 - 0.3 * tossR; elbowL = 1.25 - 0.3 * tossL; inR = 0.25; inL = 0.25;
+      nod = -0.3 + 0.05 * sin(b * 3.5); bend = -0.03; free = 0.0;
+    } else if (what == 20) {
+      // A 6 s turn, by the figure's beat: arms up to the crowd; a cartwheel one way and one back;
+      // arms up again; over into a handstand, the knees bent a little, held, and back down.
+      float k = fract(b / 6.0 + fract(act.y * 0.618));
+      float there = smoothstep(0.1, 0.3, k), back = smoothstep(0.4, 0.6, k);
+      float hand = smoothstep(0.68, 0.76, k) * (1.0 - smoothstep(0.9, 0.97, k));
+      raiseR = 2.6; raiseL = 2.6; elbowR = 0.1; elbowL = 0.1; inR = -0.2; inL = -0.2;
+      knees = 0.25 * hand; nod = -0.1; free = 0.0;
+      spin = 6.2831853 * (there - back); slide = 1.6 * (there - back); flip = 3.1415927 * hand;
     }
     // Walking, the arms bend a little at the elbow, more as each comes forward.
     float walk = gait.z * free;
@@ -457,6 +481,15 @@ const poseOf = (hook: string) => /* glsl */ `
     p = L * p;
     n = L * n;
     p.y += 0.14 * lie / 1.5707963;
+  }
+  if (spin != 0.0 || flip != 0.0 || slide != 0.0) {
+    // Hands raised reach about 2.35 hips' heights up: turned about half that, they meet the ground
+    // where the feet stood.
+    vec3 c = vec3(0.0, 1.17 * act.w, 0.0);
+    mat3 W = rotZ(spin) * rotX(flip);
+    p = W * (p - c) + c;
+    n = W * n;
+    p.x += slide;
   }
   if (aShow > 0.5 && (int(act.z + 0.5) & int(aShow + 0.5)) == 0) p = vec3(0.0);
   if (stance > 0.5 && abs(stance - 1.0 - fighting) > 0.5) p = vec3(0.0);

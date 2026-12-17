@@ -284,6 +284,15 @@ function actPose(g: Gait, time: number): ActPose {
       p.bend -= 0.25 * hit
       p.knees += 0.3 * hit
     }
+  } else if (what === 19) {
+    const tossR = Math.max(0, Math.sin(b * 7))
+    const tossL = Math.max(0, Math.sin(b * 7 + 3.14159))
+    Object.assign(p, { raiseR: 0.35 + 0.3 * tossR, raiseL: 0.35 + 0.3 * tossL, elbowR: 1.25 - 0.3 * tossR, elbowL: 1.25 - 0.3 * tossL, inR: 0.25, inL: 0.25, bend: -0.03, free: 0 })
+  } else if (what === 20) {
+    // The whole body's turn (the cartwheel, the handstand) comes after the limbs, as in the shader.
+    const k = fract(b / 6 + fract(g.beat * 0.618))
+    const hand = smoothstep(0.68, 0.76, k) * (1 - smoothstep(0.9, 0.97, k))
+    Object.assign(p, { raiseR: 2.6, raiseL: 2.6, elbowR: 0.1, elbowL: 0.1, inR: -0.2, inL: -0.2, knees: 0.25 * hand, free: 0 })
   }
   return p
 }
