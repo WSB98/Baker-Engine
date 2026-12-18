@@ -252,8 +252,8 @@ describe('the cast for capes', () => {
   test('a sixth texel a figure holds its cloth, -1 and zeros until a game sets it', () => {
     const c = castOf()
     const rows = (c.material.uniforms['uRows']!.value as DataTexture).image
-    // Eight texels: the seventh and eighth are the hands' (hands.ts).
-    expect(rows.width).toBe(8)
+    // Nine texels: the seventh and eighth are the hands' (hands.ts), the ninth the act before (a change's fade).
+    expect(rows.width).toBe(9)
     const a = actor()
     const b = actor({ cloth: [3, 12.5, -0.4, 0.2] })
     const g = bake([template(figurePieces({}, 'street'))], BUILD, GREY)
@@ -261,7 +261,7 @@ describe('the cast for capes', () => {
     expect(c.add(b, g.clone(), 'street')).toBe(true)
     const data = rows.data as Float32Array
     expect(Array.from(data.slice(20, 24))).toEqual([-1, 0, 0, 0])
-    expect(Array.from(data.slice(32 + 20, 32 + 24))).toEqual([3, 12.5, -0.4, 0.2].map(Math.fround))
+    expect(Array.from(data.slice(36 + 20, 36 + 24))).toEqual([3, 12.5, -0.4, 0.2].map(Math.fround))
     // A figure fading out keeps its own copy, so a game reusing the actor moves no ghost.
     const faded = new Cast(toonLook(), { slots: { street: { count: 2, vertices: 4000 } }, fade: 0.3 })
     const d = actor({ cloth: [1, 2, 3, 4] })

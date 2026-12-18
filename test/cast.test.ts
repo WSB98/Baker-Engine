@@ -9,10 +9,10 @@ const figure = () => new BoxGeometry()
 const castOf = (fade?: number, street = 4) =>
   new Cast(toonLook(), { slots: { far: { count: 4, vertices: 24 }, street: { count: street, vertices: 24 } }, ...(fade === undefined ? {} : { fade }) })
 
-/** Floats in a figure's row: eight texels of four. */
-const ROW = 32
+/** Floats in a figure's row: nine texels of four. */
+const ROW = 36
 
-/** Each instance drawn, and the fade its row holds (the fifth texel of eight). */
+/** Each instance drawn, and the fade its row holds (the fifth texel of nine). */
 function fadesOf(c: Cast): Map<number, number> {
   const rows = (c.material.uniforms['uRows']!.value as DataTexture).image.data as Float32Array
   const out = new Map<number, number>()
@@ -287,5 +287,56 @@ describe('cast fades', () => {
     c.sync(Infinity)
     expect([...fadesOf(c).values()]).toEqual([1])
     expect(c.detailOf(a)).toBe('far')
+  })
+})
+
+describe('a change of act eases in', () => {
+  /** A cast on a clock of its own, one figure in it, and that figure's row. */
+  const oneOf = () => {
+    const time = { value: 40 }
+    const c = new Cast(toonLook({ time }), { slots: { street: { count: 2, vertices: 24 } } })
+    const a = actor({ act: 1, beat: 0.5 })
+    c.add(a, figure(), 'street')
+    const row = () => {
+      const rows = (c.material.uniforms['uRows']!.value as DataTexture).image.data as Float32Array
+      const [i] = [...fadesOf(c).keys()]
+      return rows.subarray(i! * ROW, (i! + 1) * ROW)
+    }
+    return { c, a, time, row }
+  }
+
+  test('a figure that keeps its act writes no change: its fade is long over and the ninth texel unread', () => {
+    const { c, a, row } = oneOf()
+    for (let k = 0; k < 5; k++) c.sync(1 / 60)
+    expect(row()[19]).toBe(-1e6)
+    expect([...row().subarray(32)]).toEqual([0, 0, 0, 0])
+    expect(c.actFadeOf(a)).toBeNull()
+  })
+
+  test('a new act is written with the old one, its own beat, and when it changed', () => {
+    const { c, a, time, row } = oneOf()
+    c.sync(1 / 60)
+    time.value = 41.5
+    Object.assign(a, { act: 17, beat: -41.5 })
+    c.sync(1 / 60)
+    expect(row()[19]).toBe(41.5)
+    expect([...row().subarray(32)]).toEqual([1, 0.5, 0, 0])
+    expect(c.actFadeOf(a)).toEqual({ act: 1, beat: 0.5, since: 41.5 })
+    // Later frames keep the change where it was; a new beat alone (a second blow) starts none.
+    time.value = 42
+    a.beat = -42
+    c.sync(1 / 60)
+    expect(row()[19]).toBe(41.5)
+    expect(c.actFadeOf(a)).toEqual({ act: 1, beat: 0.5, since: 41.5 })
+  })
+
+  test('on a held clock a change snaps, as a fade could never finish', () => {
+    const { c, a, time, row } = oneOf()
+    c.sync(1 / 60)
+    time.value = 41.5
+    a.act = 16
+    c.sync()
+    expect(row()[19]).toBe(-1e6)
+    expect(c.actFadeOf(a)).toBeNull()
   })
 })

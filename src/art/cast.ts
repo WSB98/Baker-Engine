@@ -2,6 +2,7 @@ import { BatchedMesh, Color, DataTexture, FloatType, RGBAFormat, type BufferGeom
 import { DETAILS, HAND, ITEM_SHOW, JOINT, type Detail } from './figure'
 import { GAIT, GAIT_GLSL } from './gait'
 import { HandClips, HANDS_GLSL, REACH } from './hands'
+import { ACT_FADE, type ActFade } from './limbs'
 import { toon, type Hook, type ToonLook } from './toon'
 
 /**
@@ -9,7 +10,7 @@ import { toon, type Hook, type ToonLook } from './toon'
  * wear and carry, drawn in one call. Each figure is baked into a range of one `BatchedMesh`
  * (`figure.ts` `bake`), so a goblin, an ogre and a dragon share a draw; the batch's multi-draw draws
  * each figure's own triangles and no more. What moves (where a figure stands, its gait, arms, head,
- * what it is doing) is a row of six texels per figure, written each frame; the vertex shader poses
+ * what it is doing) is a row of nine texels per figure, written each frame; the vertex shader poses
  * every vertex from its bone, its joint and its figure's row, and a game's vertex hook may move it
  * further (`CastOptions.vertex`: a cape's swing, `cape.ts`).
  *
@@ -20,6 +21,11 @@ import { toon, type Hook, type ToonLook } from './toon'
  * where it last stood, and one changing level is drawn at both for the fade, the new level's pixels
  * where the old's are not (a 4 by 4 dither, the same as `render/blend.ts`'s, by a fifth texel a
  * figure). Still one draw.
+ *
+ * A change of act eases in too, over `ACT_FADE` (0.25 s): Cast sees an actor's act change as it
+ * writes the row, and keeps the act before and that act's own beat (the ninth texel) and when it
+ * changed (the fifth texel's w). The shader poses both acts while within the fade and mixes them;
+ * a figure that keeps its act takes one compare more and draws as before.
  */
 
 /** A figure's state for a frame: where it stands, which way it faces, how it moves. */
@@ -127,7 +133,9 @@ export type Frame = 'biped' | 'dragon'
 export const ACTS = ['none', 'idle', 'hammer', 'carry', 'pray', 'read', 'hoe', 'look', 'sit', 'lean', 'talk', 'scratch', 'sneeze', 'thrust', 'shoot', 'cast', 'fall', 'guard', 'reel', 'juggle', 'tumble', 'ride'] as const
 export type Act = (typeof ACTS)[number]
 
-const ROWS = 8
+const ROWS = 9
+/** A figure that has never changed act: its change, far enough back that no fade is under way. */
+const NEVER = -1e6
 
 /**
  * `levelHidden(fade, frag)`: whether a pixel of a figure at `fade` is left out. A copy of
@@ -253,8 +261,33 @@ const poseOf = (hook: string) => /* glsl */ `
   // and how far along its own x it has wheeled, metres. After the hook, as lying is.
   float spin = 0.0, flip = 0.0, slide = 0.0;
   if (gait.w < 0.5) {
-    int what = int(act.x + 0.5);
-    float b = uTime + act.y;
+    // The act's pose (actPose, ACT_GLSL). While the figure is within ${ACT_FADE} s of changing act
+    // (texel 4's w, when Cast saw it change), the act before it (texel 8: that act and its own beat)
+    // is posed too and eased into this one, so a change never snaps; a figure that keeps its act
+    // never takes the second call.
+    float raiseR0 = raiseR, raiseL0 = raiseL, inR0 = inR, inL0 = inL, elbowR0 = elbowR, elbowL0 = elbowL;
+    float yaw0 = yaw, nod0 = nod, bend0 = bend, lean0 = lean, legs0 = legs, knees0 = knees;
+    float sink0 = sink, free0 = free, lie0 = lie, spin0 = spin, flip0 = flip, slide0 = slide;
+    actPose(int(act.x + 0.5), uTime + act.y, act, raiseR, raiseL, inR, inL, elbowR, elbowL, yaw, nod, bend, lean, legs, knees, sink, free, lie, spin, flip, slide);
+    float since = uTime - more.w;
+    if (since < ${ACT_FADE.toFixed(2)}) {
+      vec4 was = texelFetch(uRows, ivec2(8, id), 0);
+      actPose(int(was.x + 0.5), uTime + was.y, vec4(was.x, was.y, act.z, act.w), raiseR0, raiseL0, inR0, inL0, elbowR0, elbowL0, yaw0, nod0, bend0, lean0, legs0, knees0, sink0, free0, lie0, spin0, flip0, slide0);
+      float k = smoothstep(0.0, ${ACT_FADE.toFixed(2)}, since);
+      raiseR = mix(raiseR0, raiseR, k); raiseL = mix(raiseL0, raiseL, k); inR = mix(inR0, inR, k); inL = mix(inL0, inL, k);
+      elbowR = mix(elbowR0, elbowR, k); elbowL = mix(elbowL0, elbowL, k); yaw = mix(yaw0, yaw, k); nod = mix(nod0, nod, k);
+      bend = mix(bend0, bend, k); lean = mix(lean0, lean, k); legs = mix(legs0, legs, k); knees = mix(knees0, knees, k);
+      sink = mix(sink0, sink, k); free = mix(free0, free, k); lie = mix(lie0, lie, k); spin = mix(spin0, spin, k);
+      flip = mix(flip0, flip, k); slide = mix(slide0, slide, k);
+    }
+${poseRest(hook)}`
+
+/**
+ * Every act's pose (`ACTS`), the body of the shader's `actPose` (`ACT_GLSL`): what it sets of the arms,
+ * the head's turn and nod, the body's bend and lean, the legs, the hips' sink, whether the arms swing
+ * free, and what turns the whole body, on the act's own clock `b` (the stage's plus its beat).
+ */
+const ACT_CHAIN = /* glsl */ `
     // A slow look about, two waves out of step so it never quite repeats.
     float about = 0.5 * sin(b * 0.23) + 0.25 * sin(b * 0.61 + 1.3);
     if (what == 0) {
@@ -448,7 +481,21 @@ const poseOf = (hook: string) => /* glsl */ `
       // on a chair; the legs scale alike above and below the knee, so this holds for every build. The
       // arms stay free for the hands (hands.ts) and what they hold; a slow look about.
       legs = 1.5707963; knees = 1.5707963; sink = act.w * ${(1 - JOINT.knee / JOINT.hip).toFixed(5)}; bend = -0.04; nod = 0.05; yaw += 0.3 * about;
-    }
+    }`
+
+/**
+ * The shader's act chain as a function (`ACT_CHAIN`), in the vertex head beside the gait's and the
+ * hands': each output `inout`, so a second call can pose the act before (`poseOf`).
+ */
+const ACT_GLSL = /* glsl */ `
+  // acts: begin
+  void actPose(int what, float b, vec4 act, inout float raiseR, inout float raiseL, inout float inR, inout float inL, inout float elbowR, inout float elbowL, inout float yaw, inout float nod, inout float bend, inout float lean, inout float legs, inout float knees, inout float sink, inout float free, inout float lie, inout float spin, inout float flip, inout float slide) {
+${ACT_CHAIN}
+  }
+  // acts: end`
+
+/** The pose after the act: the walk, the hands, the limbs' turns, the hook, the sink and the place. */
+const poseRest = (hook: string) => /* glsl */ `
     // Walking, the arms bend a little at the elbow, more as each comes forward; running, near a right
     // angle. A run leans the body in and the head comes back up to look ahead.
     elbowR += free * gaitElbow(gait.y, gait.z, 1.0) * (1.0 - min(1.0, abs(raiseR)));
@@ -676,6 +723,15 @@ interface Entry {
   over: boolean
 }
 
+/** A figure's act now (`now`, and its beat as last written, `last`), the act before it and that act's beat, and when it changed. */
+interface Changed {
+  now: number
+  last: number
+  act: number
+  beat: number
+  since: number
+}
+
 /** A figure removed, fading out where it last stood: a copy of its actor, which the game may reuse. */
 interface Ghost {
   readonly actor: Actor
@@ -695,6 +751,10 @@ export class Cast {
   /** Figures at each level now, not counting those leaving it. */
   private readonly live = new Map<Detail, number>()
   private readonly entries = new Map<Actor, Entry>()
+  /** Each figure's act as last written, and the one before (`changed`): by actor, as a level change or a fade moves its rows. */
+  private readonly acted = new WeakMap<Actor, Changed>()
+  /** Whether this frame's clock is held (`sync` without a finite `dt`): changes of act snap. */
+  private held = false
   private readonly ghosts: Ghost[] = []
   private readonly slots: CastOptions['slots']
   private readonly seconds: number
@@ -710,7 +770,7 @@ export class Cast {
       look,
       vertexColors: true,
       ink: 0,
-      vertex: { head: `${HEAD}\n${options.vertex?.head ?? ''}`, body: poseOf(options.vertex?.body ?? '') },
+      vertex: { head: `${HEAD}\n${ACT_GLSL}\n${options.vertex?.head ?? ''}`, body: poseOf(options.vertex?.body ?? '') },
       fragment: { head: `${PRINT_HEAD}\n${options.fragment?.head ?? ''}`, body: `${PRINT}\n${options.fragment?.body ?? ''}`, after: options.fragment?.after ?? '' },
       uniforms: {
         uRows: { value: this.rows },
@@ -858,6 +918,7 @@ export class Cast {
    */
   sync(dt = Infinity): void {
     const step = this.seconds > 0 && Number.isFinite(dt) ? Math.max(0, dt) / this.seconds : Infinity
+    this.held = !Number.isFinite(dt)
     for (const e of this.entries.values()) {
       e.fade = Math.min(1, e.fade + step)
       if (e.leaving && e.fade >= 1) {
@@ -925,9 +986,41 @@ export class Cast {
 
   /** Row `instance` of the texture: the actor's pose, and its fade (`shownOf`). */
   private write(a: Actor, frame: Frame, instance: number, fade: number): void {
+    const was = this.changed(a)
     const data = this.rows.image.data as Float32Array
-    data.set([a.x, a.y, a.z, a.heading, a.scale, a.phase, a.stride, frame === 'dragon' ? 1 : 0, a.armR, a.armL, a.turn, a.crest, a.act, a.beat, a.show, a.hip, fade, a.nod, a.poll, 0, ...a.cloth, ...a.hands, ...a.reach], instance * ROWS * 4)
+    data.set(
+      [a.x, a.y, a.z, a.heading, a.scale, a.phase, a.stride, frame === 'dragon' ? 1 : 0, a.armR, a.armL, a.turn, a.crest, a.act, a.beat, a.show, a.hip, fade, a.nod, a.poll, was.since, ...a.cloth, ...a.hands, ...a.reach, was.act, was.beat, 0, 0],
+      instance * ROWS * 4,
+    )
     this.rows.needsUpdate = true
+  }
+
+  /**
+   * The fade from the act an actor had before, as its row says it now: give it as the actor's `was`
+   * (`Gait.was`) for `handAt` or `limbsOf` to agree with what is drawn while a change eases in. Null
+   * when the actor has never changed act, or its last change snapped.
+   */
+  actFadeOf(a: Actor): ActFade | null {
+    const c = this.acted.get(a)
+    return c && c.since !== NEVER ? { act: c.act, beat: c.beat, since: c.since } : null
+  }
+
+  /**
+   * The act a figure had before its last change, and when that was (stage seconds), for the shader's
+   * fade from one to the other (`ACT_FADE`): seen here, so no game need say. A first sight, and a
+   * change while the clock is held (`sync` without a `dt`), start no fade: a held clock would hold it
+   * half done. Only the act counts: a new beat alone (a second blow, a new fall) starts it afresh.
+   */
+  private changed(a: Actor): Changed {
+    let c = this.acted.get(a)
+    if (!c) this.acted.set(a, (c = { now: a.act, last: a.beat, act: 0, beat: 0, since: NEVER }))
+    else if (c.now !== a.act) {
+      if (this.held) Object.assign(c, { act: 0, beat: 0, since: NEVER })
+      else Object.assign(c, { act: c.now, beat: c.last, since: (this.material.uniforms.uTime?.value as number | undefined) ?? 0 })
+      c.now = a.act
+    }
+    c.last = a.beat
+    return c
   }
 
   private draw(detail: Detail, geometry: BufferGeometry): Drawn {

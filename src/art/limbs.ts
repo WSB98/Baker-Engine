@@ -30,6 +30,18 @@ export interface Gait {
   /** Its hands' packs and clip starts (`Actor.hands`), and its arm frame (`Actor.reach`); none in hand without them. */
   readonly hands?: readonly number[]
   readonly reach?: readonly number[]
+  /** The act it is fading from, if any (`Cast.actFadeOf`): without it, the act is posed as if it had always been. */
+  readonly was?: ActFade | null
+}
+
+/** How long a change of act takes to ease from the old pose to the new, seconds (`Cast` and the shader). */
+export const ACT_FADE = 0.25
+
+/** The act a figure had before its last change, that act's own beat, and when it changed (stage seconds). */
+export interface ActFade {
+  readonly act: number
+  readonly beat: number
+  readonly since: number
 }
 
 /** A figure's joints at rest, built (`deform`): what the pose turns. */
@@ -319,14 +331,28 @@ function actPose(g: Gait, time: number): ActPose {
  * An act's arms, legs and upper body at `time` (the shader's numbers, before the walk adds to them):
  * radians, for a test or a lab to hold within the joints' range.
  */
-export const actPoseOf = (g: Gait, time: number): Readonly<ActPose> => actPose(g, time)
+export const actPoseOf = (g: Gait, time: number): Readonly<ActPose> => fadedPose(g, time)
+
+/**
+ * The act's pose, eased from the act before it while within `ACT_FADE` of the change, as the shader
+ * does: the old act on its own beat, mixed by a smoothstep. Every field mixes, `free` and `sink` too.
+ */
+function fadedPose(g: Gait, time: number): ActPose {
+  const now = actPose(g, time)
+  const since = g.was ? time - g.was.since : Infinity
+  if (!g.was || since >= ACT_FADE) return now
+  const before = actPose({ ...g, act: g.was.act, beat: g.was.beat }, time)
+  const k = smoothstep(0, ACT_FADE, since)
+  for (const key of Object.keys(now) as (keyof ActPose)[]) now[key] = mix(before[key], now[key], k)
+  return now
+}
 
 /**
  * A biped posed for a frame at the stage clock's `time`, seconds. Sitting lowers the hips in the
  * shader (`sink`) as it does the whole figure: the capsules here are before that, as the cape is.
  */
 export function limbsOf(g: Gait, f: Frame3, time: number, clips: HandClips | null = null): Limbs {
-  const p = actPose(g, time)
+  const p = fadedPose(g, time)
   const swing = gaitSwing(g.phase, g.stride)
   p.elbowR += p.free * gaitElbow(g.phase, g.stride, 1) * (1 - Math.min(1, Math.abs(p.raiseR)))
   p.elbowL += p.free * gaitElbow(g.phase, g.stride, -1) * (1 - Math.min(1, Math.abs(p.raiseL)))

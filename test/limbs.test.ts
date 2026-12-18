@@ -50,7 +50,14 @@ type Stmt =
   | { k: 'if'; c: Node; a: Stmt; b: Stmt | null }
   | { k: 'for'; init: Stmt; c: Node; step: Stmt; body: Stmt }
   | { k: 'ret'; e: Node }
-  | { k: 'fn'; name: string; params: string[]; body: Stmt }
+  | { k: 'fn'; name: string; params: Param[]; body: Stmt; returns: boolean }
+  | { k: 'do'; e: Node }
+
+/** A function's parameter; an `inout` one is copied back to the caller's variable when the call ends. */
+interface Param {
+  readonly name: string
+  readonly inout: boolean
+}
 
 const TYPES = new Set(['float', 'int', 'bool', 'vec2', 'vec3', 'vec4', 'mat3'])
 
@@ -110,18 +117,20 @@ class Parser {
       this.eat(';')
       return { k: 'ret', e }
     }
-    if (TYPES.has(s) && this.peek(2) === '(') {
+    if ((TYPES.has(s) || s === 'void') && this.peek(2) === '(') {
       this.next()
       const name = this.next()
       this.eat('(')
-      const params: string[] = []
+      const params: Param[] = []
       while (this.peek() !== ')') {
+        const inout = this.peek() === 'inout'
+        if (inout) this.next()
         this.next()
-        params.push(this.next())
+        params.push({ name: this.next(), inout })
         if (this.peek() === ',') this.next()
       }
       this.eat(')')
-      return { k: 'fn', name, params, body: this.stmt() }
+      return { k: 'fn', name, params, body: this.stmt(), returns: s !== 'void' }
     }
     const out = this.simple()
     this.eat(';')
@@ -152,6 +161,7 @@ class Parser {
       return { k: 'decl', type, names }
     }
     const target = this.expr()
+    if (this.peek() === ';') return { k: 'do', e: target }
     const op = this.next()
     if (op === '++' || op === '--') return { k: 'set', op: op[0] + '=', target, e: { k: 'num', v: 1 } }
     return { k: 'set', op, target, e: this.expr() }
@@ -307,6 +317,9 @@ class Scope {
   declare(name: string, v: Value): void {
     this.vars.set(name, v)
   }
+  root(): Scope {
+    return this.up ? this.up.root() : this
+  }
 }
 
 class Returned {
@@ -314,7 +327,7 @@ class Returned {
 }
 
 class Machine {
-  readonly fns = new Map<string, { params: string[]; body: Stmt }>()
+  readonly fns = new Map<string, { params: Param[]; body: Stmt; returns: boolean }>()
 
   run(stmts: readonly Stmt[], scope: Scope): void {
     for (const s of stmts) this.exec(s, scope)
@@ -347,7 +360,10 @@ class Machine {
       case 'ret':
         throw new Returned(this.eval(s.e, scope))
       case 'fn':
-        this.fns.set(s.name, { params: s.params, body: s.body })
+        this.fns.set(s.name, { params: s.params, body: s.body, returns: s.returns })
+        return
+      case 'do':
+        this.eval(s.e, scope)
         return
       default: {
         const never: never = s
@@ -424,15 +440,19 @@ class Machine {
           if (!builtin) throw new Error(`no function ${e.name}`)
           return builtin(...args)
         }
-        const inner = new Scope(scope)
-        fn.params.forEach((p, i) => inner.declare(p, args[i]!))
+        // A function sees only its parameters and the globals (the root scope), as in GLSL.
+        const inner = new Scope(scope.root())
+        fn.params.forEach((p, i) => inner.declare(p.name, args[i]!))
+        const back = () => fn.params.forEach((p, i) => p.inout && this.assign(e.args[i]!, inner.get(p.name), scope))
         try {
           this.exec(fn.body, inner)
         } catch (r) {
-          if (r instanceof Returned) return r.value
+          if (r instanceof Returned) return back(), r.value
           throw r
         }
-        throw new Error(`${e.name} returned nothing`)
+        if (fn.returns) throw new Error(`${e.name} returned nothing`)
+        back()
+        return 0
       }
       case 'idx':
         return (this.eval(e.a, scope) as Value[])[this.eval(e.i, scope) as number]!
@@ -464,6 +484,7 @@ const HELPERS = [
   ...(shader.match(/mat3 rot[XYZ]\(float a\) \{[^\n]*\}/g) ?? []),
   between(shader, '// gait.ts: begin', '// gait.ts: end'),
   between(shader, '// hands.ts: begin', '// hands.ts: end'),
+  between(shader, '// acts: begin', '// acts: end'),
 ].join('\n')
 
 /** The hands' clips the cases play, and what they carry: a sword at the left hip, a book at the belt, a staff on the back. */
@@ -488,6 +509,18 @@ const CLIP_TEXTURE = textureOf(CLIPS.data, 3) as unknown as Value
 const POSE = between(shader, 'vec3 legR = vec3(0.0), legL = vec3(0.0);', 'if (bone == 9 && gait.w < 0.5) {')
 const HOOK = between(shader, 'if (bone == 9 && gait.w < 0.5) {', '// The column through the vertex') + '}'
 
+/** The pose with the act before read from `wasRow` (the interpreter has no textures) in place of texel 8. */
+const FADING = POSE.replace('texelFetch(uRows, ivec2(8, id), 0)', 'wasRow')
+
+/**
+ * Texel 4 (its `w`, when the act last changed) and texel 8 (the act before and its beat) as Cast
+ * writes them for a figure fading from `g.was`, or for one that never changed act.
+ */
+const rowOfFade = (g: Gait): Record<string, Value> => ({
+  more: { v: [1, 0, 0, g.was?.since ?? -1e6] },
+  wasRow: { v: [g.was?.act ?? 0, g.was?.beat ?? 0, 0, 0] },
+})
+
 /** Runs the cast's pose and the cape hook's limbs for one cape vertex of a figure built `b`. */
 function shaderLimbs(g: Gait, b: Build, time: number, act: number) {
   const frame = capeFrameOf(b)
@@ -498,7 +531,7 @@ function shaderLimbs(g: Gait, b: Build, time: number, act: number) {
     gait: { v: [1, g.phase, g.stride, 0] },
     arms: { v: [g.armR, g.armL, 0, 0] },
     act: { v: [act, g.beat, 0, g.hip] },
-    more: { v: [1, 0, 0, 0] },
+    ...rowOfFade(g),
     cloth: { v: [-1, 0, 0, 0] },
     hands: { v: [...(g.hands ?? [0, 0, 0, 0])] },
     reach: { v: [...(g.reach ?? REACH)] },
@@ -513,7 +546,7 @@ function shaderLimbs(g: Gait, b: Build, time: number, act: number) {
   }
   for (const [k, v] of Object.entries(values)) scope.declare(k, v)
   machine.run(parse(HELPERS), scope)
-  machine.run(parse(`vec3 pivot = aPivot; ${POSE}`), scope)
+  machine.run(parse(`vec3 pivot = aPivot; ${FADING}`), scope)
   // The hook's own declarations stay in its branch: the arrays are declared out here to be read after.
   machine.run(parse(HOOK.replace(/vec3 ca\[8\];\s*vec3 cb\[8\];\s*float cr\[8\];/, '')), (() => {
     for (const name of ['ca', 'cb']) scope.declare(name, Array.from({ length: 8 }, () => ({ v: [0, 0, 0] })))
@@ -552,11 +585,23 @@ describe("the biped's pose, written three times", () => {
     ...[1.5, 2, 4, 4.5].map((beat) => ({ act: 1, beat })),
     // Things in hand (hands.ts): held, drawn, put away, thrown and struck with.
     ...HAND_CASES,
+    // A change of act at 2.6 s, eased in over ACT_FADE: before it at 0 (the old pose alone), 0.1 s
+    // into it at 2.7, long done at 11.4. A goalie into its guard, the fallen and the struck back to
+    // idle, a throw that ends a carry, a sitter onto a cart, and a tumbler landing walking.
+    ...[
+      [1, 17],
+      [16, 1],
+      [18, 1],
+      [3, 0],
+      [8, 21],
+      [20, 1],
+    ].map(([from, to]) => ({ act: to!, beat: -2.6, was: { act: from!, beat: -1.9, since: 2.6 }, stride: to === 1 ? 0.2 : 0, phase: 0.4 })),
   ]
 
   test('the interpreter reads the hook and the pose it rebuilds from', () => {
     expect(HOOK).toContain('ca[4 + k * 2]')
-    expect(POSE).toContain('if (what == 10)')
+    expect(HELPERS).toContain('if (what == 10)')
+    expect(POSE).toContain('actPose(int(was.x + 0.5)')
     expect(HELPERS).toContain('mat3 rotZ(float a)')
   })
 
@@ -612,7 +657,7 @@ describe("the biped's pose, written three times", () => {
             gait: { v: [1, g.phase, g.stride, 0] },
             arms: { v: [g.armR, g.armL, 0, 0] },
             act: { v: [g.act, g.beat, 0, g.hip] },
-            more: { v: [1, 0, 0, 0] },
+            ...rowOfFade(g),
             cloth: { v: [-1, 0, 0, 0] },
             hands: { v: [...(g.hands ?? [0, 0, 0, 0])] },
             reach: { v: [...(g.reach ?? REACH)] },
@@ -627,7 +672,7 @@ describe("the biped's pose, written three times", () => {
           }
           for (const [k, v] of Object.entries(values)) scope.declare(k, v)
           machine.run(parse(HELPERS), scope)
-          machine.run(parse(`vec3 pivot = aPivot; ${POSE}`), scope)
+          machine.run(parse(`vec3 pivot = aPivot; ${FADING}`), scope)
           for (const n of ['la', 'lb', 'sa', 'sb']) scope.declare(n, Array.from({ length: 6 }, () => ({ v: [0, 0, 0] })))
           scope.declare('lr', new Array<number>(6).fill(0))
           machine.run(parse(HEM_LEGS.replace(/vec3 la\[6\];\s*vec3 lb\[6\];\s*float lr\[6\];\s*vec3 sa\[6\];\s*vec3 sb\[6\];/, '')), scope)

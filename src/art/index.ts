@@ -89,7 +89,7 @@ export {
   type Role,
   type Template,
 } from './figure'
-export { actPoseOf, apply, frameOf, handAt, LIMB, limbsOf, mul, transpose, type ActPose, type Capsule, type Frame3, type Gait, type Limbs, type Mat3, type Vec3 } from './limbs'
+export { ACT_FADE, actPoseOf, apply, frameOf, handAt, LIMB, limbsOf, mul, transpose, type ActFade, type ActPose, type Capsule, type Frame3, type Gait, type Limbs, type Mat3, type Vec3 } from './limbs'
 export { COATS, groomPose, idlePose, PART, Rabbit, REST, type Coat, type RabbitOptions, type RabbitPose, type RabbitQuality } from './rabbit'
 export { assemble, ellipsoid, hinge, Rig, type Binding, type Piece } from './rig'
 export { field, gradient, shrinkWrap, type Field, type Prim, type V3, type WrapOptions } from './sdf'

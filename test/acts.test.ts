@@ -3,7 +3,7 @@ import { ACTS } from '../src/art/cast'
 import { SHUT_EYES_BIT } from '../src/art/face'
 import { BUILD, DETAILS, figurePieces, template, trianglesOf, type FigurePlan } from '../src/art/figure'
 import { HandClips, packHand, REACH } from '../src/art/hands'
-import { actPoseOf, frameOf, LIMB, limbsOf } from '../src/art/limbs'
+import { ACT_FADE, actPoseOf, frameOf, LIMB, limbsOf, type ActFade, type ActPose } from '../src/art/limbs'
 
 const HUMAN: FigurePlan = { ears: 'round' }
 
@@ -175,5 +175,40 @@ describe("a cart's act (Ensonya's cart race, 2026-12-17)", () => {
     const moved = (act: number) => Math.hypot(...fist(act, ready).map((v, i) => v - fist(act)[i]!))
     expect(moved(RIDE)).toBeGreaterThan(0.1)
     expect(moved(ACTS.indexOf('sit'))).toBeLessThan(0.001)
+  })
+})
+
+describe("a change of act eases in (Ensonya's sports match, 2026-12-17)", () => {
+  const pose = (act: number, beat: number, t: number, was: ActFade | null = null) =>
+    actPoseOf({ phase: 0, stride: 0, armR: 0, armL: 0, turn: 0, act, beat, hip: 0.86, was }, t)
+
+  test(`every pair of acts goes from the old pose to the new over ${ACT_FADE} s, each joint between the two`, () => {
+    const off: string[] = []
+    const T = 7.3
+    ACTS.forEach((_, from) =>
+      ACTS.forEach((__, to) => {
+        // The old act on its own clock (struck or fallen a second before), the new one from the change.
+        const was = { act: from, beat: 1 - T, since: T }
+        const old = pose(from, was.beat, T)
+        const label = `${ACTS[from]} to ${ACTS[to]}`
+        for (const [key, v] of Object.entries(pose(to, -T, T, was))) if (Math.abs(v - old[key as keyof ActPose]) > 1e-9) off.push(`${label} at 0: ${key}`)
+        for (const [key, v] of Object.entries(pose(to, -T, T + ACT_FADE, was))) {
+          if (Math.abs(v - pose(to, -T, T + ACT_FADE)[key as keyof ActPose]) > 1e-9) off.push(`${label} at the end: ${key}`)
+        }
+        // Halfway the clocks have moved on too, so the bounds are the two poses at that time.
+        const t = T + ACT_FADE / 2
+        const [a, b, mid] = [pose(from, was.beat, t), pose(to, -T, t), pose(to, -T, t, was)]
+        for (const key of Object.keys(mid) as (keyof ActPose)[]) {
+          if (mid[key] < Math.min(a[key], b[key]) - 1e-9 || mid[key] > Math.max(a[key], b[key]) + 1e-9) off.push(`${label} halfway: ${key}`)
+        }
+      }),
+    )
+    expect(off).toEqual([])
+  })
+
+  test('without a change the pose is the act alone, at any time after the last', () => {
+    const was = { act: ACTS.indexOf('fall'), beat: -3, since: 3 }
+    expect(pose(1, 0, 3 + ACT_FADE + 0.01, was)).toEqual(pose(1, 0, 3 + ACT_FADE + 0.01))
+    expect(pose(1, 0, 20, null)).toEqual(pose(1, 0, 20))
   })
 })

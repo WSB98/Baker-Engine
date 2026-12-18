@@ -308,6 +308,34 @@ Done is decided by these, not by judgment:
 
 ## Decisions log
 
+- **2026-12-17 (`art`: a change of act eases in; the cast's row is nine texels).** Ensonya's Sports
+  Ball session saw a change of act snap in one frame (a goalie into its guard, the fallen to idle, a
+  throw ending a carry) and proposed a crossfade in the cast. The owner's standing leave for animation
+  changes covers it (the entry below), relayed by Ensonya's lead, on the same terms: every consumer's
+  gates. The reference is `docs/modules/art.md`, after the act list. Decided:
+  - **The cast sees the change, not the game.** `Cast` keeps each actor's act as it writes the row
+    and, when it changes, the act before, that act's own beat (so a fallen figure rises from where it
+    lay) and the stage time. No game says anything; a held clock (`sync` without a `dt`) snaps.
+  - **A ninth texel, not a packed float.** Packing the old act and the time into the spare float lost
+    the act to the time's fraction and ran out of exact integers in about 1.5 hours; texel 4's `w`
+    holds the time as plain seconds and the ninth texel the act before and its beat.
+  - **The act chain is a function** (`actPose`, GLSL `inout` outputs), called a second time only
+    within `ACT_FADE` (0.25 s, smoothstep, every pair). Every number it sets mixes, the body's turn and
+    the hips' sink included; the walk, the hands and the hook come after the mix.
+  - **Changed:** the row is nine texels (eight); `Gait` may give `was` (`ActFade`), which
+    `limbsOf`, `actPoseOf` and `handAt` mix the same way; new `Cast.actFadeOf`, `ACT_FADE`. A
+    `Limbs` built by hand needs `sink` (the hips' drop, which `handAt` now takes off). Readers of
+    `uRows` by the texture's width are unaffected; Ensonya's are.
+  - **Cost:** 16 bytes a figure (Ensonya's street cast 112.4 to 126.4 KB on the desktop tier, 44.5 to
+    50.1 KB on the phone tier), one compare a vertex, the chain twice for a figure's vertices while it
+    fades. Frame time at Ensonya's Taer Torrek street band, two builds in the same minutes: within
+    run-to-run noise on both tiers, every figure forced mid-fade too. A figure that keeps its act draws
+    the same pixels as before.
+  - **Gates:** Baker's typecheck and tests (the shader interpreter holds the CPU copy equal mid-fade;
+    every pair of acts eases from one pose to the other, each joint between); Ensonya's typecheck,
+    tests and doc-check; Churn's typecheck and tests; Wave Dash's typecheck. Tests that timed out
+    under the machine's load passed alone.
+
 - **2026-12-17 (`art`: a gait by pace and a hands layer; the cast's row and pose changed).** The
   owner found Ensonya's fleeing sprint rough, the legs apart, and asked for adaptive animation, a
   spellbook as a thing at the belt, and `equip` that puts away only what it must. Their leave,
