@@ -1,6 +1,6 @@
-# render: Stage, InstancedLayer, picking, post, screen reflections, surfaces, level blending, strategy camera
+# render: Stage, InstancedLayer, picking, cutaway, post, screen reflections, surfaces, level blending, strategy camera
 
-`baker-engine/render` · browser, Three.js · `src/render/` · tests: `test/render.test.ts`, `test/post.test.ts`, `test/screen-reflections.test.ts`, `test/surfaces.test.ts`, `test/blend.test.ts`, `test/strategy-rig.test.ts` · dev pages: `dev/stage.html`, `dev/post.html`
+`baker-engine/render` · browser, Three.js · `src/render/` · tests: `test/render.test.ts`, `test/post.test.ts`, `test/screen-reflections.test.ts`, `test/surfaces.test.ts`, `test/blend.test.ts`, `test/strategy-rig.test.ts`, `test/cutaway.test.ts` · dev pages: `dev/stage.html`, `dev/post.html`
 
 The engine draws with Three.js `WebGLRenderer` and an orthographic camera. 3D and 2D are the same renderer: a three-quarter view (`ISO`) for 3D scenes, a fixed straight-down camera (`TOP`) for 2D, and, in M2, a pixel preset on top of `TOP` (integer-scaled virtual resolution, indexed sprites). There is deliberately no renderer abstraction over Canvas 2D: see ARCHITECTURE.md, "Locked decisions".
 
@@ -109,6 +109,40 @@ Shader contract: the layer always provides `uniform float uTime` and, in ring mo
 - `pickGround(ray, y = 0)`: where that ray meets the horizontal plane at height `y`, or null. Picking a floor is one plane test, not a raycast against every tile.
 
 For meshes, raycast the returned ray against them as usual (Churn's piece layer maps an instance id back to a piece).
+
+## Cutaway: a close camera among buildings
+
+`render/cutaway.ts`, added 2026-12-17 for Ensonya's street band. It answers two questions for a camera close among buildings: what to cut so the focus shows, and where the camera may stand.
+
+**What to cut.** It cuts like a section drawing of a house, not like a hole:
+
+- The cut covers a wedge in plan from the lens to the focus. The wedge is `width` either side at the focus and widens by `spread` per unit back toward the lens, as the view does.
+- Inside the wedge, anything built above the cut's height is discarded.
+- The cut's height is the lower of two things:
+  - the line from the lens to a figure's `head` at the focus, less `margin`;
+  - what a building keeps: only `floor` from the lens out to `kerb` of the way to the focus, then easing up to `storey` over the next fifth. What stands near the lens covers the bottom of the frame, in front of the ground the focus stands on, so only a kerb or the paving stays there. Ensonya uses `kerb` 0.75 and `spread` 1, so the whole frame is cleared to the kerb for three quarters of the way.
+- Toward the wedge's sides the height rises smoothly out of sight. As `strength` falls from 1 to 0, it rises the same way.
+
+So walls are sliced from the roofs down. Nothing is dithered or faded, nothing is sorted, and the edge moves smoothly with the camera.
+
+The functions:
+
+- `cutawayHeight(shape, eye, focus, strength, x, z)`: the height a built point at (x, z) may reach. It is Infinity outside the wedge, behind the focus, behind the lens, or at strength 0.
+- `isCutAway(...)`: the same test for a point.
+- `cutawayGlsl(shape)`: the shader version, with the shape's numbers baked in.
+  - `head` declares `uniform vec4 uCut` (the focus in xyz, the strength in w) and the test.
+  - `body` discards. It reads the material's `vWorld` varying and three's `cameraPosition`.
+
+A click tests the same thing the frame draws, so a click never lands on a wall that is not on screen. Draw people and anything held with a material that does not have the cut.
+
+**Where the camera may stand.** `clearBoom(focus, eye, inside, steps = 16)` treats the line from the focus out to the camera as a boom, like a third-person camera's spring arm. It returns how far out along that boom (0 at the focus, 1 at the camera) the camera can stand before it meets something that `inside(x, y, z)` reports.
+
+- The boom first leaves whatever the focus itself stands in, so a focus inside a house still gets its whole boom.
+- The caller snaps in to the result at once and eases back out.
+
+Ensonya feeds `inside` from its buildings' footprints and tops (`World.insideAt`).
+
+It replaced Ensonya's earlier cutaway. That one was a dithered cone round the line to the target, plus everything within 0.85 of the way from the lens. Its Bayer rim showed on walls as columns of dots, and it took whole facades that hid nothing.
 
 ## Post: the stylizing pass
 

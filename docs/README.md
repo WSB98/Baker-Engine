@@ -41,6 +41,7 @@ Dated snapshots: read for background and for what is left to extract; ARCHITECTU
 - **[research/churn-inventory.md](./research/churn-inventory.md):** every Churn module still to extract (host, server, scene, pieces, input, audio, tooling), with what each needs.
 - **[research/spellbox-inventory.md](./research/spellbox-inventory.md):** every Spellbox system, classified, with the battle core it could borrow and Spellbox's own tech-debt list.
 - **[research/world-systems.md](./research/world-systems.md):** living backdrops on a budget (2026-10-19): closed-form motion, crowds, paths, physics, cameras, ad screens and viewability, budgets.
+- **[research/2026-12-17-sports-framework.md](./research/2026-12-17-sports-framework.md):** turns, dice, a carried ball and a field in `play`, and a turn's ruling played back as motion (2026-12-17), for Ensonya's Sports Ball and any NPC that interacts by turns.
 - **[research/creature-craft.md](./research/creature-craft.md):** building cute characters in code (2026-10-19): SDF bodies, shape language, the Dutch rabbit, the hop cycle, Mii-simple crowds, outlines, and an agent's iteration workflow. The reference library for design tooling.
 
 ## Keeping these true

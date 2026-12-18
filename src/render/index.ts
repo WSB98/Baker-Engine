@@ -23,6 +23,7 @@ export {
   type RingSpec,
   type SyncSpec,
 } from './instanced-layer'
+export { clearBoom, cutawayGlsl, cutawayHeight, isCutAway, type CutawayShape } from './cutaway'
 export { LookRig, type LookOptions } from './look'
 export { offscreenRenderer, Painter, webglPainter, type Paintable } from './painter'
 export { pickGround, rayAt } from './picking'

@@ -159,6 +159,8 @@ src/
                          canvas blitted into textures of its own, no extra draw
     instanced-layer.ts   InstancedLayer: one draw call per family; sync and ring modes
     picking.ts           rayAt, pickGround
+    cutaway.ts           cutawayHeight, isCutAway, cutawayGlsl: cut what stands between a close camera and its focus
+                         as a section (no dither); clearBoom: a spring-arm boom kept out of buildings
     painter.ts           Painter, offscreenRenderer, webglPainter: one offscreen renderer for pictures in the UI, jobs queued
     look.ts              LookRig: a perspective look-around camera a Stage can render through (setLook)
     seat.ts              SeatRig: a perspective seat at a board (orbit, tilt, lean, eased), framed inside a UI's insets
@@ -198,6 +200,12 @@ src/
     strike.ts            strikeTargets: a reach strike's arc to one side, who it lands on and which way it pushes
     spawners.ts          Spawners: places that act now and then on whoever comes near (a crowd that throws)
     events.ts            EventStream: a ring of interaction events the sim writes and sound, dust and the HUD read
+    dice.ts              rollD20, check, contest, chanceOf, band: dice and checks from a game's rand, with exact odds
+    turns.ts             rollInitiative, Economy, Rounds: an order, a turn's action, bonus, reaction and movement
+    carry.ts             Carry, crossing: a thing held, loose or flying, and who can reach for it as it passes
+    field.ts             Field: zones by who may enter and whom they keep; moves stopped at their edge
+    utility.ts           decide, utilityOf: an NPC's choice by weighted considerations, a little seeded noise
+    beats.ts             Beats: a ruling decided at once, played back as a timeline of beats
   art/                   THREE.JS. Characters built in code.
     toon.ts              toonLook, toon(): the house toon surface and its ink outline, with GLSL hooks
     rig.ts               assemble, ellipsoid, Rig, hinge: many pieces, one geometry, posed by part
@@ -308,6 +316,22 @@ Done is decided by these, not by judgment:
 
 ## Decisions log
 
+- **2026-12-17 (`render/cutaway.ts`: a section cut and a camera boom; additions).** The owner asked
+  how Ensonya hides what stands in a close camera's view. Its street band cut a dithered hole: a cone
+  round the line to the target, plus everything within 0.85 of the way from the lens. The fixed Bayer
+  rim showed on walls as columns of dots, and the hole took whole facades that hid nothing. Panning
+  could also carry the camera through walls.
+  - **The cut.** The cut is now a height over the ground plan, inside a wedge from the lens to the
+    focus. It sits under the line to a figure's head, at most a storey near the focus and a kerb near
+    the lens, and rises smoothly at the wedge's sides and as its strength falls. So walls are sliced
+    from the roofs down, with no dither and nothing sorted.
+  - **Click and frame agree.** The same test runs in JavaScript (`cutawayHeight`, `isCutAway`) and in
+    GLSL (`cutawayGlsl`), so a click and the frame agree exactly.
+  - **The boom.** `clearBoom` is a spring-arm boom: from the focus out, it stops at the first building
+    after leaving the focus's own.
+  - **Scope.** Nothing Baker had changed: one new module and its exports in `render/index.ts`. Tests:
+    `test/cutaway.test.ts`. Docs: `docs/modules/render.md`.
+
 - **2026-12-17 (`art`: `rise`, act 22, a get-up of its own).** The Sports Ball session asked for a real
   get-up: a tackled player standing again is the most visible change in a match, and `fall` to `none`
   was only the 0.25 s crossfade. Approved by Ensonya's lead under the owner's standing leave for
@@ -371,6 +395,24 @@ Done is decided by these, not by judgment:
     every pair of acts eases from one pose to the other, each joint between); Ensonya's typecheck,
     tests and doc-check; Churn's typecheck and tests; Wave Dash's typecheck. Tests that timed out
     under the machine's load passed alone.
+
+- **2026-12-17 (`play`: turns, dice and a carried thing; additions).** For Ensonya RTS's Sports
+  Ball, its owner's campaign sport (a 5e encounter played as a match), built general so any NPC can
+  interact by turns the same way. The design is `docs/research/2026-12-17-sports-framework.md`; the
+  reference is `docs/modules/play.md`, "Turns, dice and the things a rule hands about". Six new files,
+  nothing Baker had changed: `dice.ts` (dice, checks, contests, exact odds, outcome bands), `turns.ts`
+  (initiative, the action economy, rounds), `carry.ts` (a thing held, loose or flying, and who can
+  reach for it along its flight), `field.ts` (zones by who may enter and whom they keep), `utility.ts`
+  (an NPC's weighted choice) and `beats.ts` (a ruling played back as a timeline). Decided:
+  - **Randomness comes in as `rand`,** not `kernel`'s RNG: `play` may not import `kernel`, and a
+    game's rules hand in a function over the RNG they hold, a mini game a `math` `stream`.
+  - **No action language.** A sport's action table (ranges, abilities, what a win does) stays a typed
+    row in the game, which composes the pieces itself: one user so far. It moves into Baker when a
+    second turn-based game wants the same rows.
+  - **Exact odds, not sampling,** for a bot: twenty faces and four hundred pairs are cheaper than a
+    simulation and the same every run.
+  - Tests: `test/play-turns.test.ts` (20 with the architecture test). Churn's and Wave Dash's gates
+    pass; neither imports `play`.
 
 - **2026-12-17 (`art`: a gait by pace and a hands layer; the cast's row and pose changed).** The
   owner found Ensonya's fleeing sprint rough, the legs apart, and asked for adaptive animation, a
