@@ -308,6 +308,42 @@ Done is decided by these, not by judgment:
 
 ## Decisions log
 
+- **2026-12-17 (`art`: `rise`, act 22, a get-up of its own).** The Sports Ball session asked for a real
+  get-up: a tackled player standing again is the most visible change in a match, and `fall` to `none`
+  was only the 0.25 s crossfade. Approved by Ensonya's lead under the owner's standing leave for
+  animation changes, on the crossfade's terms. Decided:
+  - **As a person gets up, worked from the hips over planted feet.** A first cut rocked the whole
+    body up about the feet, and the lead's review caught it mid-way as a stiff plank tilting up from
+    the heels. Now: knees drawn up, sitting up with the seat down and the hands beside it, the chest
+    over the knees, up over the feet into a crouch, standing. The branch places the hips on a path
+    seen from the feet and solves the rest: the turn about the feet (`lie`) is the hips' angle from
+    them, the sink brings the hips to them, the legs are a two-bone reach to the ankles (`JOINT.ankle`,
+    an addition, the 0.1 `frameOf` already used), and the bend at the hips holds the trunk at its own
+    angle against the turn. No new texel, no new uniform, one branch of the act chain.
+  - **The lead's own check, the seat on the ground while `lie` is past 45 degrees, cannot hold** once
+    the feet are planted under the turn's pivot: `lie` is then the hips' angle from the feet, and a
+    seat on the ground keeps it near 90 degrees until the hips rise. The test holds what it was for
+    instead: the seat on the ground while the trunk leans back past 45 degrees, the body's middle
+    within 30 cm of the feet once the seat is up (no plank), the feet planted within 3 cm, and no limb
+    under the ground.
+  - **It folds further than any act on the feet:** the knees to 2.31 rad and the hips (legs and bend)
+    to 2.63, where a body would curl its back too; the joint-range test gives `rise` those limits.
+  - **Ends as `none` exactly** from `RISE_SECONDS` (1.2 s, exported), so a game going on to `none` or
+    `idle` has nothing to ease; it starts flat on the back, and the change from `fall` eases the
+    fallen's variant arms and knees in.
+  - **Changed:** `ACTS` gains `rise` (appended; no index moved); `ActPose` gains `lie`, the CPU copy of
+    the shader's turn about the feet (`fall` and `rise`), held equal to it by the shader interpreter.
+    A hand-built `ActPose` needs it.
+  - **Tests:** the interpreter holds CPU and shader equal over `rise` at four points and `fall` to
+    `rise` and `rise` to `idle` mid-fade; the body check above, every 0.01 s; joints within range;
+    every pair of the 23 acts eases from one to the other.
+  - **Cost:** none measured. A held street view at Taer Torrek, two builds (the cast with and without
+    the branch), 200 frames each finished on the GPU, three runs, median: desktop 2.1 to 2.5 ms
+    without, 1.8 to 2.2 with, 1.9 to 2.0 with every figure forced mid-rise and mid-fade; phone 1.4 to
+    1.9 without, 1.3 to 2.3 with, 1.3 all rising. A figure not rising draws the same pixels.
+  - **Known:** in the deepest crouch a robe's hem splays to a point by the knees; the hem cloth's, not
+    the pose's, left for the cloth.
+
 - **2026-12-17 (`art`: a change of act eases in; the cast's row is nine texels).** Ensonya's Sports
   Ball session saw a change of act snap in one frame (a goalie into its guard, the fallen to idle, a
   throw ending a carry) and proposed a crossfade in the cast. The owner's standing leave for animation

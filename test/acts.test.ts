@@ -3,7 +3,7 @@ import { ACTS } from '../src/art/cast'
 import { SHUT_EYES_BIT } from '../src/art/face'
 import { BUILD, DETAILS, figurePieces, template, trianglesOf, type FigurePlan } from '../src/art/figure'
 import { HandClips, packHand, REACH } from '../src/art/hands'
-import { ACT_FADE, actPoseOf, frameOf, LIMB, limbsOf, type ActFade, type ActPose } from '../src/art/limbs'
+import { ACT_FADE, actPoseOf, frameOf, LIMB, limbsOf, RISE_SEAT, RISE_SECONDS, type ActFade, type ActPose } from '../src/art/limbs'
 
 const HUMAN: FigurePlan = { ears: 'round' }
 
@@ -54,7 +54,12 @@ describe("a battle's acts (Ensonya's step 6, 2026-12-15)", () => {
   test("every act keeps each joint within its range, over 12 s and from any beat", () => {
     // Radians, from what the acts before these use: an elbow never bends backward, a knee only folds,
     // as far as a right angle (a rider's, 2026-12-17) and a little past.
-    const RANGE = { raise: [-0.4, 2.7], elbow: [0, 2.6], turnIn: [-0.65, 0.6], bend: [-0.15, 0.4], lean: [-0.1, 0.1], knees: [0, 1.6], legs: [0, 1.8] } as const
+    const STANDING = { raise: [-0.4, 2.7], elbow: [0, 2.6], turnIn: [-0.65, 0.6], bend: [-0.15, 0.4], lean: [-0.1, 0.1], knees: [0, 1.6], legs: [0, 1.8] } as const
+    // Getting up from the ground (rise) folds further than any act on the feet: the knees to about
+    // 135 degrees, and the hips' fold (legs and bend together) to 2.7, where a body curls its back too
+    // and the cast bends at the hips alone.
+    const FOLDED = { ...STANDING, bend: [-0.15, 2.1], knees: [0, 2.4] } as const
+    const FOLD = [-0.15, 2.7] as const
     // Out-of-range values are gathered and checked once: an `expect` for each of half a million
     // samples took 2.4 s alone, over the 5 s timeout on a machine shared with other sessions' runs.
     const outside: string[] = []
@@ -66,6 +71,8 @@ describe("a battle's acts (Ensonya's step 6, 2026-12-15)", () => {
         for (let t = 0; t <= 12; t += 0.02) {
           const p = actPoseOf({ phase: 0, stride: 0, armR: 0, armL: 0, turn: 0, act, beat, hip: 0.86 }, t)
           const label = `${name} at ${t.toFixed(2)} s, beat ${beat}`
+          const RANGE = name === 'rise' ? FOLDED : STANDING
+          within(p.legs + p.bend, FOLD, `${label}: the hips' fold`)
           for (const v of [p.raiseR, p.raiseL]) within(v, RANGE.raise, `${label}: raise`)
           for (const v of [p.elbowR, p.elbowL]) within(v, RANGE.elbow, `${label}: elbow`)
           for (const v of [p.inR, p.inL]) within(v, RANGE.turnIn, `${label}: turn in`)
@@ -143,7 +150,7 @@ describe("a cart's act (Ensonya's cart race, 2026-12-17)", () => {
 
   test('ride is appended after tumble', () => {
     expect(RIDE).toBe(21)
-    expect(ACTS.slice(20)).toEqual(['tumble', 'ride'])
+    expect(ACTS.slice(20, 22)).toEqual(['tumble', 'ride'])
   })
 
   test('seated: the thighs level and forward, the knees at a right angle, the shins straight down', () => {
@@ -210,5 +217,61 @@ describe("a change of act eases in (Ensonya's sports match, 2026-12-17)", () => 
     const was = { act: ACTS.indexOf('fall'), beat: -3, since: 3 }
     expect(pose(1, 0, 3 + ACT_FADE + 0.01, was)).toEqual(pose(1, 0, 3 + ACT_FADE + 0.01))
     expect(pose(1, 0, 20, null)).toEqual(pose(1, 0, 20))
+  })
+})
+
+describe("getting up (Ensonya's sports match, 2026-12-17)", () => {
+  const RISE = ACTS.indexOf('rise')
+  const at = (act: number, t: number, armR = 0) => actPoseOf({ phase: 0, stride: 0, armR, armL: 0, turn: 0, act, beat: 0, hip: 0.86 }, t)
+
+  test('rise is appended after ride', () => {
+    expect(RISE).toBe(22)
+    expect(ACTS.slice(21)).toEqual(['ride', 'rise'])
+  })
+
+  test('it starts flat on the back, as the fallen lie, and ends as one standing, the arms free', () => {
+    const first = at(RISE, 0)
+    expect(first.lie).toBeCloseTo(Math.PI / 2, 6)
+    expect(at(ACTS.indexOf('fall'), 30).lie).toBeCloseTo(Math.PI / 2, 6)
+    for (const key of ['legs', 'knees', 'sink', 'bend', 'free'] as const) expect(first[key], key).toBeCloseTo(0, 6)
+    // From RISE_SECONDS on it is `none` exactly, so going on to it has nothing to ease.
+    for (const t of [RISE_SECONDS, RISE_SECONDS + 5]) {
+      const [rose, none] = [at(RISE, t, 0.3), at(0, t, 0.3)]
+      for (const key of Object.keys(none) as (keyof ActPose)[]) expect(rose[key], `${key} at ${t}`).toBeCloseTo(none[key], 9)
+    }
+  })
+
+  test('getting up as a person does: feet planted, the seat down while the trunk is back, the weight over the feet once it is up, nothing in the ground', () => {
+    const f = frameOf(BUILD)
+    const g = { phase: 0, stride: 0, armR: 0, armL: 0, turn: 0, act: RISE, beat: 0, hip: 0.86 }
+    const off: string[] = []
+    let planted: readonly [number, number] | null = null
+    for (let t = 0; t <= RISE_SECONDS + 0.001; t += 0.01) {
+      const { lie } = actPoseOf(g, t)
+      const limbs = limbsOf(g, f, t)
+      // As the shader places a point: the hips' sink, then over backward about the feet, lifted by the back's depth.
+      const world = (q: readonly number[]) =>
+        [Math.cos(lie) * (q[1]! - limbs.sink) + Math.sin(lie) * q[2]! + (RISE_SEAT * lie) / (Math.PI / 2), -Math.sin(lie) * (q[1]! - limbs.sink) + Math.cos(lie) * q[2]!] as const
+      const at = `${t.toFixed(2)} s`
+      limbs.capsules.forEach((c, i) => {
+        for (const q of [c.a, c.b]) if (world(q)[0] - c.radius < -0.03) off.push(`${at}: capsule ${i} ${(world(q)[0] - c.radius).toFixed(3)} m in the ground`)
+      })
+      const hips = world(limbs.capsules[LIMB.thighR]!.a)
+      const shoulders = world(limbs.capsules[LIMB.armR]!.a)
+      const feet = world(limbs.capsules[LIMB.shinR]!.b)
+      const trunk = Math.atan2(shoulders[0] - hips[0], shoulders[1] - hips[1])
+      const seat = hips[0] - RISE_SEAT
+      // Once drawn in (the first 0.3 of the way), the feet stay where they planted.
+      if (t >= 0.3 * RISE_SECONDS) {
+        planted ??= feet
+        if (Math.hypot(feet[0] - planted[0], feet[1] - planted[1]) > 0.03) off.push(`${at}: the feet moved ${Math.hypot(feet[0] - planted[0], feet[1] - planted[1]).toFixed(3)} m`)
+      }
+      // Lying or leaning back past 45 degrees, the seat is on the ground: no plank tipped up off it.
+      if (trunk > (3 * Math.PI) / 4 && seat > 0.04) off.push(`${at}: the trunk back ${((trunk * 180) / Math.PI).toFixed(0)} degrees, the seat ${seat.toFixed(3)} m up`)
+      // With the seat up, the body's middle (between hips and shoulders) is over the feet, within 30 cm.
+      const middle = (hips[1] + shoulders[1]) / 2
+      if (seat > 0.04 && Math.abs(middle - feet[1]) > 0.3) off.push(`${at}: the seat ${seat.toFixed(3)} m up, the weight ${(middle - feet[1]).toFixed(3)} m from the feet`)
+    }
+    expect(off).toEqual([])
   })
 })

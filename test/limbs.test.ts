@@ -557,6 +557,7 @@ function shaderLimbs(g: Gait, b: Build, time: number, act: number) {
   return {
     torso: T,
     sink: scope.get('sink') as number,
+    lie: scope.get('lie') as number,
     capsules: [0, 1, 2, 3, 4, 5, 6, 7].map((i) => ({
       a: (scope.get('ca') as Vec[])[i]!.v,
       b: (scope.get('cb') as Vec[])[i]!.v,
@@ -583,14 +584,19 @@ describe("the biped's pose, written three times", () => {
     // Standing idle at beats whose spells hold each gesture at these times: arms folded (1.5), a
     // hand to the chin (2), hands clasped (4), and arms folded then out at a spell's end (4.5).
     ...[1.5, 2, 4, 4.5].map((beat) => ({ act: 1, beat })),
+    // Getting up, at 2.7 s: 0.2, 0.5, 0.8 and 1.05 s into it (knees drawn, rocking over, crouched, standing).
+    ...[0.2, 0.5, 0.8, 1.05].map((into) => ({ act: 22, beat: into - 2.7 })),
     // Things in hand (hands.ts): held, drawn, put away, thrown and struck with.
     ...HAND_CASES,
     // A change of act at 2.6 s, eased in over ACT_FADE: before it at 0 (the old pose alone), 0.1 s
     // into it at 2.7, long done at 11.4. A goalie into its guard, the fallen and the struck back to
-    // idle, a throw that ends a carry, a sitter onto a cart, and a tumbler landing walking.
+    // idle, a throw that ends a carry, a sitter onto a cart, a tumbler landing walking, and the fallen
+    // getting up and going on standing.
     ...[
       [1, 17],
       [16, 1],
+      [16, 22],
+      [22, 1],
       [18, 1],
       [3, 0],
       [8, 21],
@@ -618,6 +624,8 @@ describe("the biped's pose, written three times", () => {
           for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) expect(gpu.torso.m[c * 3 + r]!, label).toBeCloseTo(cpu.torso[r * 3 + c]!, 5)
           // The act's sink, which `handAt` takes off as the shader does (the walk's drop is the same function).
           expect(actPoseOf(g, time).sink, label).toBeCloseTo(gpu.sink, 5)
+          // And its turn over backward about the feet (the fallen, one getting up), which comes after too.
+          expect(actPoseOf(g, time).lie, label).toBeCloseTo(gpu.lie, 5)
           // The hook's limbs are in the upper body's frame, as the cape is; limbsOf's in the figure's.
           const back = transpose(cpu.torso)
           const local = (p: readonly number[]): Vec3 => {

@@ -37,6 +37,12 @@ export interface Gait {
 /** How long a change of act takes to ease from the old pose to the new, seconds (`Cast` and the shader). */
 export const ACT_FADE = 0.25
 
+/** How long `rise` takes from lying on the back to standing, seconds: after it, a game may go on to `none` or `idle`. */
+export const RISE_SECONDS = 1.2
+
+/** How far the hips' joint is off the ground lying on the back (the back's depth): the shader's lift with `lie`, and the seat `rise` sits on, metres before the figure's scale. */
+export const RISE_SEAT = 0.14
+
 /** The act a figure had before its last change, that act's own beat, and when it changed (stage seconds). */
 export interface ActFade {
   readonly act: number
@@ -98,7 +104,7 @@ export function frameOf(b: Build): Frame3 {
     return out as Vec3
   }
   const knee = at(BONE.legR, 0, JOINT.knee, 0)[1]
-  const ankle = at(BONE.legR, 0, 0.1, 0)[1]
+  const ankle = at(BONE.legR, 0, JOINT.ankle, 0)[1]
   return {
     shoulder: [at(BONE.armR, -JOINT.shoulderX, JOINT.shoulder, 0), at(BONE.armL, JOINT.shoulderX, JOINT.shoulder, 0)],
     elbow: at(BONE.armR, 0, JOINT.elbow, 0)[1],
@@ -159,6 +165,8 @@ export interface ActPose {
   free: number
   /** How far the act lowers the hips (sitting, a crouch, the fallen, a rider), metres before the figure's scale: the shader's `sink`. */
   sink: number
+  /** The whole body's turn over backward about the feet, radians (the fallen, one getting up): the shader's `lie`, after the limbs and the sink. */
+  lie: number
 }
 
 const smoothstep = (a: number, b: number, v: number) => {
@@ -168,9 +176,44 @@ const smoothstep = (a: number, b: number, v: number) => {
 const fract = (v: number) => v - Math.floor(v)
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
 
+/**
+ * `rise`'s legs, hips and trunk from where the hips go, seen from the planted feet (`hip` the hips'
+ * height standing): the hips' path and the trunk's angle by the phases, the body's turn about the feet
+ * as the hips' angle from them (less the lift the turn brings), the sink that brings the hips to them,
+ * the legs as a two-bone reach from the hips to the feet, and the bend at the hips that holds the trunk
+ * at its own angle against the turn. The shader's branch, line for line.
+ */
+function riseLegs(hip: number, draw: number, sit: number, over: number, up: number, stand: number): Pick<ActPose, 'legs' | 'knees' | 'sink' | 'bend' | 'lie'> {
+  const H = hip
+  const seat = RISE_SEAT
+  const hy = seat + (0.6 * H - seat) * up + 0.4 * H * stand
+  const hz = H * (-1 + 0.28 * draw + 0.32 * over + 0.3 * up + 0.1 * stand)
+  const trunk = Math.PI - (Math.PI / 2 - 0.3) * sit - 0.6 * over + 0.3 * stand
+  const right = Math.PI / 2
+  let l = right
+  for (let i = 0; i < 4; i++) l = Math.min(right, Math.max(0, Math.atan2(Math.max(hy - (seat * l) / right, 1e-9), hz) - right))
+  const lifted = (seat * l) / right
+  const d = Math.hypot(hy - lifted, hz)
+  // The ankle: lying, along the ground from the turn's pivot; drawn in, planted over it.
+  const a = H * (JOINT.ankle / JOINT.hip)
+  const ankle = [mix(seat, a, draw) - lifted, mix(-a, 0, draw)] as const
+  const v = [Math.cos(l) * ankle[0] - Math.sin(l) * ankle[1] - d, Math.sin(l) * ankle[0] + Math.cos(l) * ankle[1]] as const
+  const thigh = H * (1 - JOINT.knee / JOINT.hip)
+  const shin = H - thigh - a
+  const D = Math.min(H - a, Math.hypot(v[0], v[1]))
+  const clamp1 = (x: number) => Math.min(1, Math.max(-1, x))
+  return {
+    knees: Math.acos(clamp1((D * D - thigh * thigh - shin * shin) / (2 * thigh * shin))),
+    legs: Math.max(0, Math.atan2(v[0], v[1]) + Math.acos(clamp1((thigh * thigh + D * D - shin * shin) / (2 * thigh * D))) + right),
+    sink: H - d,
+    bend: right + l - trunk,
+    lie: l,
+  }
+}
+
 /** The shader's act branches, as far as the arms, the body's bend and the legs go. */
 function actPose(g: Gait, time: number): ActPose {
-  const p: ActPose = { raiseR: g.armR, raiseL: g.armL, inR: 0, inL: 0, elbowR: 0, elbowL: 0, bend: 0, lean: 0, legs: 0, knees: 0, free: 1, sink: 0 }
+  const p: ActPose = { raiseR: g.armR, raiseL: g.armL, inR: 0, inL: 0, elbowR: 0, elbowL: 0, bend: 0, lean: 0, legs: 0, knees: 0, free: 1, sink: 0, lie: 0 }
   const b = time + g.beat
   const what = Math.round(g.act)
   if (what === 0) {
@@ -288,7 +331,7 @@ function actPose(g: Gait, time: number): ActPose {
       knees: 1.2 * crumple + (0.15 + 0.7 * up) * down, legs: 0.35 * up * down, sink: 0.3 * crumple, bend: 0.25 * crumple - 0.12 * struck,
       raiseR: arm + down * mix(0.05, 2.7, outR), elbowR: 0.3 + down * mix(-0.3, 0.14, outR), inR: down * mix(0.1, -0.45, outR),
       raiseL: arm + down * mix(2.7, 0.05, outR), elbowL: 0.3 + down * mix(0.14, -0.3, outR), inL: down * mix(-0.45, 0.1, outR),
-      free: 0,
+      free: 0, lie: (Math.PI / 2) * smoothstep(0.15, 0.85, k),
     })
   } else if (what === 17 || what === 18) {
     const r = 0.85 + 0.3 * fract(g.beat * 0.618)
@@ -323,6 +366,22 @@ function actPose(g: Gait, time: number): ActPose {
   } else if (what === 21) {
     // Seated: the hips' sink to the knees' height comes after the limbs, as in the shader; the arms free.
     Object.assign(p, { legs: Math.PI / 2, knees: Math.PI / 2, sink: g.hip * (1 - JOINT.knee / JOINT.hip), bend: -0.04 })
+  } else if (what === 22) {
+    // Getting up as a person does, worked from where the hips go seen from the planted feet: the
+    // shader's branch, line for line (the turn about the feet and the hips' sink come after the limbs).
+    const k = Math.min(1, Math.max(0, b / RISE_SECONDS))
+    const [draw, sit, over] = [smoothstep(0, 0.3, k), smoothstep(0.12, 0.45, k), smoothstep(0.4, 0.68, k)]
+    const [up, stand] = [smoothstep(0.55, 0.86, k), smoothstep(0.76, 1, k)]
+    if (k < 1) Object.assign(p, riseLegs(g.hip, draw, sit, over, up, stand))
+    // The hands push beside the seat as the trunk comes up, then reach forward as it comes over.
+    const push = sit * (1 - over)
+    const reach = over * (1 - stand)
+    const arm = reach - 0.3 * push
+    // Standing, the arms come to `none`'s: as the game holds them, bent as they are raised.
+    const raiseR = mix(arm, p.raiseR, stand)
+    const raiseL = mix(arm, p.raiseL, stand)
+    const bent = (raise: number) => mix(0.3 * reach + 0.15 * push, 0.95 * smoothstep(0, 0.4, raise) * (1 - smoothstep(0.6, 1.2, raise)), stand)
+    Object.assign(p, { raiseR, elbowR: bent(raiseR), inR: -0.25 * push, raiseL, elbowL: bent(raiseL), inL: -0.25 * push, free: stand })
   }
   return p
 }

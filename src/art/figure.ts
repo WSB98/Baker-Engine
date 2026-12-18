@@ -42,9 +42,10 @@ export type Colours = Readonly<Record<Role, Rgb>>
 
 /**
  * Joints of the reference body, metres: where its limbs turn and how it is proportioned. `knee` and
- * `elbow` are the heights a leg and an arm bend at (`FigurePiece.bend`), at the narrow ring of each.
+ * `elbow` are the heights a leg and an arm bend at (`FigurePiece.bend`), at the narrow ring of each;
+ * `ankle` is where a shin ends (`frameOf`, and the feet `rise` plants).
  */
-export const JOINT = { hip: 0.86, hipX: 0.095, shoulder: 1.38, shoulderX: 0.2, neck: 1.45, head: 1.585, knee: 0.48, elbow: 1.15 } as const
+export const JOINT = { hip: 0.86, hipX: 0.095, shoulder: 1.38, shoulderX: 0.2, neck: 1.45, head: 1.585, knee: 0.48, elbow: 1.15, ankle: 0.1 } as const
 /**
  * Half the height a limb bends over about its knee or elbow, metres: a vertex this far below the
  * joint turns with the shin or forearm, one this far above stays with the thigh or upper arm, and

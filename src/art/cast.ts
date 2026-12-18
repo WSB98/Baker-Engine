@@ -2,7 +2,7 @@ import { BatchedMesh, Color, DataTexture, FloatType, RGBAFormat, type BufferGeom
 import { DETAILS, HAND, ITEM_SHOW, JOINT, type Detail } from './figure'
 import { GAIT, GAIT_GLSL } from './gait'
 import { HandClips, HANDS_GLSL, REACH } from './hands'
-import { ACT_FADE, type ActFade } from './limbs'
+import { ACT_FADE, RISE_SEAT, RISE_SECONDS, type ActFade } from './limbs'
 import { toon, type Hook, type ToonLook } from './toon'
 
 /**
@@ -127,10 +127,15 @@ export type Frame = 'biped' | 'dragon'
  *   at the knees' height and the feet on the figure's ground (a game sets `y` to the footboard or
  *   floor under the seat); the arms are left free, so the hands (`hands.ts`) hold, draw, throw and
  *   strike from the seat.
+ * - `rise`: getting up from lying on the back, over `RISE_SECONDS` from `uTime + beat` = 0: the knees
+ *   drawn up and the feet planted, sitting up with the hands beside the seat, the chest brought
+ *   over the knees, up into a crouch over the feet, then standing, and holding it with the arms
+ *   free. A game sets `beat` to minus the clock as the figure starts up, after `fall` (the change
+ *   eases in, `ACT_FADE`), and may go on to `none` or `idle` once it stands.
  *
  * Appended only: a game stores these indices (`Actor.act`), so a new act goes on the end.
  */
-export const ACTS = ['none', 'idle', 'hammer', 'carry', 'pray', 'read', 'hoe', 'look', 'sit', 'lean', 'talk', 'scratch', 'sneeze', 'thrust', 'shoot', 'cast', 'fall', 'guard', 'reel', 'juggle', 'tumble', 'ride'] as const
+export const ACTS = ['none', 'idle', 'hammer', 'carry', 'pray', 'read', 'hoe', 'look', 'sit', 'lean', 'talk', 'scratch', 'sneeze', 'thrust', 'shoot', 'cast', 'fall', 'guard', 'reel', 'juggle', 'tumble', 'ride', 'rise'] as const
 export type Act = (typeof ACTS)[number]
 
 const ROWS = 9
@@ -481,6 +486,43 @@ const ACT_CHAIN = /* glsl */ `
       // on a chair; the legs scale alike above and below the knee, so this holds for every build. The
       // arms stay free for the hands (hands.ts) and what they hold; a slow look about.
       legs = 1.5707963; knees = 1.5707963; sink = act.w * ${(1 - JOINT.knee / JOINT.hip).toFixed(5)}; bend = -0.04; nod = 0.05; yaw += 0.3 * about;
+    } else if (what == 22) {
+      // Getting up from lying on the back (b = 0) over RISE_SECONDS, as a person does: the knees drawn
+      // up, the feet sliding in and planting; sitting up, the trunk curling up about the hips while
+      // the seat stays down and the hands push beside it; the chest brought forward over the knees,
+      // the seat sliding nearer the feet; the hips up and over the feet into a crouch only as the
+      // weight comes onto them; standing. Worked from where the hips go, seen from the planted feet
+      // (in hips' heights, the seat at the back's depth, the lift lie brings): the body's turn about
+      // the feet is the hips' angle from them, the sink what brings the hips to them, the legs a
+      // two-bone reach from the hips to the feet, and the bend at the hips what holds the trunk at
+      // its own angle against the turn.
+      float k = clamp(b / ${RISE_SECONDS.toFixed(2)}, 0.0, 1.0);
+      float draw = smoothstep(0.0, 0.3, k), sit = smoothstep(0.12, 0.45, k), over = smoothstep(0.4, 0.68, k);
+      float up = smoothstep(0.55, 0.86, k), stand = smoothstep(0.76, 1.0, k);
+      if (k < 1.0) {
+        float H = act.w, seat = ${RISE_SEAT.toFixed(2)};
+        vec2 hip = vec2(seat + (0.6 * H - seat) * up + 0.4 * H * stand, H * (-1.0 + 0.28 * draw + 0.32 * over + 0.3 * up + 0.1 * stand));
+        float trunk = 3.1415927 - 1.2707963 * sit - 0.6 * over + 0.3 * stand;
+        float l = 1.5707963;
+        for (int i = 0; i < 4; i++) l = clamp(atan(max(hip.x - seat * l / 1.5707963, 1e-9), hip.y) - 1.5707963, 0.0, 1.5707963);
+        // The ankle: lying, along the ground from the turn's pivot; drawn in, planted over it.
+        float lifted = seat * l / 1.5707963, d = length(vec2(hip.x - lifted, hip.y)), a = H * ${(JOINT.ankle / JOINT.hip).toFixed(5)};
+        vec2 ankle = mix(vec2(seat, -a), vec2(a, 0.0), draw) - vec2(lifted, 0.0);
+        vec2 v = vec2(cos(l) * ankle.x - sin(l) * ankle.y - d, sin(l) * ankle.x + cos(l) * ankle.y);
+        float thigh = H * ${(1 - JOINT.knee / JOINT.hip).toFixed(5)}, shin = H - thigh - a, D = min(H - a, length(v));
+        knees = acos(clamp((D * D - thigh * thigh - shin * shin) / (2.0 * thigh * shin), -1.0, 1.0));
+        legs = max(0.0, atan(v.x, v.y) + acos(clamp((thigh * thigh + D * D - shin * shin) / (2.0 * thigh * D), -1.0, 1.0)) + 1.5707963);
+        sink = H - d; bend = 1.5707963 + l - trunk; lie = l;
+      }
+      // The hands push beside the seat as the trunk comes up, then reach forward as it comes over.
+      float push = sit * (1.0 - over), reach = over * (1.0 - stand);
+      nod = 0.15 * reach;
+      // Standing, the arms come to none's: as the game holds them, bent as they are raised.
+      raiseR = mix(1.0 * reach - 0.3 * push, raiseR, stand); inR = -0.25 * push;
+      raiseL = mix(1.0 * reach - 0.3 * push, raiseL, stand); inL = -0.25 * push;
+      elbowR = mix(0.3 * reach + 0.15 * push, 0.95 * smoothstep(0.0, 0.4, raiseR) * (1.0 - smoothstep(0.6, 1.2, raiseR)), stand);
+      elbowL = mix(0.3 * reach + 0.15 * push, 0.95 * smoothstep(0.0, 0.4, raiseL) * (1.0 - smoothstep(0.6, 1.2, raiseL)), stand);
+      free = stand;
     }`
 
 /**
@@ -601,7 +643,7 @@ const poseRest = (hook: string) => /* glsl */ `
     mat3 L = rotX(-lie);
     p = L * p;
     n = L * n;
-    p.y += 0.14 * lie / 1.5707963;
+    p.y += ${RISE_SEAT.toFixed(2)} * lie / 1.5707963;
   }
   if (spin != 0.0 || flip != 0.0 || slide != 0.0) {
     // Hands raised reach about 2.35 hips' heights up: turned about half that, they meet the ground
