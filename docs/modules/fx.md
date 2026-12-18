@@ -54,11 +54,14 @@ const lights = new DistantLights({
   handover: [38, 46],             // the geometry's own glow takes over inside this
   flicker: [0.12, 0.18, 0.12, 0.1],
   switching: SWITCHING,           // optional: lights lit or dark by their seeds
+  fading: FADING,                 // optional: each change a fade of the light's own length
+  sleeping: [4],                  // optional, with fading: kinds that go to bed with their house
   close: { reach: 0.06, max: 96, gain: 0.15, glow: 0.35 },  // optional: a glow round each up close
 })
 lights.setLights(still)           // LightPoint[]: at load, or when lights are added
 stage.scene.add(lights.mesh)
-lights.setKinds(levels, shares)   // each frame: a level and a share lit per kind
+lights.setKinds(levels, shares, rates)  // each frame: a level, a share lit and its rate per kind
+lights.setAwake(awake, awakeRate) // each frame, with sleeping: the share of houses up
 lights.setMoving(lanterns)        // each frame while anything moves
 ```
 
@@ -66,6 +69,7 @@ lights.setMoving(lanterns)        // each frame while anything moves
 - **Size.** A point is its light's own size projected times `halo`, never under `min` pixels (grown by the light it carries to the power `growth`) nor over `max`, and never over the GPU's largest point. A soft core, mixed toward a halo as the point grows.
 - **Kinds.** Up to eight (`KINDS`), each scaled by one level and given one share lit, both set by the game (Ensonya: a lamp, a window, a street lamp, a lantern; about half the windows lit at night). When no kind has both a level and a share above 0, the mesh hides: no draw call by day.
 - **Switching.** With `switching` set, a light with a `seed` is lit or dark by `lightOn` (below) for its kind's share, in the vertex stage; a merged point, lit by the share lit among up to six of its lights. Without it every light is lit.
+- **Fading and sleeping** (added 2026-12-17, both optional). With `fading` set, each light fades by `lightLevel` (below) instead, and `setKinds(levels, shares, rates)` takes how fast each share moves, a second, so the lights a moving share passes fade rather than snap; a kind whose share has fallen to 0 still draws while its rate is falling. `sleeping` lists kinds whose lights also go to bed with their house (`lightAwake`, seeds from `houseSeedAt`) by the share of houses up that `setAwake(share, rate)` sets, a merged point's mean lit by that share too; it needs `fading`. Set neither and the shaders and uniforms are exactly as before they came (a hash test in `test/fx.test.ts`).
 - **Hand-over.** A light marked `standIn` stands for glow the game's geometry already draws up close. Inside the `handover` distances it fades out, or with `close` set it becomes a glow round that geometry: brightest at the glass's edge, reaching `reach` world units past it, `glow` of that over the glass, at most `max` CSS pixels, `gain` bright (linear light, encoded for the screen before it is added, so small numbers go far), and fainter for glass wider than `reach`. Lights with no geometry of their own show at every distance.
 - **Hidden where it should be.** Depth tested, not written; pulled toward the camera by `pull` of its distance, so a light is not hidden by the wall it is on. A light with a `facing` fades as that face turns away; merged points shine every way.
 - **Moving lights** are a tail of `moving` points after the still ones, written by `setMoving` with an update range, so a frame uploads only them.
@@ -90,6 +94,26 @@ material.vertexShader = switchGlsl(SWITCHING) + ...         // the same function
 - **Crackle.** `lightCrackle` is two slow waves and a jitter twelve times a second, from -1 to 1 with a mean near 0, by the seed.
 - **Copies.** `lightSeedAt` makes a seed the copy's own from where it stands (to an eighth of a unit), so one model drawn many times does not switch in step.
 - **Why whole numbers.** Each die is a cube modulo 251, every sum below 2^24, where a GPU's 32-bit floats and JavaScript's doubles are both exact: the glass a shader lights and the light a game throws on the street agree. Checked in Ensonya on a desktop GPU: 16,384 lights at five moments, light for light.
+
+### Fading lights and sleeping houses
+
+The same file, added 2026-12-17 for Ensonya's night: its owner asked for every light to fade in and out at its own pace, so that at scale each house reads as lived in, and for houses to go dark through the night. Nothing is kept per light: each sum reads the light's seed, the stage's clock and a share, so a game's glass, its points and any light it throws agree, as switching does.
+
+```ts
+const seed = houseSeedAt(lightSeed(part), house.x, house.z)        // first die the house's, second the light's
+const { share: awake, perHour } = shareByHour(AWAKE, hour)          // a game's curve: how many are up
+const lit = lightLevel(seed, 0.5, windowsRate, time, SWITCHING, FADING)  // 0 to 1, fading
+  * lightAwake(seed, awake, perHour * hoursPerSecond, FADING)       // 0 to 1: its house gone to bed
+material.vertexShader = switchGlsl(SWITCHING) + fadeGlsl(SWITCHING, FADING) + ...
+```
+
+- **Fades.** `lightLevel` is `lightOn` with each change a fade of the light's own length in place of the sputter: `fadeIn` and `fadeOut` in `Fading` give each light its own seconds between their two ends (`FADING`: 0.5 to 3 on, 1 to 6 off). Settled, the same lights are lit at the same times as `lightOn`'s. Both lengths must stay under the shortest period, or the next change cuts a fade short.
+- **A share that moves.** `rate` is how fast the share moves, a second (a game's share of windows lit falling through the night). A light the moving share passes has been passing for `(share - die) / rate` seconds, so it is part way through its fade: no light snaps as the share drifts, and nothing is remembered between frames. A share held still (`rate` 0) switches at once, as `lightOn` does.
+- **Houses.** `houseSeedAt` is `lightSeedAt` with the seed's first die taken from where the house stands alone, so every light in one house shares it (`houseDice`) and the second die stays the light's own. Pass the house's place, not the light's.
+- **Going to bed.** `lightAwake(seed, awake, rate)` is 1 while `awake` (the share of houses up) is above the house's die and 0 after. As the share falls, houses go dark one by one and stay dark; each room takes its turn up to `spread` of the share either side of its house's (0.05), so the rooms go out one after another, each over its own fade-out. Rising, the same in reverse with the fade-in. The last houses to bed are the first up: one die serves both, as no one sees it.
+- **By the hour.** `shareByHour(points, hour)` reads a share off hours and shares joined in straight lines round midnight, with its slope per hour: the curve and its rate for `lightAwake`.
+- **Cost.** A fading light rolls two to three more dice than a switching one, and a sleeping one three more: about 30 more shader operations a light, in the vertex stage only.
+- **The points too.** `DistantLights` takes the same `fading` and `sleeping` (above), so its points and the glass they stand for fade and go to bed together.
 
 ## Spell effects
 

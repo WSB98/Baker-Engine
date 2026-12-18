@@ -89,6 +89,30 @@ Ensonya draws its board, roads, layered stone, shore and snow through `material`
 here. Not here yet: geomorphing across the skirts of tiles two levels apart (the ranges keep
 neighbours within a level), and building tiles in a worker.
 
+## Materials and building kits
+
+`materials.ts` and `kits.ts` (2026-12-17, from Ensonya RTS's cog, `kit/cog.ts`, which is now built from them): what a wooden ship (a boat, a barge, a cart's bed) is made of and the parts it is built from, drawn into an `art` `Solid`.
+
+```ts
+const p = { deck: paint(MATERIALS.deck), rope: paint(MATERIALS.rope), iron: paint(MATERIALS.iron) }
+const hull = new Hull(lines)                       // HullLines: half length, sheer, keel, beam, profile, bulwark
+hull.plank(out, stations(19), rows, strakes, transom)
+hull.deck(out, ts, p.deck, { inside, rail })
+hull.wale(out, ts, 4.5, wale, 0.0045, [-0.5, 0, 0.5])
+hull.castle(out, -1, -0.64, 0.065, 0.95, walls, rail)
+shrouds(out, masthead, feet, p.rope, { ratlines: [0.2, 0.4], chainPlate: p.iron })
+cask(out, foot, wood, hoop); anchor(out, top, p.iron, stock); lantern(out, at, glass, { paint, length })
+```
+
+- **Materials.** A `BuildMaterial` is an Oklch colour and a `render` surface (planks, timber, none), `across` for timber lying level. `paint` makes it ready for a vertex: linear RGB and the surface code. `tinted` keeps the surface in another colour. `MATERIALS` holds a wooden ship's: tar, strakes, wale, topside, deck, spar, rope, iron, cask, crate, glass, low in chroma; a game wanting other colours keeps its own table.
+- **Hull planking.** `Hull` lofts a hull from its lines: `at(t, k, s)` is a point at station `t` (-1 stern to 1 bow), profile row `k` (fractional between rows), side `s`. `plank` sheets the stations over the chosen rows, each strake its own colour, and closes the stern with a transom; `keel`, `deck` (with the bulwark's inside and rail cap), `wale` (with the deck beams' ends through the hull), `castle` (with a rail on posts) and `rudder` are built along it. `stations(n)` packs stations toward the ends, where a hull curves most.
+- **Rigging.** `rope` is a three-sided rod; `shrouds` runs from a masthead to each foot, with ratline rungs between neighbouring shrouds at given shares of the way up and a chain plate outside each foot.
+- **Deck fittings.** `cask` (two hoops), `crate`, `hatch`, `anchor` (catted: its shank down, its stock across, its arms up), `lantern` (its glass, on a post if given). A game marks glass that glows in its own way before painting it in.
+- **Sizes.** World units; each default is the cog's, 0.78 units long (about 14 m). A bigger ship passes its own sizes.
+- **Levels of detail** are the caller's: a far level calls fewer kits with fewer stations and rows.
+- **Tests.** `test/kits.test.ts`: materials paint to their codes; the hull runs keel to sheer and fractional rows interpolate; a planked cog's faces agree with their normals and look outward (but a sliver at the stem, where sections close to a line); the deck lies inside the bulwark; ratlines and chain plates count right; fittings face out.
+- **Not yet.** Ship-specific parts only; a cart's or a building's kits would join here when a game builds one from them.
+
 ## Measured (2026-10-19, `dev/park.html`, mid quality)
 
 33 draw calls and 93k triangles for the whole park, ink included (low quality drops ink: about half of both). In look-around from the board, the edge billboards (14 x 7 at 44 units) cover 2.2-2.5% of a 1280 x 760 screen; at the first size tried (10 x 5 at 47) they managed 1%, under the bar. Rooftop boards across the skyline cover about 0.4%: scenery, not inventory.

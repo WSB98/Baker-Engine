@@ -187,6 +187,23 @@ cover.uniforms.uCoverSnow.value = snowDepth   // world units
 - **In the shader.** The hook places and sizes each piece from four per-instance vectors, turns it, and thins the pieces from `reach` in: each has a rank and shrinks away as the share kept, falling with distance, passes it. Plants sway with `uCoverWind` (x and z where it blows, strength 0 to 1), its gusts the shared field (`GUST_GLSL`, read in metres through `uCoverMetre`, the options' `metre`), and shrink under `uCoverSnow`; a flower's head goes under any snow. A tuft is lit with a mostly upright normal, like the ground it grows from; stones by their faces. The material must carry `uTime` (a toon material does) and draw both sides.
 - **Cost.** A tuft is its blades plus 4 head triangles (6 blades: 10), a stone 15. Ensonya's desktop cover is 13,304 tufts and 1,592 stones, 183,528 triangles, 0.3 ms of a frame; its phone cover 13,036 triangles (its `docs/ARCHITECTURE.md`, Budgets).
 
+## Solid
+
+`Solid` (`solid.ts`, 2026-12-17, from Ensonya RTS's `kit/solid.ts`): triangles gathered straight into one non-indexed geometry, for things built in code from a few parts. The building kits (`world/kits.ts`, see `world.md`) draw into one.
+
+```ts
+const out = new Solid()
+out.box(foot, [w, h, d], rgb, surfaceCode('planks', true), yaw)   // standing on its foot
+out.rod(a, b, r0, r1, sides, rgb, surface, true)                  // capped
+out.sheet(grid, (row, col) => rgb, surface, 1)                    // smooth normals from neighbours
+const geometry = out.geometry()
+```
+
+- **Attributes.** `position`, `normal`, `color` (linear RGB, or whatever the material reads there), `aSurface` (a `render` `surfaceCode`, 0 for none) and `aWind` (two floats per vertex, a vertex's `sway` then `wind`, for a material that bends or flutters). A material that wants fewer leaves the rest unread.
+- **Facing.** `face` and `quad` turn a flat face away from a point inside, one normal for its corners; `tri` takes the winding as given; a sliver under 1e-10 in area is left out. Only front faces are expected to be drawn.
+- **`vec`.** The few vector sums a builder needs on `V3` triples: `sub`, `cross`, `dot`, `unit`, `neg`, `lerp`.
+- **Tests.** `test/kits.test.ts`: a box's and a capped rod's every face agrees with its normal.
+
 ## Known gaps
 
 - Ground cover takes one colour per piece from the site; a game whose ground is painted by other means (a place's stamped earth) must fold that into the colour it reports, or the tufts can differ from the ground under them.

@@ -3,4 +3,4 @@ export { FIELD_GLSL, PaintedField, relaxStep, windowAt, type FieldOptions, type 
 export { LENS_DEPTHS, LensLayer, lensShift, type LensKind } from './lens'
 export { DistantLights, KINDS, levelShare, lightLevels, mergeLights, type DistantLightsOptions, type Leveled, type LightPoint } from './lights'
 export { ELEMENTS, LOOKS, SHAPES, SpellEffects, type Element, type ElementLook, type Flash, type Shape, type Spell, type SpellEffectsOptions } from './spells'
-export { lightCrackle, lightDice, lightOn, lightSeed, lightSeedAt, SEEDS, switchGlsl, SWITCHING, type Switching } from './switching'
+export { fadeGlsl, FADING, houseDice, houseSeedAt, lightAwake, lightCrackle, lightDice, lightLevel, lightOn, lightSeed, lightSeedAt, SEEDS, shareByHour, switchGlsl, SWITCHING, type Fading, type Switching } from './switching'

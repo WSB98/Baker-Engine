@@ -93,4 +93,5 @@ export { ACT_FADE, actPoseOf, apply, frameOf, handAt, LIMB, limbsOf, mul, RISE_S
 export { COATS, groomPose, idlePose, PART, Rabbit, REST, type Coat, type RabbitOptions, type RabbitPose, type RabbitQuality } from './rabbit'
 export { assemble, ellipsoid, hinge, Rig, type Binding, type Piece } from './rig'
 export { field, gradient, shrinkWrap, type Field, type Prim, type V3, type WrapOptions } from './sdf'
+export { Solid, vec, type SolidVertex } from './solid'
 export { toon, toonLook, type Hook, type ToonLook, type ToonOptions } from './toon'

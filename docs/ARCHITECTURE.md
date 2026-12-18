@@ -316,6 +316,34 @@ Done is decided by these, not by judgment:
 
 ## Decisions log
 
+- **2026-12-17 (`fx`: fading lights and sleeping houses; additions).** Ensonya RTS's owner asked for
+  lights that fade in and out at their own pace rather than snap, and for a town's homes to go dark
+  through the night, at no real cost in frame time.
+  - **Additions to `fx/switching.ts`, the same in TypeScript and GLSL.** `lightLevel` is `lightOn`
+    with each change a fade of the light's own length (`Fading`, `FADING`: in over 0.5 to 3 s, out
+    over 1 to 6 s); a share that moves fades the lights it passes, from its rate, with no state kept.
+    `houseSeedAt` and `houseDice` give a seed whose first die is its house's. `lightAwake` puts a
+    house to bed when the share of houses up falls below its die, its rooms one after another.
+    `shareByHour` is a curve by the hour round midnight, with its slope. `fadeGlsl` carries the same
+    sums for a shader.
+  - **On the existing `DistantLights`: optional `fading` and `sleeping`, `setKinds`' optional
+    `rates`, and `setAwake(share, rate)`.** They let the points fade and sleep as the glass they
+    stand for does. Passed by Ensonya's lead as an addition, with no owner ruling, because they are
+    off by default and every current caller is unchanged. A test holds that: with neither option set,
+    the sha-256 of the vertex shader (plain and with a game's dimming) and the fragment shader, and
+    the uniform names, equal those recorded before the change. `sleeping` without `fading` throws.
+  - **Cost.** Measured in Ensonya at Taer Torrek at midnight (RTX 3080, 1280 by 800), the same page
+    with the shaders swapped against the old switching, alternating: no difference above the noise
+    (strategic 4.4 against 4.2 ms a frame, street 7.27 against 7.33; GPU timer medians 1.0 against
+    2.2 ms and 3.05 against 3.17). Draw calls unchanged. About 30 more shader operations on each
+    glowing vertex and point.
+  - **Scope and gates.** Additions to `fx/switching.ts` and `fx/index.ts`; the options above on
+    `fx/lights.ts`. 8 new tests in `test/fx.test.ts` (21 in the file). Docs:
+    `docs/modules/fx.md`. Gates on the shared tree: Baker's typecheck clean and 593 of 594 tests (the
+    icons tool test timed out under load, 10 of 10 alone); Churn's typecheck clean and 477 of 481
+    (four timed out under load, each file passing alone); Wave Dash's typecheck clean and 173 of
+    173. Neither imports `fx`.
+
 - **2026-12-17 (`render/cutaway.ts`: a section cut and a camera boom; additions).** The owner asked
   how Ensonya hides what stands in a close camera's view. Its street band cut a dithered hole: a cone
   round the line to the target, plus everything within 0.85 of the way from the lens. The fixed Bayer
@@ -503,6 +531,18 @@ Done is decided by these, not by judgment:
   trail's segments in the water's fragment shader: 0.2 to 0.6 ms of GPU at 2252 by 1689, against
   0.034 ms for the field's pass. No export changed; Churn and Wave Dash do not import either, and
   their gates were run (`docs/modules/physics.md`, wake.ts; `world.md`, Wake field).
+- **2026-12-17 (building kits and materials: additions).** Ensonya RTS's owner asked for its ships
+  to be built from reusable pieces in the engine, so a warship and a ferry come from the same parts.
+  Added: `art/solid.ts` (`Solid`, `vec`: triangles gathered into one geometry with position, normal,
+  colour, a surface code and two wind floats, moved from Ensonya's `kit/solid.ts`, which now
+  re-exports it), `world/materials.ts` (`BuildMaterial`, `paint`, `tinted`, `MATERIALS`: a wooden
+  ship's colours and surfaces) and `world/kits.ts` (hull planking, `Hull` from a ship's lines with
+  its deck, wale and beam ends, castles and rudder; rigging, `rope` and `shrouds` with ratlines and
+  chain plates; deck fittings, `cask`, `crate`, `hatch`, `anchor`, `lantern`). Ensonya's cog is now
+  built from them with the same triangles (2,058 near, 234 far), its vertices within 0.0009 units of
+  where they were. No export changed; Churn and Wave Dash import none of it, and all four
+  repositories' gates were run (`docs/modules/art.md`, Solid; `world.md`, Materials and building
+  kits).
 
 - **2026-12-16 (`audio/music`: a finished note leaves the graph, and the deck watches the audio
   thread; a fix inside the module, no export changed).** Ensonya's owner reported the radio

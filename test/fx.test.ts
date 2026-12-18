@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto'
 import { describe, expect, test } from 'vitest'
-import { burstAt, DistantLights, LENS_DEPTHS, lensShift, levelShare, lightCrackle, lightLevels, lightOn, lightSeed, lightSeedAt, mergeLights, relaxStep, SEEDS, switchGlsl, SWITCHING, windowAt, type Burst, type LightPoint } from '../src/fx'
+import { burstAt, DistantLights, fadeGlsl, FADING, houseDice, houseSeedAt, LENS_DEPTHS, lensShift, levelShare, lightAwake, lightCrackle, lightLevel, lightLevels, lightOn, lightSeed, lightSeedAt, mergeLights, relaxStep, SEEDS, shareByHour, switchGlsl, SWITCHING, windowAt, type Burst, type LightPoint } from '../src/fx'
 
 const still = { x: 0, y: 0, z: 0 }
 const drop: Burst = { x: 0, y: 5, z: 0, vx: 2, vy: 0, vz: 0, size: 0.1, color: [1, 1, 1], kind: 'dot' }
@@ -139,6 +140,44 @@ describe('distant lights', () => {
     const seeded = street.map((l, k) => ({ ...l, seed: lightSeed(k) }))
     for (const m of mergeLights(seeded, 0.25)) expect(seeded.some((l) => l.seed === m.seed && l.kind === m.kind)).toBe(true)
   })
+
+  test('without fading or sleeping, the points are drawn exactly as before those came (2026-12-17)', () => {
+    const sha = (s: string) => createHash('sha256').update(s).digest('hex')
+    const plain = new DistantLights({ time: { value: 0 } })
+    const dimmed = new DistantLights({ time: { value: 0 }, switching: { period: [10, 30], sputter: 0.5 }, dim: { head: 'uniform float uDim;', amount: 'uDim' } })
+    // The shaders' sums as they were, before `fading` and `sleeping` were added.
+    expect([plain.mesh.material.vertexShader, dimmed.mesh.material.vertexShader, plain.mesh.material.fragmentShader].map(sha)).toEqual([
+      '7c862751a9a0869d7b84a77b027db3ea350a07256ef503194eb9abfeafc02658',
+      'e0bbc3215b7185655a0e0bb7e78d33a3a43c6968262622bdcfb217fdcfdd6c39',
+      '0a10e1bd733ab0acd15b3b4b48b6082139a0439727239c87c4f09068c284920f',
+    ])
+    expect(Object.keys(plain.mesh.material.uniforms).sort()).toEqual(['uClose', 'uFlicker', 'uHandover', 'uKinds', 'uLook', 'uMaxPoint', 'uRule', 'uScreen', 'uShares', 'uSizes', 'uTime'])
+    plain.dispose()
+    dimmed.dispose()
+  })
+
+  test('with fading the points fade as the glass does, and sleeping kinds go to bed by the share of houses up', () => {
+    expect(() => new DistantLights({ time: { value: 0 }, sleeping: [1] })).toThrow(/fading/)
+    const lights = new DistantLights({ time: { value: 0 }, fading: FADING, sleeping: [1, 3] })
+    const { vertexShader, uniforms } = lights.mesh.material
+    // The same sums as the game's glass (`fadeGlsl`), each light by its kind's rate, sleeping or not.
+    expect(vertexShader).toContain(fadeGlsl(undefined, FADING))
+    expect(vertexShader).toContain('lightLevel(seed, share, rate, uTime) * (sleeps ? lightAwake(seed, uAwake.x, uAwake.y) : 1.0)')
+    expect(vertexShader).toContain('switched(aShape.w, uShares[kind], aColor.w, merged, uRates[kind], uSleeps[kind] > 0.5)')
+    expect(vertexShader).not.toContain('lightOn(seed, share, uTime)')
+    expect([...(uniforms.uSleeps!.value as Float32Array)]).toEqual([0, 1, 0, 1, 0, 0, 0, 0])
+    lights.setLights(street)
+    lights.setKinds([1, 1], [1, 0.4], [0, -0.01])
+    expect([...(uniforms.uRates!.value as Float32Array)].slice(0, 3)).toEqual([0, expect.closeTo(-0.01), 0])
+    lights.setAwake(0.3, -0.002)
+    expect(uniforms.uAwake!.value.toArray()).toEqual([0.3, -0.002])
+    // A share fallen to nothing still draws, while its lights fade out; held there, nothing.
+    lights.setKinds([0, 1], [0, 0], [0, -0.01])
+    expect(lights.mesh.visible).toBe(true)
+    lights.setKinds([0, 1], [0, 0])
+    expect(lights.mesh.visible).toBe(false)
+    lights.dispose()
+  })
 })
 
 describe('switching lights', () => {
@@ -206,5 +245,132 @@ describe('switching lights', () => {
     for (const name of ['lightDice', 'lightSeedAt', 'lightOn', 'lightCrackle']) expect(glsl).toContain(`float ${name}(`)
     expect(glsl).toContain('10.0 + lightDice(seed, 3.0) * 20.0')
     expect(glsl).toContain('into >= 0.5')
+  })
+})
+
+describe('fading lights', () => {
+  const seeds = Array.from({ length: 4000 }, (_, k) => lightSeed(k))
+  const longest = Math.max(FADING.fadeIn[1], FADING.fadeOut[1])
+
+  test('the same lights lit as switching, each change a fade of its own length', () => {
+    for (const share of [0.25, 0.5, 0.8]) {
+      const lit = seeds.reduce((s, seed) => s + lightLevel(seed, share, 0, 500), 0) / seeds.length
+      expect(Math.abs(lit - share)).toBeLessThan(0.04)
+    }
+    expect(seeds.every((s) => lightLevel(s, 1, 0, 5) === 1 && lightLevel(s, 0, 0, 5) === 0)).toBe(true)
+    // Settled, a fading light is lit exactly when a switching one is.
+    let settled = 0
+    for (const seed of seeds.slice(0, 300)) {
+      for (let t = 0; t < 200; t += 7.3) {
+        const a = lightLevel(seed, 0.5, 0, t)
+        const b = lightOn(seed, 0.5, t)
+        if (a === 0 || a === 1) {
+          settled++
+          if (lightOn(seed, 0.5, t + SWITCHING.sputter) === b) expect(a).toBe(b)
+        }
+      }
+    }
+    expect(settled).toBeGreaterThan(300 * 27 * 0.85)
+    // Each change ramps without a jump, and the ramps take different times from light to light.
+    const lengths: number[] = []
+    let jump = 0
+    // A twentieth of a second at a time: the quickest fade, half a second, eases at most 0.15 a step.
+    for (const seed of seeds.slice(0, 60)) {
+      let last = lightLevel(seed, 0.5, 0, 0)
+      let start = -1
+      for (let t = 0.05; t < 200; t += 0.05) {
+        const now = lightLevel(seed, 0.5, 0, t)
+        jump = Math.max(jump, Math.abs(now - last))
+        if (start < 0 && now !== last && (last === 0 || last === 1)) start = t
+        if (start >= 0 && (now === 0 || now === 1)) {
+          lengths.push(t - start)
+          break
+        }
+        last = now
+      }
+    }
+    expect(jump).toBeLessThan(0.2)
+    expect(lengths.length).toBeGreaterThan(50)
+    expect(Math.max(...lengths)).toBeLessThanOrEqual(longest + 0.1)
+    expect(Math.max(...lengths) - Math.min(...lengths)).toBeGreaterThan(2)
+  })
+
+  test('a share that moves fades the lights it passes rather than snapping them', () => {
+    // The share of windows lit falling a hundredth a second.
+    const share = (t: number) => 0.6 - 0.01 * t
+    let jump = 0
+    for (const seed of seeds.slice(0, 100)) {
+      let last = lightLevel(seed, share(0), -0.01, 0)
+      for (let t = 0.05; t < 40; t += 0.05) {
+        const now = lightLevel(seed, share(t), -0.01, t)
+        jump = Math.max(jump, Math.abs(now - last))
+        last = now
+      }
+    }
+    expect(jump).toBeLessThan(0.2)
+  })
+
+  test('a house shares one die, its lights their own; a copy is its own by where it stands', () => {
+    const house = (x: number, z: number) => seeds.slice(0, 12).map((s) => houseSeedAt(s, x, z))
+    const one = house(3.1, -7.9)
+    for (const s of one) {
+      expect(Number.isInteger(s)).toBe(true)
+      expect(s).toBeGreaterThanOrEqual(0)
+      expect(s).toBeLessThan(SEEDS)
+    }
+    expect(new Set(one.map((s) => houseDice(s, 1))).size).toBe(1)
+    expect(new Set(one).size).toBeGreaterThan(10)
+    const houses = Array.from({ length: 200 }, (_, k) => house((k % 20) * 0.3 - 12.1, Math.floor(k / 20) * 0.35 + 4.2)[0]!)
+    expect(new Set(houses.map((s) => houseDice(s, 1))).size).toBeGreaterThan(110)
+  })
+
+  test('houses go to bed one by one as the share awake falls, and stay dark', () => {
+    const lights = Array.from({ length: 300 }, (_, k) => houseSeedAt(seeds[k % 8]!, Math.floor(k / 8) * 0.4 - 7.3, 2.6))
+    for (const awake of [0.9, 0.5, 0.1]) {
+      const up = lights.reduce((s, seed) => s + lightAwake(seed, awake, 0), 0) / lights.length
+      expect(Math.abs(up - awake)).toBeLessThan(0.08)
+    }
+    // From 0.9 awake falling a hundredth a second: no light comes back on, none jumps.
+    let rise = 0
+    let drop = 0
+    for (const seed of lights.slice(0, 100)) {
+      let last = lightAwake(seed, 0.9, -0.01)
+      for (let t = 0.05; t < 80; t += 0.05) {
+        const now = lightAwake(seed, 0.9 - 0.01 * t, -0.01)
+        rise = Math.max(rise, now - last)
+        drop = Math.max(drop, last - now)
+        last = now
+      }
+    }
+    expect(rise).toBeLessThanOrEqual(1e-12)
+    expect(drop).toBeLessThan(0.1)
+    // A house's lights go out within the spread of each other: a twentieth of the houses.
+    const when = (seed: number) => {
+      for (let awake = 1; awake > 0; awake -= 0.002) if (lightAwake(seed, awake, 0) === 0) return awake
+      return 0
+    }
+    for (let h = 0; h < 15; h++) {
+      const times = lights.slice(h * 8, h * 8 + 8).map(when)
+      expect(Math.max(...times) - Math.min(...times)).toBeLessThanOrEqual(0.052)
+    }
+  })
+
+  test('a share by the hour runs on round midnight', () => {
+    const night = [[0, 0.4], [4, 0.1], [7, 1], [21, 1], [23, 0.6]] as const
+    expect(shareByHour(night, 2).share).toBeCloseTo(0.25)
+    expect(shareByHour(night, 2).perHour).toBeCloseTo(-0.075)
+    expect(shareByHour(night, 22).share).toBeCloseTo(0.8)
+    expect(shareByHour(night, 23.5).share).toBeCloseTo(0.5)
+    expect(shareByHour(night, 23.5).perHour).toBeCloseTo(-0.2)
+    expect(shareByHour(night, 24 + 2).share).toBeCloseTo(0.25)
+  })
+
+  test('the GLSL holds the same sums, after switching\'s', () => {
+    const glsl = fadeGlsl({ period: [10, 30], sputter: 0.5 }, { fadeIn: [1, 2], fadeOut: [2, 5] }, 0.1)
+    for (const name of ['lightLevel', 'houseSeedAt', 'houseDice', 'lightAwake']) expect(glsl).toContain(`float ${name}(`)
+    expect(glsl).toContain('1.0 + lightDice(seed, 9.0) * 1.0')
+    expect(glsl).toContain('2.0 + lightDice(seed, 11.0) * 3.0')
+    expect(glsl).toContain('* 0.9 + lightDice(seed, 13.0) * 0.1')
+    expect(glsl).not.toContain('float lightDice(')
   })
 })

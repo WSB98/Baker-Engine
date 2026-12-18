@@ -1,5 +1,5 @@
 import { AdditiveBlending, BufferGeometry, DynamicDrawUsage, Float32BufferAttribute, Points, ShaderMaterial, Vector2, Vector4, type IUniform } from 'three'
-import { SEEDS, switchGlsl, type Switching } from './switching'
+import { fadeGlsl, SEEDS, switchGlsl, type Fading, type Switching } from './switching'
 
 /**
  * Distant lights: every light in a world drawn as a point sized in screen pixels, so a lit window or a
@@ -23,7 +23,9 @@ import { SEEDS, switchGlsl, type Switching } from './switching'
  *   what share of it is lit at once (`setKinds`): lamps by the hour, about half the windows. Which are
  *   lit is each light's own, from its seed (`switching.ts`), so the game's geometry can follow the same
  *   lights. A merged point is lit by the share of its lights lit, varying as that many lights would.
- *   All kinds at 0 hides the points: no draw call.
+ *   All kinds at 0 hides the points: no draw call. With `fading`, each light fades in and out over its
+ *   own length instead (`lightLevel`), and a share that moves (`setKinds`' rates) fades the lights it
+ *   passes; `sleeping` kinds go dark house by house as the share of houses up falls (`setAwake`).
  * - **Moving lights** (a ship's lantern) are a tail of the same buffer, written whole each `setMoving`.
  *
  * Depth tested (a hill hides a valley's lights) but not written; drawn a little nearer the camera than
@@ -93,6 +95,16 @@ export interface DistantLightsOptions {
   readonly flicker?: readonly number[]
   /** How lights of a kind lit at less than all switch: the game's geometry must pass the same to `switchGlsl`. */
   readonly switching?: Switching
+  /**
+   * Lights fade as they change, each over its own length, in place of a sputter (`switching.ts`
+   * `lightLevel`): the game's geometry must pass the same to `fadeGlsl`. Unset, they switch.
+   */
+  readonly fading?: Fading
+  /**
+   * Kinds whose lights go to bed with their house (`lightAwake`), by the share of houses up that
+   * `setAwake` sets: their seeds should carry their house's first die (`houseSeedAt`). Needs `fading`.
+   */
+  readonly sleeping?: readonly number[]
   /**
    * Up close (inside `handover`), each light drawn as a glow round its own lit glass, which the game
    * draws: brightest at the glass's edge and spreading `reach` world units past it, faint over the
@@ -187,7 +199,19 @@ export function levelShare(spacing: number, finer: number, pixels: number, apart
 /** Lights of a merged point whose switching is drawn one by one: more would cost more and look no different. */
 const SAMPLED = 6
 
-const VERTEX = (dim: string, amount: string, switching: string) => /* glsl */ `
+/**
+ * One light's level in `switched`, GLSL, at seed `s`: on or off as it switches, or with `fading` faded,
+ * and for a sleeping kind its house up or not.
+ */
+const oneLight = (s: string, fading: boolean) =>
+  fading ? `lightLevel(${s}, share, rate, uTime) * (sleeps ? lightAwake(${s}, uAwake.x, uAwake.y) : 1.0)` : `lightOn(${s}, share, uTime)`
+
+/** The share of a merged point's lights lit on the whole, GLSL: with sleeping, only the houses up. */
+const meanLit = (fading: boolean) => (fading ? '(sleeps ? share * uAwake.x : share)' : 'share')
+
+// With neither fading nor sleeping, every `${fading ? ... : ''}` below is empty and the shader is the
+// one it was before they came (the hash test in `fx.test.ts`).
+const VERTEX = (dim: string, amount: string, switching: string, fading: boolean) => /* glsl */ `
   attribute vec4 aColor;
   attribute vec4 aShape;
   attribute vec2 aLevel;
@@ -202,7 +226,7 @@ const VERTEX = (dim: string, amount: string, switching: string) => /* glsl */ `
   uniform vec4 uRule;
   uniform vec4 uLook;
   uniform vec2 uHandover;
-  uniform vec4 uClose;
+  uniform vec4 uClose;${fading ? `\n  uniform float uRates[${KINDS}];\n  uniform float uSleeps[${KINDS}];\n  uniform vec2 uAwake;` : ''}
   varying vec3 vColor;
   varying vec4 vShape;
   ${switching}
@@ -212,16 +236,16 @@ const VERTEX = (dim: string, amount: string, switching: string) => /* glsl */ `
   }
   // How much of a point is lit by its lights' switching: one light's own state; for a merged point, the
   // share lit among up to ${SAMPLED} of its lights, its swing narrowed to what its whole count would give.
-  float switched(float seed, float share, float weight, bool merged) {
-    if (share >= 1.0) return 1.0;
-    if (!merged) return lightOn(seed, share, uTime);
+  float switched(float seed, float share, float weight, bool merged${fading ? ', float rate, bool sleeps' : ''}) {
+    if (share >= 1.0${fading ? ' && !sleeps' : ''}) return 1.0;
+    if (!merged) return ${oneLight('seed', fading)};
     float m = clamp(floor(weight + 0.5), 1.0, ${SAMPLED}.0);
     float sum = 0.0;
     for (int j = 0; j < ${SAMPLED}; j++) {
       if (float(j) >= m) break;
-      sum += lightOn(lightMod(seed + float(j) * 4001.0, ${SEEDS}.0), share, uTime);
+      sum += ${oneLight(`lightMod(seed + float(j) * 4001.0, ${SEEDS}.0)`, fading)};
     }
-    return max(0.0, share + (sum / m - share) * sqrt(m / max(weight, m)));
+    return max(0.0, ${meanLit(fading)} + (sum / m - ${meanLit(fading)}) * sqrt(m / max(weight, m)));
   }
   void main() {
     int kind = int(aShape.y + 0.5);
@@ -246,7 +270,7 @@ const VERTEX = (dim: string, amount: string, switching: string) => /* glsl */ `
     float crackle = uFlicker[kind] * mix(0.35, 1.0, near) / (merged ? sqrt(max(aColor.w, 1.0)) : 1.0);
     // How lit it is now, and the light it holds: up close a glow is as bright as one light's whatever
     // its size (a big pane glows wider, not whiter); from afar a point holds its lights' sum.
-    float lit = uKinds[kind] * switched(aShape.w, uShares[kind], aColor.w, merged) * (1.0 + crackle * lightCrackle(aShape.w, uTime));
+    float lit = uKinds[kind] * switched(aShape.w, uShares[kind], aColor.w, merged${fading ? ', uRates[kind], uSleeps[kind] > 0.5' : ''}) * (1.0 + crackle * lightCrackle(aShape.w, uTime));
     float light = aColor.w * lit;
     if (share * light < 1e-3) {
       // Outside the clip box: no fragment, the cheapest way a point drops out.
@@ -305,6 +329,9 @@ export class DistantLights {
   readonly mesh: Points<BufferGeometry, ShaderMaterial>
   private readonly kinds = new Float32Array(KINDS)
   private readonly shares = new Float32Array(KINDS).fill(1)
+  private readonly rates = new Float32Array(KINDS)
+  /** The share of houses up and how fast it moves, a second (`setAwake`). */
+  private readonly awake = new Vector2(1, 0)
   private readonly cells: readonly number[]
   private readonly spacing: number
   private readonly movingCapacity: number
@@ -328,6 +355,10 @@ export class DistantLights {
     const screen: IUniform<Vector2> = { value: new Vector2(1, 1) }
     const maxPoint: IUniform<number> = { value: 64 }
     const close = options.close
+    const fading = options.fading
+    if (options.sleeping?.length && !fading) throw new Error('sleeping lights fade as they go to bed: set `fading` too')
+    const sleeps = new Float32Array(KINDS)
+    for (const k of options.sleeping ?? []) sleeps[k] = 1
     const material = new ShaderMaterial({
       uniforms: {
         ...(options.dim?.uniforms ?? {}),
@@ -342,8 +373,14 @@ export class DistantLights {
         uRule: { value: [options.apart ?? 2, fade, options.pull ?? 0.004, 0] },
         uLook: { value: [options.halo ?? 4, options.gain ?? 0.8, options.boost ?? 0.3, options.glow ?? 0.3] },
         uHandover: { value: new Vector2(...(options.handover ?? [0, 0])) },
+        ...(fading ? { uRates: { value: this.rates }, uSleeps: { value: sleeps }, uAwake: { value: this.awake } } : {}),
       },
-      vertexShader: VERTEX(options.dim?.head ?? '', options.dim ? `(${options.dim.amount})` : '1.0', switchGlsl(options.switching)),
+      vertexShader: VERTEX(
+        options.dim?.head ?? '',
+        options.dim ? `(${options.dim.amount})` : '1.0',
+        switchGlsl(options.switching) + (fading ? fadeGlsl(options.switching, fading) : ''),
+        !!fading,
+      ),
       fragmentShader: FRAGMENT,
       transparent: true,
       depthWrite: false,
@@ -404,16 +441,27 @@ export class DistantLights {
   /**
    * How lit each kind is now, 0 up (1 is fully), and what share of each is lit at once, 0 to 1 (1, the
    * default, is every one; less switches each light by its seed): set before each frame. All levels at
-   * 0 hides the points.
+   * 0 hides the points. With `fading`, `rates` say how fast each share moves, a second (default 0,
+   * held), so the lights a moving share passes fade rather than snap.
    */
-  setKinds(levels: readonly number[], shares: readonly number[] = []): void {
+  setKinds(levels: readonly number[], shares: readonly number[] = [], rates: readonly number[] = []): void {
     this.any = false
     for (let k = 0; k < KINDS; k++) {
       this.kinds[k] = levels[k] ?? 0
       this.shares[k] = shares[k] ?? 1
-      if (this.kinds[k]! > 0 && this.shares[k]! > 0) this.any = true
+      this.rates[k] = rates[k] ?? 0
+      // A share fallen to nothing still shows the lights fading out as it fell.
+      if (this.kinds[k]! > 0 && (this.shares[k]! > 0 || this.rates[k]! < 0)) this.any = true
     }
     this.range()
+  }
+
+  /**
+   * The share of houses up, 0 to 1, and how fast it moves, a second, for the `sleeping` kinds: a house is
+   * up while the share is above its own die, so as it falls they go dark one by one (`lightAwake`).
+   */
+  setAwake(share: number, rate = 0): void {
+    this.awake.set(share, rate)
   }
 
   dispose(): void {
