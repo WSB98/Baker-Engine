@@ -317,6 +317,40 @@ Done is decided by these, not by judgment:
 
 ## Decisions log
 
+- **2026-12-18 (`art`: arms a game poses; the cast's row is ten texels).** Ensonya's marsh session
+  seats skiff rowers in `ride` with both hands on a pair of oar handles or a crank's grips, moved each
+  frame. Nothing could keep a hand there: a hold is one pose, a clip a fixed motion shared by every
+  figure, and `ride` left the arms straight, so a raise alone missed an oar's handle by up to 0.28 m and
+  a crank's grip by 0.14 m (the marsh's measure: 33 px at the street band's nearest). Approved by
+  Ensonya's lead under the owner's standing leave for animation changes, after the wade's commit.
+  Decided:
+  - **The arms, not an elbow for `ride` alone.** Raise and elbow keep a hand in a plane through its
+    shoulder; a crank across the boat or oar handles wider than the shoulders are off it, and the turn
+    in reaches them. So a posed arm is the whole arm (`Actor.posed`, each arm `ArmReach`: raise, turn
+    in, elbow), the game's in any act that leaves the arms free, and it serves a cart's reins, a
+    windlass or a pump the same way.
+  - **`reachTo`, `handAt` undone, works it out** from a world point: the place, heading and scale,
+    the hips' sink and the upper body's bend, lean and turn taken off, then `reachFor`, the left hand
+    mirrored. A game working the body's frame out itself would miss by the bend and the sink.
+  - **The row's tenth texel, read only where the arms are free.** Each arm's elbow plus 1 (0 for an
+    arm left to the act, the scheme the hands' state already uses) and its turn in; the raise rides in
+    texel 2 where `armR` and `armL` do. The lead and I first had a flag in texel 8's w, but the shader
+    reads texel 8 only while walking or fading, so the flag would have cost every figure a fetch; the
+    zero elbow is its own flag. A posed arm takes no walk's swing or bend, so the hand stays on the
+    point; a thing held in that hand still takes it over.
+  - **Tests:** `test/posed.test.ts` (both hands, two builds, seated, walking, turned and scaled: the
+    grip within 1 cm of the point over a stroke in reach, against a straight arm's best of 33 cm; out
+    of reach reached toward; nothing posed or an act owning the arms leaves the limbs exactly as they
+    were; a posed arm keeps no swing); the interpreter holds shader and CPU equal over six posed cases;
+    `test/cast.test.ts` reads the tenth texel and the raises.
+  - **Cost:** none measured. Ensonya built with the cast as committed and as changed, the same held
+    frame walking and seated: byte-identical. A held street view at Taer Torrek, 200 GPU-finished
+    frames, three runs, median: desktop 1.3 to 1.7 ms before, 1.2 to 1.4 after, 1.2 to 1.9 with every
+    figure in view posed (68); phone 1.5 to 1.7 before, 1.5 after, 1.5 to 1.6 all posed (67). Memory,
+    16 bytes a figure: 14.4 KB on Ensonya's desktop tier (899 figures), 5.7 KB on its phone tier (356).
+  - **Changed:** the row is ten texels (nine); texel 2's raises are a posed arm's where one is given.
+    Added: `Actor.posed`, `Gait.posed`, `PosedArms`, `ArmReach`, `reachTo`.
+
 - **2026-12-18 (`GroundCover` draws only what grows: a change to an export's behaviour, asked
   first).** The owner, through Ensonya RTS's lead: "Yes, with all gates". `GroundCover` drew every
   slot of its windows, an empty one at no size, so Ensonya's desktop cover was 183,528 triangles in

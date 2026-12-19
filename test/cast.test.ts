@@ -9,10 +9,10 @@ const figure = () => new BoxGeometry()
 const castOf = (fade?: number, street = 4) =>
   new Cast(toonLook(), { slots: { far: { count: 4, vertices: 24 }, street: { count: street, vertices: 24 } }, ...(fade === undefined ? {} : { fade }) })
 
-/** Floats in a figure's row: nine texels of four. */
-const ROW = 36
+/** Floats in a figure's row: ten texels of four. */
+const ROW = 40
 
-/** Each instance drawn, and the fade its row holds (the fifth texel of nine). */
+/** Each instance drawn, and the fade its row holds (the fifth texel of ten). */
 function fadesOf(c: Cast): Map<number, number> {
   const rows = (c.material.uniforms['uRows']!.value as DataTexture).image.data as Float32Array
   const out = new Map<number, number>()
@@ -309,7 +309,7 @@ describe('a change of act eases in', () => {
     const { c, a, row } = oneOf()
     for (let k = 0; k < 5; k++) c.sync(1 / 60)
     expect(row()[19]).toBe(-1e6)
-    expect([...row().subarray(32)]).toEqual([0, 0, 0, 0])
+    expect([...row().subarray(32, 36)]).toEqual([0, 0, 0, 0])
     expect(c.actFadeOf(a)).toBeNull()
   })
 
@@ -320,7 +320,7 @@ describe('a change of act eases in', () => {
     Object.assign(a, { act: 17, beat: -41.5 })
     c.sync(1 / 60)
     expect(row()[19]).toBe(41.5)
-    expect([...row().subarray(32)]).toEqual([1, 0.5, 0, 0])
+    expect([...row().subarray(32, 36)]).toEqual([1, 0.5, 0, 0])
     expect(c.actFadeOf(a)).toEqual({ act: 1, beat: 0.5, since: 41.5 })
     // Later frames keep the change where it was; a new beat alone (a second blow) starts none.
     time.value = 42
@@ -336,7 +336,27 @@ describe('a change of act eases in', () => {
     expect(row()[34]).toBe(0)
     a.wade = 0.75
     c.sync(1 / 60)
-    expect([...row().subarray(32)]).toEqual([0, 0, 0.75, 0])
+    expect([...row().subarray(32, 36)]).toEqual([0, 0, 0.75, 0])
+  })
+
+  test("posed arms ride in the tenth texel (each elbow plus 1, then each turn in) and texel 2's raises; none posed is zeros and armR, armL", () => {
+    const { c, a, row } = oneOf()
+    a.armR = 0.3
+    a.armL = -0.1
+    c.sync(1 / 60)
+    expect([...row().subarray(8, 10)]).toEqual([0.3, -0.1].map(Math.fround))
+    expect([...row().subarray(36)]).toEqual([0, 0, 0, 0])
+    a.posed = { right: [1.25, 0.5, 0.75] }
+    c.sync(1 / 60)
+    expect([...row().subarray(8, 10)]).toEqual([1.25, -0.1].map(Math.fround))
+    expect([...row().subarray(36)]).toEqual([1.75, 0, 0.5, 0])
+    a.posed = { right: [1.25, 0.5, 0.75], left: [0.5, 0.25, 0] }
+    c.sync(1 / 60)
+    expect([...row().subarray(8, 10)]).toEqual([1.25, 0.5])
+    expect([...row().subarray(36)]).toEqual([1.75, 1, 0.5, 0.25])
+    a.posed = null
+    c.sync(1 / 60)
+    expect([...row().subarray(36)]).toEqual([0, 0, 0, 0])
   })
 
   test('on a held clock a change snaps, as a fade could never finish', () => {

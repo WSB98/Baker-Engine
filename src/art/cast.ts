@@ -2,7 +2,7 @@ import { BatchedMesh, Color, DataTexture, FloatType, RGBAFormat, type BufferGeom
 import { DETAILS, HAND, ITEM_SHOW, JOINT, type Detail } from './figure'
 import { GAIT, GAIT_GLSL } from './gait'
 import { HandClips, HANDS_GLSL, REACH } from './hands'
-import { ACT_FADE, RISE_SEAT, RISE_SECONDS, type ActFade } from './limbs'
+import { ACT_FADE, posedTexel, raisesOf, RISE_SEAT, RISE_SECONDS, type ActFade, type PosedArms } from './limbs'
 import { toon, type Hook, type ToonLook } from './toon'
 
 /**
@@ -10,7 +10,7 @@ import { toon, type Hook, type ToonLook } from './toon'
  * wear and carry, drawn in one call. Each figure is baked into a range of one `BatchedMesh`
  * (`figure.ts` `bake`), so a goblin, an ogre and a dragon share a draw; the batch's multi-draw draws
  * each figure's own triangles and no more. What moves (where a figure stands, its gait, arms, head,
- * what it is doing) is a row of nine texels per figure, written each frame; the vertex shader poses
+ * what it is doing) is a row of ten texels per figure, written each frame; the vertex shader poses
  * every vertex from its bone, its joint and its figure's row, and a game's vertex hook may move it
  * further (`CastOptions.vertex`: a cape's swing, `cape.ts`).
  *
@@ -27,6 +27,11 @@ import { toon, type Hook, type ToonLook } from './toon'
  * is `Actor.wade`) and when it
  * changed (the fifth texel's w). The shader poses both acts while within the fade and mixes them;
  * a figure that keeps its act takes one compare more and draws as before.
+ *
+ * Arms a game poses itself (`Actor.posed`, from `reachTo`: a rower's hands on an oar or a crank) ride
+ * in the tenth texel: each arm's elbow plus 1, 0 for an arm left to the act, and each arm's turn in;
+ * a posed arm's raise rides where `armR` and `armL` do. The shader reads that texel only while the act
+ * leaves the arms free, and a figure with none posed draws as before.
  */
 
 /** A figure's state for a frame: where it stands, which way it faces, how it moves. */
@@ -92,6 +97,14 @@ export interface Actor {
   hands: [number, number, number, number]
   /** Its arms' frame, built (`armFrameOf`): the shoulder's distance out and height, the upper arm's and forearm's lengths. The hands' reach is solved on it. */
   reach: [number, number, number, number]
+  /**
+   * Arms the game poses itself, to put a hand on a point it moves each frame (an oar's handle, a
+   * crank's grip): each arm's raise, turn in and elbow, from `reachTo`. A posed arm's raise replaces
+   * `armR` or `armL`; it is the game's as far as the act leaves the arms free (`none`, `idle`, `ride`
+   * and the like), without the walk's swing, and a thing held in that hand still takes it over.
+   * Optional; an arm left out, or all of it, is the act's as before (the row's tenth texel).
+   */
+  posed?: PosedArms | null
 }
 
 export const actor = (over: Partial<Actor> = {}): Actor => ({
@@ -145,7 +158,7 @@ export type Frame = 'biped' | 'dragon'
 export const ACTS = ['none', 'idle', 'hammer', 'carry', 'pray', 'read', 'hoe', 'look', 'sit', 'lean', 'talk', 'scratch', 'sneeze', 'thrust', 'shoot', 'cast', 'fall', 'guard', 'reel', 'juggle', 'tumble', 'ride', 'rise'] as const
 export type Act = (typeof ACTS)[number]
 
-const ROWS = 9
+const ROWS = 10
 /** A figure that has never changed act: its change, far enough back that no fade is under way. */
 const NEVER = -1e6
 
@@ -546,10 +559,26 @@ ${ACT_CHAIN}
 
 /** The pose after the act: the walk, the hands, the limbs' turns, the hook, the sink and the place. */
 const poseRest = (hook: string) => /* glsl */ `
+    // Arms the game poses (Actor.posed, the tenth texel: each elbow plus 1, 0 for an arm left to the
+    // act, and each turn in; the raise in texel 2): as far as the act leaves the arms free, a posed arm
+    // is the game's, without the walk's bend and swing, so its hand comes to the point the game worked
+    // out (reachTo). Read only where the arms are free; a figure with none posed draws as before.
+    float poseR = 0.0, poseL = 0.0;
+    if (free > 0.0) {
+      vec4 posed = texelFetch(uRows, ivec2(9, id), 0);
+      if (posed.x > 0.5) {
+        poseR = free;
+        raiseR = mix(raiseR, arms.x, free); inR = mix(inR, posed.z, free); elbowR = mix(elbowR, posed.x - 1.0, free);
+      }
+      if (posed.y > 0.5) {
+        poseL = free;
+        raiseL = mix(raiseL, arms.y, free); inL = mix(inL, posed.w, free); elbowL = mix(elbowL, posed.y - 1.0, free);
+      }
+    }
     // Walking, the arms bend a little at the elbow, more as each comes forward; running, near a right
     // angle. A run leans the body in and the head comes back up to look ahead.
-    elbowR += free * gaitElbow(gait.y, gait.z, 1.0) * (1.0 - min(1.0, abs(raiseR)));
-    elbowL += free * gaitElbow(gait.y, gait.z, -1.0) * (1.0 - min(1.0, abs(raiseL)));
+    elbowR += free * (1.0 - poseR) * gaitElbow(gait.y, gait.z, 1.0) * (1.0 - min(1.0, abs(raiseR)));
+    elbowL += free * (1.0 - poseL) * gaitElbow(gait.y, gait.z, -1.0) * (1.0 - min(1.0, abs(raiseL)));
     float stoop = gaitLean(gait.z);
     bend += stoop;
     nod -= ${GAIT.look.toFixed(2)} * stoop;
@@ -563,8 +592,8 @@ const poseRest = (hook: string) => /* glsl */ `
     float holdL = nowL.y > 0.5 ? handDecode(hands.z).y : both > 0.0 ? 3.0 : 0.0;
     vec4 armR = handArm(vec3(raiseR, inR, elbowR), hands.x, nowR, holdR, free, false, act.w, reach);
     vec4 armL = handArm(vec3(raiseL, inL, elbowL), hands.z, nowL, holdL, free * (nowL.y > 0.5 ? 1.0 : both), true, act.w, reach);
-    raiseR = armR.x; inR = armR.y; elbowR = armR.z; looseR = armR.w * free;
-    raiseL = armL.x; inL = armL.y; elbowL = armL.z; looseL = armL.w * free;
+    raiseR = armR.x; inR = armR.y; elbowR = armR.z; looseR = armR.w * free * (1.0 - poseR);
+    raiseL = armL.x; inL = armL.y; elbowL = armL.z; looseL = armL.w * free * (1.0 - poseL);
     wristR = nowR.w; wristL = nowL.w; heldR = nowR.y; heldL = nowL.y;
     twist = 0.2 * swing * free;
     if (bone == 1 || bone == 2) {
@@ -1039,7 +1068,7 @@ export class Cast {
     const was = this.changed(a)
     const data = this.rows.image.data as Float32Array
     data.set(
-      [a.x, a.y, a.z, a.heading, a.scale, a.phase, a.stride, frame === 'dragon' ? 1 : 0, a.armR, a.armL, a.turn, a.crest, a.act, a.beat, a.show, a.hip, fade, a.nod, a.poll, was.since, ...a.cloth, ...a.hands, ...a.reach, was.act, was.beat, a.wade ?? 0, 0],
+      [a.x, a.y, a.z, a.heading, a.scale, a.phase, a.stride, frame === 'dragon' ? 1 : 0, ...raisesOf(a), a.turn, a.crest, a.act, a.beat, a.show, a.hip, fade, a.nod, a.poll, was.since, ...a.cloth, ...a.hands, ...a.reach, was.act, was.beat, a.wade ?? 0, 0, ...posedTexel(a.posed)],
       instance * ROWS * 4,
     )
     this.rows.needsUpdate = true

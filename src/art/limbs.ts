@@ -1,6 +1,6 @@
 import { BONE, deform, HAND, JOINT, type Build } from './figure'
 import { gaitDrop, gaitElbow, gaitLean, gaitLeg, gaitSwing } from './gait'
-import { handLayer, REACH, type HandClips } from './hands'
+import { handLayer, REACH, reachFor, type HandClips } from './hands'
 
 const NO_HANDS = [0, 0, 0, 0] as const
 
@@ -34,7 +34,36 @@ export interface Gait {
   readonly reach?: readonly number[]
   /** The act it is fading from, if any (`Cast.actFadeOf`): without it, the act is posed as if it had always been. */
   readonly was?: ActFade | null
+  /** Arms the game poses (`Actor.posed`); each arm without one is the act's. */
+  readonly posed?: PosedArms | null
 }
+
+/** An arm as the cast poses it, radians: raised forward, turned in, bent at the elbow (`reachFor`'s answer). */
+export type ArmReach = readonly [raise: number, turn: number, elbow: number]
+
+/**
+ * Arms a game poses itself, each frame, to put a hand on a point it moves (an oar's handle, a crank's
+ * grip): `reachTo` works one out. Each arm given is the game's as far as the act leaves the arms free,
+ * without the walk's swing or bend; a thing held in that hand still takes it over (`Hands`).
+ */
+export interface PosedArms {
+  readonly right?: ArmReach | null
+  readonly left?: ArmReach | null
+}
+
+/**
+ * The cast's tenth texel for a figure's posed arms: each arm's elbow plus 1 (0 for an arm left to the
+ * act, so a figure without any reads as before) and each arm's turn in. The raises ride in texel 2,
+ * where `armR` and `armL` do (`raisesOf`).
+ */
+export function posedTexel(posed: PosedArms | null | undefined): [number, number, number, number] {
+  const r = posed?.right
+  const l = posed?.left
+  return [r ? r[2] + 1 : 0, l ? l[2] + 1 : 0, r ? r[1] : 0, l ? l[1] : 0]
+}
+
+/** Each arm's raise as the cast's row carries it: the posed arm's, else `armR` or `armL`. */
+export const raisesOf = (g: Pick<Gait, 'armR' | 'armL' | 'posed'>): [number, number] => [g.posed?.right?.[0] ?? g.armR, g.posed?.left?.[0] ?? g.armL]
 
 /** How long a change of act takes to ease from the old pose to the new, seconds (`Cast` and the shader). */
 export const ACT_FADE = 0.25
@@ -215,7 +244,8 @@ function riseLegs(hip: number, draw: number, sit: number, over: number, up: numb
 
 /** The shader's act branches, as far as the arms, the body's bend and the legs go. */
 function actPose(g: Gait, time: number): ActPose {
-  const p: ActPose = { raiseR: g.armR, raiseL: g.armL, inR: 0, inL: 0, elbowR: 0, elbowL: 0, bend: 0, lean: 0, legs: 0, knees: 0, free: 1, sink: 0, lie: 0 }
+  const [armR, armL] = raisesOf(g)
+  const p: ActPose = { raiseR: armR, raiseL: armL, inR: 0, inL: 0, elbowR: 0, elbowL: 0, bend: 0, lean: 0, legs: 0, knees: 0, free: 1, sink: 0, lie: 0 }
   const b = time + g.beat
   const what = Math.round(g.act)
   if (what === 0) {
@@ -409,14 +439,31 @@ function fadedPose(g: Gait, time: number): ActPose {
 }
 
 /**
+ * The game's posed arms over the act's, as the shader does after the act and its fade: each posed arm
+ * taken to the game's raise, turn and elbow as far as the act leaves the arms free. Returns how far
+ * each arm is the game's, which takes the walk's bend and swing off it.
+ */
+function posedOver(p: ActPose, g: Gait): [number, number] {
+  if (!g.posed || p.free <= 0) return [0, 0]
+  const [right, left] = posedTexel(g.posed)
+  const [raiseR, raiseL] = raisesOf(g)
+  const poseR = right > 0.5 ? p.free : 0
+  const poseL = left > 0.5 ? p.free : 0
+  if (poseR > 0) Object.assign(p, { raiseR: mix(p.raiseR, raiseR, poseR), inR: mix(p.inR, g.posed.right![1], poseR), elbowR: mix(p.elbowR, right - 1, poseR) })
+  if (poseL > 0) Object.assign(p, { raiseL: mix(p.raiseL, raiseL, poseL), inL: mix(p.inL, g.posed.left![1], poseL), elbowL: mix(p.elbowL, left - 1, poseL) })
+  return [poseR, poseL]
+}
+
+/**
  * A biped posed for a frame at the stage clock's `time`, seconds. Sitting lowers the hips in the
  * shader (`sink`) as it does the whole figure: the capsules here are before that, as the cape is.
  */
 export function limbsOf(g: Gait, f: Frame3, time: number, clips: HandClips | null = null): Limbs {
   const p = fadedPose(g, time)
   const swing = gaitSwing(g.phase, g.stride)
-  p.elbowR += p.free * gaitElbow(g.phase, g.stride, 1) * (1 - Math.min(1, Math.abs(p.raiseR)))
-  p.elbowL += p.free * gaitElbow(g.phase, g.stride, -1) * (1 - Math.min(1, Math.abs(p.raiseL)))
+  const [poseR, poseL] = posedOver(p, g)
+  p.elbowR += p.free * (1 - poseR) * gaitElbow(g.phase, g.stride, 1) * (1 - Math.min(1, Math.abs(p.raiseR)))
+  p.elbowL += p.free * (1 - poseL) * gaitElbow(g.phase, g.stride, -1) * (1 - Math.min(1, Math.abs(p.raiseL)))
   p.bend += gaitLean(g.stride)
   // Hand clips run on the stage clock itself, not the act's (`uTime`, not `uTime + beat`).
   const held = handLayer(p, g.hands ?? NO_HANDS, g.reach ?? REACH, g.hip, p.free, time, clips)
@@ -426,7 +473,7 @@ export function limbsOf(g: Gait, f: Frame3, time: number, clips: HandClips | nul
   p.raiseL = held.raiseL
   p.inL = held.inL
   p.elbowL = held.elbowL
-  const loose = [held.looseR * p.free, held.looseL * p.free] as const
+  const loose = [held.looseR * p.free * (1 - poseR), held.looseL * p.free * (1 - poseL)] as const
   const twist = 0.2 * swing * p.free
   const torso = mul(mul(rotX(p.bend), rotZ(p.lean)), rotY(twist))
   const hips: Vec3 = [0, g.hip, 0]
@@ -492,4 +539,28 @@ export function handAt(
   const s = Math.sin(a.heading)
   const [x, y, z] = [fist[0] * a.scale, (fist[1] - limbs.sink) * a.scale, fist[2] * a.scale]
   return [a.x + c * x + s * z, a.y + y, a.z - s * x + c * z]
+}
+
+/**
+ * The arm that puts a figure's grip (where a held thing's handle sits in the fist) on a point in the
+ * world at stage time `time`, for `Actor.posed`: `handAt` undone (the place, heading and scale, the
+ * hips' sink, the upper body's bend, lean and turn), then the arm's IK (`reachFor`) on the figure's own
+ * arm frame, the left hand's point mirrored to the right's. Worked each frame the point moves; a point
+ * out of reach is reached toward. Left out, as in `handAt`: the fallen's turn and the tumbler's wheel.
+ */
+export function reachTo(
+  a: Gait & { readonly x: number; readonly y: number; readonly z: number; readonly heading: number; readonly scale: number },
+  f: Frame3,
+  time: number,
+  point: readonly [number, number, number],
+  hand: 'right' | 'left',
+): ArmReach {
+  const { torso, sink } = limbsOf(a, f, time)
+  const c = Math.cos(a.heading)
+  const s = Math.sin(a.heading)
+  const [dx, dy, dz] = [point[0] - a.x, point[1] - a.y, point[2] - a.z]
+  const local: Vec3 = [(c * dx - s * dz) / a.scale, dy / a.scale + sink, (s * dx + c * dz) / a.scale]
+  // The upper body's turn is a rotation: undone by its transpose, about the hips as `limbsOf` turns it.
+  const q = about(transpose(torso), local, [0, a.hip, 0])
+  return reachFor(hand === 'right' ? q : [-q[0], q[1], q[2]], a.reach ?? REACH)
 }

@@ -4,7 +4,7 @@ import { ACTS, Cast } from '../src/art/cast'
 import { BONE, BUILD, capeFrameOf, heightsOf, type Build } from '../src/art/figure'
 import { CLOTH_VERTEX, hemLegsOf } from '../src/art/hem'
 import { armFrameOf, HandClips, MOTIONS, packHand, REACH, SWINGS, type Equipment } from '../src/art/hands'
-import { actPoseOf, apply, frameOf, LIMB, limbsOf, transpose, type Gait, type Vec3 } from '../src/art/limbs'
+import { actPoseOf, apply, frameOf, LIMB, limbsOf, posedTexel, raisesOf, transpose, type Gait, type Vec3 } from '../src/art/limbs'
 import { toonLook } from '../src/art/toon'
 import { gustOf } from '../src/art/gust'
 import { GUST_GLSL } from '../src/art/wind'
@@ -509,16 +509,23 @@ const CLIP_TEXTURE = textureOf(CLIPS.data, 3) as unknown as Value
 const POSE = between(shader, 'vec3 legR = vec3(0.0), legL = vec3(0.0);', 'if (bone == 9 && gait.w < 0.5) {')
 const HOOK = between(shader, 'if (bone == 9 && gait.w < 0.5) {', '// The column through the vertex') + '}'
 
-/** The pose with texel 8 (the act before, its beat, wading) read from `wasRow` (the interpreter has no textures): both its fetches. */
-const FADING = POSE.replaceAll('texelFetch(uRows, ivec2(8, id), 0)', 'wasRow')
+/**
+ * The pose with texel 8 (the act before, its beat, wading) read from `wasRow` and texel 9 (the posed
+ * arms) from `posedRow` (the interpreter has no textures).
+ */
+const FADING = POSE.replaceAll('texelFetch(uRows, ivec2(8, id), 0)', 'wasRow').replaceAll('texelFetch(uRows, ivec2(9, id), 0)', 'posedRow')
 
 /**
  * Texel 4 (its `w`, when the act last changed) and texel 8 (the act before and its beat, and wading)
- * as Cast writes them for a figure fading from `g.was`, or for one that never changed act.
+ * as Cast writes them for a figure fading from `g.was`, or for one that never changed act; and the
+ * posed arms, texel 2's raises and texel 9, as Cast writes them (`raisesOf`, `posedTexel`). Spread
+ * after a row's own `arms`.
  */
 const rowOfFade = (g: Gait): Record<string, Value> => ({
   more: { v: [1, 0, 0, g.was?.since ?? -1e6] },
   wasRow: { v: [g.was?.act ?? 0, g.was?.beat ?? 0, g.wade ?? 0, 0] },
+  arms: { v: [...raisesOf(g), 0, 0] },
+  posedRow: { v: posedTexel(g.posed) },
 })
 
 /** Runs the cast's pose and the cape hook's limbs for one cape vertex of a figure built `b`. */
@@ -597,6 +604,16 @@ describe("the biped's pose, written three times", () => {
     ...[0.2, 0.5, 0.8, 1.05].map((into) => ({ act: 22, beat: into - 2.7 })),
     // Things in hand (hands.ts): held, drawn, put away, thrown and struck with.
     ...HAND_CASES,
+    // Arms the game poses (Actor.posed): a rower on a bench, both hands forward on an oar; one arm
+    // posed walking (the other keeps the walk's swing); a posed arm holding a thing (the hold takes it
+    // over); an act that owns the arms (posing does nothing); part way up from the ground, the arms
+    // freed by part; and easing from a thrust onto a bench.
+    { act: 21, beat: 0.7, posed: { right: [1.1, 0.35, 0.9], left: [0.95, 0.3, 1.2] } },
+    { stride: 0.6, phase: 0.7, posed: { left: [0.6, -0.2, 0.4] } },
+    { ...HAND_CASES[0], posed: { right: [0.8, 0.1, 0.5], left: [0.3, 0.4, 1.4] } },
+    { act: 13, beat: 0.9, posed: { right: [1.1, 0.35, 0.9] } },
+    { act: 22, beat: 1.05 - 2.7, posed: { right: [1.1, 0.35, 0.9], left: [0.95, 0.3, 1.2] } },
+    { act: 21, beat: -2.6, was: { act: 13, beat: -1.9, since: 2.6 }, posed: { right: [1.4, 0.2, 0.7], left: [1.4, 0.2, 0.7] } },
     // A change of act at 2.6 s, eased in over ACT_FADE: before it at 0 (the old pose alone), 0.1 s
     // into it at 2.7, long done at 11.4. A goalie into its guard, the fallen and the struck back to
     // idle, a throw that ends a carry, a sitter onto a cart, a tumbler landing walking, and the fallen
