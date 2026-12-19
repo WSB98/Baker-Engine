@@ -239,7 +239,7 @@ src/
     radio.ts             Radio: a game's music over decks (files or synthesis), crossfades, holds, hotkeys
     music/               baker-engine/audio/music: songs as data, played by synthesis (its own subpath)
       notation.ts        Song, Part, Section; arrange: text patterns to timed notes; pure
-      kit.ts             createKit: 32 voices and 30 drums from oscillators and noise, no samples
+      kit.ts             createKit: 34 voices and 30 drums from oscillators and noise, no samples
       player.ts          createMix, liveDesk, createDeck: the mix and a radio Deck, scheduled on the audio clock
       analysis.ts        rub, tuneShape, endsOpen: numbers about a song's writing; pure
   input/                 BROWSER. Actions from keys, mouse, wheel and gamepad.
@@ -659,6 +659,24 @@ Done is decided by these, not by judgment:
   its gates and splits and `Racer`'s pursuit and field spread for its bots (noted in each doc, not
   done). Tests: `test/racing.test.ts`, 21 (a field of five computer racers finishes three laps on
   12 seeds, never more than 5 cm over an edge, the same race twice).
+
+- **2026-12-18 (`audio/music` gains a bagpipe's chanter: an addition).** For Ensonya RTS's Skirl
+  (its `docs/research/2026-12-15-code-music.md`, section 23). `pipes` is a voice: a narrow pulse
+  through two nasal peaks, one level whatever the note's mark, no vibrato, each note held to its
+  end and overlapping the next, three chanters a few cents apart or one with `thin`. Gracenotes
+  are the song's to write, as short notes on a fine grid; the drones are the `drone` voice.
+  34 voices and 30 drums. Nothing Baker had changed: one name added to `Voice`. Not verified:
+  measured in Ensonya's lab, never heard by its author; in equal temperament, where a real
+  chanter is tuned to its drones.
+
+- **2026-12-17 (`audio/music` gains a fuzz bass: an addition).** For Ensonya RTS's March of
+  Embers, where the owner asked for a grungy high-gain bass line in place of a chant (its
+  `docs/research/2026-12-15-code-music.md`, section 22). `grind` is a voice: `pick`'s plucked
+  string into a hard clip with the low end kept clean beside it, an accent that barks, a ghost
+  that is damped, `1'+5'` power chords, a `1>2` slide and a `sweep` that opens its filter.
+  28 voices and 29 drums. Nothing Baker had changed: one name added to `Voice`. Not verified:
+  measured in Ensonya's lab (level with `pick` where the two play together), never heard by its
+  author.
 
 - **2026-12-17 (a walkway with a width: an addition).** Ensonya's humpback bridge is 4.3 m wide,
   but a `Walkway` was its line, one cell wide, so its walkers went single file and met head on.

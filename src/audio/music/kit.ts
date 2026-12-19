@@ -631,6 +631,49 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
       }
     },
 
+    /**
+     * A Highland bagpipe's chanter. Its reed is on or off: there is no loud or soft, so every
+     * note is one level whatever its mark (`!` and `?` do nothing), and no vibrato. A bag's air
+     * never stops, so a note starts at once, holds to its very end and overlaps the next by a few
+     * milliseconds: with the part's `gate` at 1 a line is unbroken, as a piper's is. What a piper
+     * has in place of tonguing is the gracenote, a flick to another note for a twentieth of a
+     * second; write those as notes on a fine grid. It is a pipe band, three chanters none quite
+     * in tune with the others; `thin` is one piper. The drones are the `drone` voice, one and two
+     * octaves under the chanter's low tonic.
+     */
+    pipes(part, dest, t, note) {
+      const end = Math.max(t + note.d, t + 0.012)
+      const band = part.thin ? [0] : [-9, 0, 7]
+      const pitches = note.arp ? [note.pitches[0]!] : note.pitches
+      const peak = 0.23 / Math.sqrt(band.length * pitches.length)
+      const out = quiet()
+      out.gain.setValueAtTime(0, t)
+      out.gain.linearRampToValueAtTime(peak, t + 0.004)
+      out.gain.setValueAtTime(peak, end)
+      out.gain.linearRampToValueAtTime(0, end + 0.006)
+      const into = level(1)
+      // A narrow pulse is a double reed's buzz; the two peaks are the nasal ring of a conical bore.
+      into
+        .connect(filter('highpass', 380))
+        .connect(peaking(1300, 1.4, 5))
+        // At 8 dB and open to 7.5 kHz, three fifths of its power was over 2.5 kHz (Ensonya's music lab, 2026-12-18): shrill by the numbers.
+        .connect(peaking(2900, 1.2, 5))
+        .connect(filter('lowpass', 6000))
+        .connect(out)
+        .connect(dest)
+      for (const midi of pitches) {
+        for (const cents of band) {
+          const osc = ctx.createOscillator()
+          osc.setPeriodicWave(waves.thin)
+          osc.frequency.value = hz(midi)
+          osc.detune.value = cents
+          osc.connect(into)
+          osc.start(t)
+          osc.stop(until(end + 0.01))
+        }
+      }
+    },
+
     /** A kettledrum: a drumhead's own uneven partials, the low ones ringing longest, under the stick's knock. */
     timpani(_part, dest, t, note) {
       const f = hz(note.pitches[0]!)
@@ -1131,6 +1174,72 @@ export function createKit(ctx: BaseAudioContext, seed = 7): Kit {
         node.start(t)
         node.stop(until(end + 0.2))
       }
+    },
+
+    /**
+     * A bass guitar through a fuzz pedal, split two ways as a distorted bass is recorded: the low
+     * end kept clean (a sine at the note, which no clip has smeared), and the string pushed hard
+     * into a clip with a peak where a bass growls, the fizz rolled off as a bass cabinet does. An
+     * accent (`!`) barks: brighter and louder. A ghost (`?`) is the string damped. `1+5` is a power
+     * chord, which the clip makes one rough note; `1>2` slides up the neck; `sweep` opens the
+     * tone, the pedal's filter turned over a section. Its home is octave 1.
+     */
+    grind(_part, dest, t, note) {
+      const muted = note.vel < 0.6
+      const [from, to] = note.open ?? [0.55, 0.55]
+      const pitches = note.arp ? [note.pitches[0]!] : note.pitches
+      const slide = note.arp ? hz(note.pitches.at(-1)!) / hz(pitches[0]!) : 1
+      const end = t + note.d
+      const bark = muted ? 0.5 : note.vel * note.vel
+      const slid = (param: AudioParam, at: number): void => {
+        param.setValueAtTime(at, t)
+        if (slide === 1) return
+        param.setValueAtTime(at, t + note.d * 0.35)
+        param.exponentialRampToValueAtTime(at * slide, t + note.d * 0.7)
+      }
+      const off = (gain: AudioParam, peak: number): void => {
+        gain.setValueAtTime(0, t)
+        gain.linearRampToValueAtTime(peak, t + 0.004)
+        gain.setTargetAtTime(0, end, muted ? 0.012 : 0.025)
+      }
+
+      const shut = muted ? 600 : 900
+      const settled = opening(from, shut, 4200)
+      const tone = filter('lowpass', settled, 0.9)
+      tone.frequency.setValueAtTime(settled * (1 + bark), t)
+      tone.frequency.exponentialRampToValueAtTime(settled, t + 0.09)
+      tone.frequency.linearRampToValueAtTime(opening(to, shut, 4200), Math.max(t + 0.1, end))
+      const dirty = quiet()
+      // At a part's level of 0.8 it sits with `pick` at 0.75: it measured 3 dB over before this (Ensonya's music lab, 2026-12-17).
+      off(dirty.gain, muted ? 0.09 : 0.07 + bark * 0.085)
+      const into = level(2.2 / Math.sqrt(pitches.length))
+      into
+        .connect(peaking(240, 0.9, 8))
+        .connect(drive(14))
+        // Under this the clean side has the note; the clip's own lows only beat against it.
+        .connect(filter('highpass', 95))
+        .connect(peaking(900, 1.2, 4))
+        .connect(tone)
+        .connect(dirty)
+        .connect(dest)
+      for (const midi of pitches) {
+        // The clip holds a dying string at full level until it is nearly gone, so a damped string is a very short one.
+        const { buffer, rate } = string(midi, muted ? 0.3 : 0.6, muted ? 0.25 : 3.5)
+        const source = ctx.createBufferSource()
+        source.buffer = buffer
+        slid(source.playbackRate, rate)
+        source.connect(into)
+        source.start(t)
+        source.stop(until(end + 0.15))
+      }
+
+      const body = ctx.createOscillator()
+      slid(body.frequency, hz(Math.min(...pitches)))
+      const clean = quiet()
+      off(clean.gain, muted ? 0.11 : 0.14 + bark * 0.07)
+      body.connect(drive(1.5)).connect(filter('lowpass', 260)).connect(clean).connect(dest)
+      body.start(t)
+      body.stop(until(end + 0.15))
     },
 
     /**

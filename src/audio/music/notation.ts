@@ -67,6 +67,10 @@ export type Voice =
   | 'chant' | 'marimba' | 'pwm' | 'tri'
   // A marching band's low brass: it blares, and slides between two notes (`5,>1`).
   | 'trombone'
+  // A bass guitar through a fuzz pedal: it growls, barks on an accent (`!`) and opens with `sweep`.
+  | 'grind'
+  // A Highland bagpipe's chanter: one level, no rests, a band of three or (`thin`) one piper. Its drones are `drone`.
+  | 'pipes'
 export const DRUMS = [
   'kick', 'war', 'snare', 'hat', 'open', 'tamb', 'frame', 'tom', 'crash', 'impact', 'taiko', 'ka', 'stomp', 'slam', 'clank', 'hiss',
   // Hands and wood, a rock kit's ride and floor tom, a crowd's clap, and the sound chip's kick and snare.

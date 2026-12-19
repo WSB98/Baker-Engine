@@ -69,10 +69,12 @@ A part: `octave` (where degree 1 sits; 4 holds middle C), `level`, `pan`, `hall`
 | `chug` | a rhythm guitar | `1+5` or `1+5+1'` power chords; `?` palm mutes | 0.8 |
 | `fuzz` | a synth pushed into a guitar | riffs with a `sweep`, industrial chords | 0.7 |
 | `pick` | a bass guitar | rock and groove bass lines; `1>3` slides | 0.9 |
+| `grind` | a bass guitar through a fuzz pedal | a line that leads or answers, at octave 1: `!` barks, `?` is damped, `1'+5'` a power chord, `1>2` a slide, `sweep` the pedal's filter opening over a build | 0.8 |
 | `bass` | a synth bass | steady eighths under anything | 0.9 |
 | `sub` | a sine under everything | one long note a bar; `5,>1` slides | 0.5 |
 | `reese` | two saws that roll | a bass that builds with `sweep` | 0.7 |
 | `drone`, `timpani` | a held low fifth, a tuned drum | under an introduction; hits on the root | 0.5, 0.8 |
+| `pipes` | a Highland bagpipe's chanter: one level, no rests, no vibrato | a tune inside nine notes (the flat seventh under the tonic to the tonic above, Mixolydian), `gate: 1`; gracenotes as notes about 50 ms long on a fine grid; three chanters, or one with `thin`; `drone` under it as `1,+1` an octave down | 0.8 |
 | `siren`, `riser` | a rising wail, a swell into a drop | one long note at the end of a build | 0.5, 0.6 |
 | `supersaw` | seven detuned saws a note, the trance lead and pad | riffs in sixteenths with `gate` 0.45; long leads; `attack` for a pad, `thin` for chords; `sweep` opens its filter | 0.6 to 0.9 lead, 0.3 pad |
 | `screech` | a clipped saw and square through a moving resonance, the hardstyle screech | riffs that scoop into each note; `4>5` bends; `sweep` sets how piercing | 0.6 to 0.7 |
