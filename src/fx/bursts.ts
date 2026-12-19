@@ -1,5 +1,5 @@
 import { PlaneGeometry, Vector3, type IUniform } from 'three'
-import { InstancedLayer, type LayerHost } from '../render'
+import { InstancedLayer, type EmitOptions, type LayerHost } from '../render'
 
 /**
  * Bursts: a pool of short-lived sprites (splashes, sparks, shed snow, blown leaves) that move in closed
@@ -149,9 +149,12 @@ export class Bursts {
     return this.layer.capacity
   }
 
-  /** Play one burst for `seconds`, from `at` (stage seconds, default now). */
-  emit(b: Burst, seconds: number, at?: number): void {
-    this.layer.emit(b, seconds, at)
+  /**
+   * Play one burst for `seconds`, from `at` (stage seconds, default now). `keepAwake: false` lets a
+   * steady emitter play on the frames ambient motion draws anyway (`InstancedLayer.emit`).
+   */
+  emit(b: Burst, seconds: number, at?: number, options?: EmitOptions): void {
+    this.layer.emit(b, seconds, at, options)
   }
 
   clear(): void {

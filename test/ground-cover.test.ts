@@ -16,22 +16,68 @@ const meadow: CoverSite = {
   },
 }
 
-const make = (site = meadow, budget = 1000, seed = 7) => new GroundCover(site, () => new MeshBasicMaterial(), { rings: RINGS, seed, budget, metre: 1 })
+/** Grass and a pebble or stone at every spot, unclumped, but in a pond west of x = -4 if `pond`. */
+const everywhere = (pond: boolean): CoverSite => ({
+  at(x: number, _z: number, spot: CoverSpot) {
+    if (pond && x < -4) return false
+    Object.assign(spot, { y: 0.5, grass: 1, flowers: 0.2, pebbles: 0.6, stones: 0.4, r: 0.1, g: 0.3, b: 0.08, dry: 0 })
+    return true
+  },
+})
+
+const make = (site = meadow, budget = 1000, seed = 7, clumping?: number) =>
+  new GroundCover(site, () => new MeshBasicMaterial(), { rings: RINGS, seed, budget, metre: 1, ...(clumping === undefined ? {} : { clumping }) })
 const meshes = (c: GroundCover) => c.object.children as Mesh[]
-const arrays = (c: GroundCover) => meshes(c).flatMap((m) => ['iA', 'iB', 'iC', 'iD'].map((n) => Array.from(m.geometry.getAttribute(n).array)))
-const sizes = (c: GroundCover, mesh: number) => {
-  const b = meshes(c)[mesh]!.geometry.getAttribute('iB')
-  return Array.from({ length: b.count }, (_, i) => b.getX(i))
-}
+const drawn = (m: Mesh) => (m.geometry as InstancedBufferGeometry).instanceCount
+/** A draw's pieces as drawn, each its 16 floats: only the first `instanceCount` count. */
+const rows = (m: Mesh) => Array.from({ length: drawn(m) }, (_, k) => ['iA', 'iB', 'iC', 'iD'].flatMap((n) => Array.from(m.geometry.getAttribute(n).array.slice(k * 4, k * 4 + 4))))
+const arrays = (c: GroundCover) => meshes(c).map(rows)
+const sizes = (c: GroundCover, mesh: number) => rows(meshes(c)[mesh]!).map((r) => r[4]!)
+
+const SLOTS = { plants: 25 * 10 + 9 * 6, stones: 25 * 2 + 9 * 3 }
 
 describe('ground cover', () => {
-  test('two draws, a fixed count of pieces: every slot of every ring', () => {
+  test('two draws over a fixed count of slots, nothing drawn before a tile is written', () => {
     const c = make()
     expect(meshes(c)).toHaveLength(2)
-    const [plants, stones] = meshes(c).map((m) => (m.geometry as InstancedBufferGeometry).instanceCount)
-    expect(plants).toBe(25 * 10 + 9 * 6)
-    expect(stones).toBe(25 * 2 + 9 * 3)
-    expect(c.stats.triangles).toBe(plants! * (6 + 4) + stones! * 15)
+    expect(meshes(c).map(drawn)).toEqual([0, 0])
+    expect(c.stats.slots).toEqual(SLOTS)
+    expect(c.stats.triangles).toBe(0)
+  })
+
+  test('packed live first, in slot order: the pieces drawn are those that grow, as when every slot was drawn', () => {
+    // Where everything grows, every slot is live: the draws are the slots, in slot order, as before.
+    const full = make(everywhere(false), 1000, 7, 0)
+    full.update({ x: -4, y: 1, z: 0 }, { x: 0, z: 1 })
+    expect(meshes(full).map(drawn)).toEqual([SLOTS.plants, SLOTS.stones])
+    expect(full.stats.triangles).toBe(SLOTS.plants * (6 + 4) + SLOTS.stones * 15)
+    // With a pond across the windows, the pieces drawn are the same pieces less those in it, in the
+    // same order: packing drops only what has no size (an empty slot drew nothing), so a frame is unchanged.
+    const pond = make(everywhere(true), 1000, 7, 0)
+    pond.update({ x: -4, y: 1, z: 0 }, { x: 0, z: 1 })
+    for (const m of [0, 1]) {
+      const kept = rows(meshes(full)[m]!).filter((r) => r[0]! >= -4)
+      expect(kept.length).toBeGreaterThan(10)
+      expect(kept.length).toBeLessThan(drawn(meshes(full)[m]!) - 10)
+      expect(rows(meshes(pond)[m]!)).toEqual(kept)
+    }
+    expect(pond.stats.plants).toBe(drawn(meshes(pond)[0]!))
+    expect(pond.stats.stones).toBe(drawn(meshes(pond)[1]!))
+    expect(pond.stats.triangles).toBe(pond.stats.plants * (6 + 4) + pond.stats.stones * 15)
+    // Every piece drawn has a size.
+    for (const m of meshes(pond)) for (const r of rows(m)) expect(r[4]!).toBeGreaterThan(0)
+  })
+
+  test('a window where nothing grows issues no draw, and grows again when the camera returns', () => {
+    const c = make()
+    c.update({ x: 0, y: 1, z: 0 }, { x: 0, z: 1 })
+    const there = meshes(c).map(drawn)
+    expect(there[0]).toBeGreaterThan(0)
+    c.update({ x: -60, y: 1, z: 0 }, { x: 0, z: 1 })
+    expect(meshes(c).map(drawn)).toEqual([0, 0])
+    expect(c.stats.triangles).toBe(0)
+    c.update({ x: 0, y: 1, z: 0 }, { x: 0, z: 1 })
+    expect(meshes(c).map(drawn)).toEqual(there)
   })
 
   test('a tuft is its blades and a four-sided head; a stone fifteen faces; every normal a unit long', () => {
@@ -53,9 +99,7 @@ describe('ground cover', () => {
     const grown = sizes(c, 0).filter((s) => s > 0)
     expect(grown.length).toBeGreaterThan(100)
     // Nothing grew in the pond.
-    const iA = meshes(c)[0]!.geometry.getAttribute('iA')
-    const iB = meshes(c)[0]!.geometry.getAttribute('iB')
-    for (let i = 0; i < iA.count; i++) if (iB.getX(i) > 0) expect(iA.getX(i)).toBeGreaterThanOrEqual(-4)
+    for (const r of rows(meshes(c)[0]!)) expect(r[0]!).toBeGreaterThanOrEqual(-4)
   })
 
   test('the same seed grows the same cover; another seed another', () => {

@@ -57,6 +57,12 @@ export interface RingSpec<Item, Name extends string> extends BaseSpec<Item, Name
 
 export type LayerSpec<Item, Name extends string> = SyncSpec<Item, Name> | RingSpec<Item, Name>
 
+/** How a ring-mode `emit` treats the stage. */
+export interface EmitOptions {
+  /** Keep the stage drawing at its full rate until the item ends. Default true. */
+  readonly keepAwake?: boolean
+}
+
 /** Far enough in the past that any `t` computed from it is long finished: an empty ring slot. */
 const NEVER = -1e6
 
@@ -114,15 +120,21 @@ export class InstancedLayer<Item, Name extends string = string> {
     this.host.wake()
   }
 
-  /** Ring mode: play one item from `at` (stage seconds, default now) for `seconds`. Keeps the stage rendering until it ends. */
-  emit(item: Item, seconds: number, at = this.host.now()): void {
+  /**
+   * Ring mode: play one item from `at` (stage seconds, default now) for `seconds`. Keeps the stage
+   * rendering at its full rate until it ends, unless `keepAwake` is false: then it asks for one frame
+   * only, and the item plays on the frames the stage draws anyway. That is for a steady emitter on a
+   * scene ambient motion already redraws (spray off a moving bow), which would otherwise hold the
+   * stage at the display's rate for as long as it emits, whatever the ambient rate.
+   */
+  emit(item: Item, seconds: number, at = this.host.now(), { keepAwake = true }: EmitOptions = {}): void {
     if (!this.span) throw new Error('emit() is for ring-mode layers; sync layers sync()')
     const i = this.next
     this.next = (this.next + 1) % this.spec.capacity
     this.spec.write(item, i, this.attributes)
     this.span.setXY(i, at, seconds)
     this.touch()
-    this.host.wake(at + seconds)
+    this.host.wake(keepAwake ? at + seconds : 0)
   }
 
   /** Empty the layer: a sync layer shows nothing, a ring layer's live items vanish. */

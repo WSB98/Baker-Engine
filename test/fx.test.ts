@@ -1,11 +1,20 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, test } from 'vitest'
-import { burstAt, DistantLights, fadeGlsl, FADING, houseDice, houseSeedAt, LENS_DEPTHS, lensShift, levelShare, lightAwake, lightCrackle, lightLevel, lightLevels, lightOn, lightSeed, lightSeedAt, mergeLights, relaxStep, SEEDS, shareByHour, switchGlsl, SWITCHING, windowAt, type Burst, type LightPoint } from '../src/fx'
+import { burstAt, Bursts, DistantLights, fadeGlsl, FADING, houseDice, houseSeedAt, LENS_DEPTHS, lensShift, levelShare, lightAwake, lightCrackle, lightLevel, lightLevels, lightOn, lightSeed, lightSeedAt, mergeLights, relaxStep, SEEDS, shareByHour, switchGlsl, SWITCHING, windowAt, type Burst, type LightPoint } from '../src/fx'
 
 const still = { x: 0, y: 0, z: 0 }
 const drop: Burst = { x: 0, y: 5, z: 0, vx: 2, vy: 0, vz: 0, size: 0.1, color: [1, 1, 1], kind: 'dot' }
 
 describe('bursts', () => {
+  test('an emit keeps the stage awake to its end unless told not to', () => {
+    const calls: number[] = []
+    const host = { now: () => 2, wake: (until = 0) => void calls.push(until), uniforms: { uTime: { value: 0 } } }
+    const bursts = new Bursts(host, { capacity: 4, gravity: 1 })
+    bursts.emit(drop, 1)
+    bursts.emit(drop, 1, 2, { keepAwake: false })
+    expect(calls).toEqual([3, 0])
+  })
+
   test('start where they are born and fall under gravity, slowed by drag to a terminal speed', () => {
     expect(burstAt(drop, 0, still)).toEqual([0, 5, 0])
     const a = burstAt(drop, 1, still)

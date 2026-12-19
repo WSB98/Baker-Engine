@@ -8,7 +8,8 @@ import { GUST_GLSL } from './wind'
  * Tall grass and reeds: stalks waist to head high in windows of tiles round the camera, bent along
  * their length by the travelling gusts (`wind.ts`) so a gust is seen to roll across a field of them
  * as each stalk is pushed over in turn and springs back. One draw call whatever the view, or two when
- * far windows draw a simpler clump (`TallRing.simple`).
+ * far windows draw a simpler clump (`TallRing.simple`), each of only the clumps that grow (none
+ * where nothing does).
  *
  * - The tiles and windows are `GroundCover`'s method: a tile's stalks come from the seed and the tile
  *   alone, written once when it comes into view; each window keeps its tiles in slots by position
@@ -294,12 +295,27 @@ export function clumpGeometry(blades = 4, segments = 3): BufferGeometry {
 
 type Attrs = Record<'iA' | 'iB' | 'iC' | 'iD', InstancedBufferAttribute>
 
-/** One draw: a clump geometry instanced over its rings' slots. */
+/**
+ * One draw: a clump geometry instanced over its rings' live clumps. Every slot's clumps are kept in
+ * `slots` (16 floats each, `iA` to `iD`), and the live ones packed in slot order to the front of the
+ * attributes, whose `instanceCount` is the live count: a window where little grows draws little, and
+ * one where nothing grows issues no draw (three skips an instance count of 0, its shader still made).
+ */
 interface Draw {
   readonly mesh: Mesh
+  readonly geometry: InstancedBufferGeometry
   readonly attrs: Attrs
-  readonly triangles: number
+  readonly slots: Float32Array
+  readonly live: Uint8Array
+  /** Triangles a clump. */
+  readonly clump: number
+  /** Live clumps packed at the last update. */
+  drawn: number
+  /** A slot was written since the last pack. */
+  dirty: boolean
 }
+
+const ATTRS = ['iA', 'iB', 'iC', 'iD'] as const
 
 interface RingState {
   readonly ring: TallRing
@@ -316,7 +332,7 @@ const EMPTY = 0x7fffffff
 
 /** Tall grass round the camera: one draw call, two with `simple` rings. */
 export class TallGrass {
-  /** Add to the scene; hide it where no ring could show (it is drawn from all its slots). */
+  /** Add to the scene; hide it where no ring could show (its live clumps are drawn whatever the view). */
   readonly object = new Group()
   /** `uTallMetre` is the options' `metre`: the gust field is in metres. */
   readonly uniforms: { readonly uTallWind: IUniform<Vector4>; readonly uTallMetre: IUniform<number> }
@@ -357,16 +373,25 @@ export class TallGrass {
       const clump = simple ? clumpGeometry(blades, segments) : clumpGeometry(options.blades ?? 4, options.segments ?? 3)
       const g = new InstancedBufferGeometry()
       for (const name of ['position', 'normal', 'aPart', 'aBlade'] as const) g.setAttribute(name, clump.getAttribute(name))
-      // Every slot starts empty: no size, so nothing shows until a tile is written.
       const attr = () => new InstancedBufferAttribute(new Float32Array(Math.max(1, count) * 4), 4)
       const attrs: Attrs = { iA: attr(), iB: attr(), iC: attr(), iD: attr() }
       for (const [n, a] of Object.entries(attrs)) g.setAttribute(n, a)
-      g.instanceCount = count
+      // Every slot starts empty: nothing is drawn until a tile is written.
+      g.instanceCount = 0
       const mesh = new Mesh(g, mat)
       mesh.name = simple ? 'tall-grass:simple' : 'tall-grass'
       // Placed by attributes the CPU bounds never see.
       mesh.frustumCulled = false
-      const draw: Draw = { mesh, attrs, triangles: (count * clump.getAttribute('position').count) / 3 }
+      const draw: Draw = {
+        mesh,
+        geometry: g,
+        attrs,
+        slots: new Float32Array(count * 16),
+        live: new Uint8Array(count),
+        clump: clump.getAttribute('position').count / 3,
+        drawn: 0,
+        dirty: false,
+      }
       this.draws.push(draw)
       this.object.add(mesh)
       let base = 0
@@ -380,9 +405,26 @@ export class TallGrass {
     this.object.name = 'tall-grass'
   }
 
-  /** Clumps drawn (every slot, live or not), their triangles, draw calls, and tiles written by the last update and still waiting. */
-  get stats(): { readonly clumps: number; readonly triangles: number; readonly draws: number; readonly written: number; readonly pending: number } {
-    return { clumps: this.count, triangles: this.draws.reduce((n, d) => n + d.triangles, 0), draws: this.draws.length, written: this.written, pending: this.pending }
+  /**
+   * Clumps drawn (the live ones; `slots` is every slot, live or not), their triangles, draw calls
+   * (none for a draw with nothing live), and tiles written by the last update and still waiting.
+   */
+  get stats(): {
+    readonly clumps: number
+    readonly slots: number
+    readonly triangles: number
+    readonly draws: number
+    readonly written: number
+    readonly pending: number
+  } {
+    return {
+      clumps: this.draws.reduce((n, d) => n + d.drawn, 0),
+      slots: this.count,
+      triangles: this.draws.reduce((n, d) => n + d.drawn * d.clump, 0),
+      draws: this.draws.filter((d) => d.drawn > 0).length,
+      written: this.written,
+      pending: this.pending,
+    }
   }
 
   /**
@@ -417,6 +459,7 @@ export class TallGrass {
       this.write(q.ring, q.slot, q.i, q.j)
       this.written++
     }
+    for (const d of this.draws) if (d.dirty) pack(d)
   }
 
   /** Forget every tile, so the next updates write them anew (the site changed: a season, an edit). */
@@ -435,7 +478,7 @@ export class TallGrass {
     const m = this.metre
     const scale = ring.scale ?? 1
     const spot = this.spot
-    const A = r.draw.attrs
+    const { slots: S, live } = r.draw
     const first = r.base + slot * ring.clumps
     for (let k = 0; k < ring.clumps; k++) {
       // Every spot takes the same draws whatever grows there, so a tile is the same whatever its neighbours.
@@ -450,28 +493,58 @@ export class TallGrass {
       const tone = 0.88 + 0.24 * rand()
       const phase = rand()
       const at = first + k
-      if (!this.site.at(x, z, spot) || roll >= spot.grass) {
-        A.iA.setXYZW(at, x, 0, z, 0)
-        A.iB.setXYZW(at, 0, 0, 0, 1)
-        A.iC.setXYZW(at, 0, 0, 0, 0)
-        A.iD.setXYZW(at, 0, 0, 0, 0)
-        continue
-      }
+      const grows = this.site.at(x, z, spot) && roll < spot.grass
+      live[at] = grows ? 1 : 0
+      if (!grows) continue
       // A clump's blades fan about a third as wide as it is tall: each ribbon stands for a sheaf of
       // blades, so a field reads full with few triangles.
       const height = spot.height * m * tall
-      A.iA.setXYZW(at, x, spot.y, z, yaw)
-      A.iB.setXYZW(at, height * 0.3 * wide * scale, height, plume < spot.plumes ? PLUME : 0, rank)
-      A.iC.setXYZW(at, spot.r * tone, spot.g * tone, spot.b * tone, spot.dry)
-      A.iD.setXYZW(at, spot.stiffness, phase, 0, ring.reach)
+      const o = at * 16
+      // iA: root and yaw; iB: width, height, plume, rank; iC: colour and dryness; iD: stiffness, phase, reach.
+      S[o] = x
+      S[o + 1] = spot.y
+      S[o + 2] = z
+      S[o + 3] = yaw
+      S[o + 4] = height * 0.3 * wide * scale
+      S[o + 5] = height
+      S[o + 6] = plume < spot.plumes ? PLUME : 0
+      S[o + 7] = rank
+      S[o + 8] = spot.r * tone
+      S[o + 9] = spot.g * tone
+      S[o + 10] = spot.b * tone
+      S[o + 11] = spot.dry
+      S[o + 12] = spot.stiffness
+      S[o + 13] = phase
+      S[o + 14] = 0
+      S[o + 15] = ring.reach
     }
     r.owner[slot * 2] = i
     r.owner[slot * 2 + 1] = j
-    if (ring.clumps > 0) {
-      for (const a of Object.values(A)) {
-        a.addUpdateRange(first * 4, ring.clumps * 4)
-        a.needsUpdate = true
-      }
-    }
+    if (ring.clumps > 0) r.draw.dirty = true
+  }
+}
+
+/**
+ * Copy a draw's live clumps, in slot order, to the front of its attributes and draw that many. Slot
+ * order keeps the clumps drawn and their order exactly as when every slot was drawn and an empty one
+ * had no size, so a frame is unchanged; only the empty ones' work goes.
+ */
+function pack(d: Draw): void {
+  const { slots, live, attrs } = d
+  const out = ATTRS.map((n) => attrs[n].array as Float32Array)
+  let n = 0
+  for (let k = 0; k < live.length; k++) {
+    if (!live[k]) continue
+    for (let a = 0; a < 4; a++) out[a]!.set(slots.subarray(k * 16 + a * 4, k * 16 + a * 4 + 4), n * 4)
+    n++
+  }
+  d.drawn = n
+  d.geometry.instanceCount = n
+  d.dirty = false
+  if (!n) return
+  for (const name of ATTRS) {
+    attrs[name].clearUpdateRanges()
+    attrs[name].addUpdateRange(0, n * 4)
+    attrs[name].needsUpdate = true
   }
 }

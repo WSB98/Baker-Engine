@@ -61,6 +61,27 @@ describe('InstancedLayer', () => {
     expect(layer.mesh.count).toBe(2)
   })
 
+  test('a ring emit keeps the stage awake to its end by default, and only asks for a frame with keepAwake false', () => {
+    const calls: number[] = []
+    const h = { ...host(), wake: (until = 0) => void calls.push(until) }
+    const layer = new InstancedLayer<{ v: number }, 'aValue'>(h, {
+      mode: 'ring',
+      geometry: new PlaneGeometry(),
+      capacity: 4,
+      attributes: { aValue: 1 },
+      ...SHADERS,
+      write: (item, i, a) => a.aValue.setX(i, item.v),
+    })
+    layer.emit({ v: 1 }, 0.5, 3)
+    layer.emit({ v: 2 }, 0.5, 3, { keepAwake: true })
+    layer.emit({ v: 3 }, 0.5, 3, { keepAwake: false })
+    expect(calls).toEqual([3.5, 3.5, 0])
+    // The item is stamped all the same: it plays on whatever frames the stage draws.
+    const span = layer.mesh.geometry.getAttribute('aSpan')
+    expect([span.getX(2), span.getY(2)]).toEqual([3, 0.5])
+    expect(layer.attributes.aValue.getX(2)).toBe(3)
+  })
+
   test('the time uniform is the host\'s own object, so every layer animates on one clock', () => {
     const h = host()
     const layer = new InstancedLayer(h, { mode: 'sync', geometry: new PlaneGeometry(), capacity: 1, attributes: {}, ...SHADERS, write: () => {} })

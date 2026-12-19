@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Solid, type V3 } from '../src/art'
 import { surfaceCode } from '../src/render'
-import { anchor, cask, Hull, lantern, MATERIALS, paint, shrouds, stations, tinted, type HullLines } from '../src/world'
+import { anchor, cask, casement, doorIron, dormer, Hull, lantern, MATERIALS, onFace, paint, pentRoof, proud, ridgeRoll, roofCourses, shrouds, shutters, stackTop, stations, tinted, type HullLines, type OnFace, type RoofSlope } from '../src/world'
 
 /** A cog's lines, as Ensonya RTS's `kit/cog.ts` gives them. */
 const COG: HullLines = {
@@ -118,5 +118,85 @@ describe('rigging and deck fittings', () => {
     const all = triangles(s.geometry())
     expect(all.length).toBeGreaterThan(0)
     expect(all.every(agrees)).toBe(true)
+  })
+})
+
+describe('the building kit', () => {
+  const timber = paint({ colour: [0.42, 0.04, 50], surface: 'timber' })
+  const tile = paint({ colour: [0.56, 0.09, 40], surface: 'tile' })
+  const iron = paint(MATERIALS.iron)
+  /** A wall's face looking along +x, its window's foot at (1, 0.5, 2). */
+  const face: OnFace = { at: [1, 0.5, 2], yaw: Math.PI / 2 }
+  const built = (draw: (s: Solid) => void): Solid => {
+    const s = new Solid()
+    draw(s)
+    return s
+  }
+
+  it('places a point across, up and out of a face as a solid turns its boxes', () => {
+    expect(onFace(face, 0, 0, 0.1)).toEqual([1.1, 0.5, 2])
+    const across = onFace(face, 0.1, 0.2, 0)
+    expect(across[0]).toBeCloseTo(1)
+    expect(across[1]).toBeCloseTo(0.7)
+    expect(across[2]).toBeCloseTo(1.9)
+  })
+
+  it('builds each piece to its count, every face wound the way its normal points', () => {
+    const counts: [string, Solid, number][] = [
+      ['a block out of a face, its back left out', built((s) => proud(s, face, 0, 0, 0.1, 0.1, 0.01, timber)), 10],
+      ['a cross casement', built((s) => casement(s, face, 0.05, 0.07, timber)), 60],
+      ['a pair of shutters', built((s) => shutters(s, face, 0.05, 0.07, timber)), 24],
+      ['a pair of ledged shutters', built((s) => shutters(s, face, 0.05, 0.07, timber, { ledge: timber })), 72],
+      ['a door\'s ironwork', built((s) => doorIron(s, face, 0.04, 0.08, iron)), 60],
+      ['a pent roof on brackets', built((s) => pentRoof(s, face, 0.07, 0.016, 0.007, tile, timber)), 26],
+      ['a bare dormer', built((s) => dormer(s, face, { w: 0.05, h: 0.04, rise: 0.02 }, 1, { walls: timber, roof: tile, glass: iron })), 17],
+      ['a dormer with its casement', built((s) => dormer(s, face, { w: 0.05, h: 0.04, rise: 0.02 }, 1, { walls: timber, roof: tile, glass: iron, frame: timber })), 67],
+      ['a ridge of four tiles', built((s) => ridgeRoll(s, [0, 1, 0], [0.088, 1, 0], 0.0075, tile, 0.022)), 80],
+      ['a stack top with three pots', built((s) => stackTop(s, [0, 1, 0], 0.07, 0.04, 0, timber, tile, 3)), 24 + 3 * 36],
+    ]
+    for (const [what, s, n] of counts) {
+      expect(s.triangles, what).toBe(n)
+      expect(triangles(s.geometry()).every(agrees), what).toBe(true)
+    }
+  })
+
+  it('swings shutters out from the wall either side of their opening, and their ledges face out', () => {
+    const s = built((o) => shutters(o, { at: [0, 0, 0], yaw: 0 }, 0.05, 0.07, timber, { ledge: iron }))
+    const g = s.geometry()
+    const all = triangles(g)
+    // Nothing behind the wall, nothing over the opening.
+    expect(all.every((t) => t.p.every((p) => p[2] > -0.002))).toBe(true)
+    expect(all.every((t) => t.p.every((p) => Math.abs(p[0]) > 0.025 - 1e-6))).toBe(true)
+    // Each leaf's ledges stand further out of the wall than the leaf itself.
+    const colour = g.getAttribute('color')
+    const isLedge = (k: number) => Math.abs(colour.getX(k * 3) - iron.rgb[0]) < 1e-6
+    const mid = (t: { readonly p: V3[] }) => (t.p[0]![2] + t.p[1]![2] + t.p[2]![2]) / 3
+    for (const side of [-1, 1]) {
+      const own = all.map((t, k) => ({ t, k })).filter(({ t }) => Math.sign(t.p[0]![0]) === side)
+      const ledges = own.filter(({ k }) => isLedge(k))
+      const leaf = own.filter(({ k }) => !isLedge(k))
+      const mean = (xs: typeof own) => xs.reduce((sum, { t }) => sum + mid(t), 0) / xs.length
+      expect(ledges.length).toBe(24)
+      expect(mean(ledges)).toBeGreaterThan(mean(leaf))
+    }
+  })
+
+  it('lays a slope in courses: each butt stands proud of the slope, every top looks up, pieces in a running bond', () => {
+    // A 45-degree slope a unit wide, rising 0.1 over 0.1 toward -z.
+    const slope: RoofSlope = { eave: [[0, 0, 0], [1, 0, 0]], ridge: [[0, 0.1, -0.1], [1, 0.1, -0.1]] }
+    const strips = built((s) => roofCourses(s, slope, tile.rgb, { course: 0.02, butt: 0.003 }))
+    // 7 courses (0.141 over 0.02), one strip each: a top, a butt and an end at each verge.
+    expect(strips.triangles).toBe(7 * 6)
+    const pieces = built((s) => roofCourses(s, slope, tile.rgb, { course: 0.02, butt: 0.003, piece: 0.25, ragged: true, seed: 4 }))
+    // Four pieces a course, every other course five with its joints half a piece over.
+    expect(pieces.triangles).toBe(4 * 4 * 4 + 3 * 5 * 4 + 7 * 2)
+    const all = triangles(pieces.geometry())
+    expect(all.every(agrees)).toBe(true)
+    // Every point on or over the slope's plane (y + z = 0 through the eave), none more than a butt and a quarter over it.
+    const over = (p: V3) => (p[1] + p[2]) / Math.SQRT2
+    expect(all.every((t) => t.p.every((p) => over(p) > -1e-6 && over(p) < 0.003 * 1.25 + 1e-6))).toBe(true)
+    // The same seed lays the same roof.
+    const again = built((s) => roofCourses(s, slope, tile.rgb, { course: 0.02, butt: 0.003, piece: 0.25, ragged: true, seed: 4 }))
+    expect(Array.from(again.geometry().getAttribute('position').array)).toEqual(Array.from(pieces.geometry().getAttribute('position').array))
   })
 })

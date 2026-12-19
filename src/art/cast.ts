@@ -23,7 +23,8 @@ import { toon, type Hook, type ToonLook } from './toon'
  * figure). Still one draw.
  *
  * A change of act eases in too, over `ACT_FADE` (0.25 s): Cast sees an actor's act change as it
- * writes the row, and keeps the act before and that act's own beat (the ninth texel) and when it
+ * writes the row, and keeps the act before and that act's own beat (the ninth texel's x and y; its z
+ * is `Actor.wade`) and when it
  * changed (the fifth texel's w). The shader poses both acts while within the fade and mixes them;
  * a figure that keeps its act takes one compare more and draws as before.
  */
@@ -40,6 +41,12 @@ export interface Actor {
   phase: number
   /** 0 standing to about 0.6 striding. */
   stride: number
+  /**
+   * Wading, 0 to 1 (`gaitLeg`'s `wade`): knees lifted high through each step, as through water and
+   * reeds, growing with the pace. Optional, 0 when left out. Ease it as the ground changes: the act's
+   * fade does not cover it.
+   */
+  wade?: number
   /**
    * Arms raised forward, radians. With no act, an arm bends at the elbow as it comes up, as one
    * reaching or lifting does: raised 0.4 it is in `carry`'s pose, and past 1.2 straight again.
@@ -182,7 +189,7 @@ const HEAD = /* glsl */ `
 /**
  * The pose. Rows: 0 place (x, y, z, heading), 1 gait (scale, phase, stride, frame), 2 arms (right,
  * left, head turn, crest), 3 act (act, beat, show, hip height), 4 fade, nod and poll, 5 the vertex hook's
- * own (`Actor.cloth`). An act (`ACTS`) sets
+ * own (`Actor.cloth`), 6 the hands, 7 the arm frame, 8 the act before, its beat, and wading. An act (`ACTS`) sets
  * the arms' raise, their turn in toward the middle and the elbows' bend, the head's turn and nod, the
  * upper body's bend and lean about the hips, and for sitting the legs forward, the knees bent and the
  * hips down, on the clock `uTime + beat`. A limb first bends at its knee or elbow (`aBend`: what is
@@ -221,10 +228,11 @@ const poseOf = (hook: string) => /* glsl */ `
   // right leg half a cycle on from the left; the arms' swing for the shoulders. A creature's as before.
   vec3 legR = vec3(0.0), legL = vec3(0.0);
   float swing = sin(gait.y) * gait.z;
-  // Standing, both are nothing.
+  // Standing, both are nothing. Wading (texel 8's z) lifts the knees; fetched only for a figure on the move.
   if (gait.w < 0.5 && gait.z > 0.0) {
-    legR = gaitLeg(gait.y + 3.1415927, gait.z);
-    legL = gaitLeg(gait.y, gait.z);
+    float wade = texelFetch(uRows, ivec2(8, id), 0).z;
+    legR = gaitLeg(gait.y + 3.1415927, gait.z, wade);
+    legL = gaitLeg(gait.y, gait.z, wade);
     swing = gaitSwing(gait.y, gait.z);
   }
   mat3 R = mat3(1.0);
@@ -1031,7 +1039,7 @@ export class Cast {
     const was = this.changed(a)
     const data = this.rows.image.data as Float32Array
     data.set(
-      [a.x, a.y, a.z, a.heading, a.scale, a.phase, a.stride, frame === 'dragon' ? 1 : 0, a.armR, a.armL, a.turn, a.crest, a.act, a.beat, a.show, a.hip, fade, a.nod, a.poll, was.since, ...a.cloth, ...a.hands, ...a.reach, was.act, was.beat, 0, 0],
+      [a.x, a.y, a.z, a.heading, a.scale, a.phase, a.stride, frame === 'dragon' ? 1 : 0, a.armR, a.armL, a.turn, a.crest, a.act, a.beat, a.show, a.hip, fade, a.nod, a.poll, was.since, ...a.cloth, ...a.hands, ...a.reach, was.act, was.beat, a.wade ?? 0, 0],
       instance * ROWS * 4,
     )
     this.rows.needsUpdate = true

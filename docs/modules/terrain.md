@@ -81,8 +81,13 @@ slopeAt(land, x, z)                                    // rise over run
   wetland weight), so a marsh meets its shore with no step. Without the coast rule's lift a marsh
   could not exist: every land sample stood at least `beach` over the water and every water sample
   `shallow` under it. Left out or empty, the land is built exactly as before:
-  `test/terrain.test.ts` pins three lands' hashes taken before the field existed, plain, rained and
-  dug, and Ensonya's canon land hash is unchanged.
+  `test/terrain.test.ts` pins four lands' hashes taken before the field existed, plain, rained, dug
+  and ramped, and Ensonya's canon land hash was unchanged until it named a marsh.
+  - **Causeways.** Where a `ramp` stamp's way runs over a wetland, the band's top rises to the way
+    there (the highest way, where two cross): a level bank built across a marsh stands at its own
+    height, whether the ramp built the wetland up or cut its hummocks down, and its banks rise no
+    higher than its top. A way under the band's floor is held to the floor as any sample. Ensonya's
+    two causeways across its central marsh are ramps 0.05 over the water.
 - **Output:** `Terrain` holds the height grid, its origin and spacing, each class's blend weight per
   sample (colouring and scatter read these) and the sea level; `hollows`, the dry samples below the
   sea (null when none: whatever draws water must leave these dry); and `wear`, what rain and

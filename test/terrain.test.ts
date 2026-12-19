@@ -459,6 +459,17 @@ describe('wetlands (`sea.wetlands`, 2026-12-18)', () => {
     ['plain', {}, 'b5208769'],
     ['rained and slumped', { rain, erosion: { passes: 6, talus: 1.6, rate: 0.35 } }, 'd834889f'],
     ['dug and carved', { stamps }, 'cd1c313a'],
+    // Ramps, since a ramp marks what it builds up where wetlands are named (causeways, the same day).
+    [
+      'ramped',
+      {
+        stamps: [
+          { kind: 'ramp', path: [[-6, 11], [4, 11]], width: 0.6, bank: 0.4 },
+          { kind: 'ramp', path: [[-6, -3], [0, 2], [6, -3]], width: 0.4, bank: 0.3, ends: [0.3, 0.6] },
+        ] satisfies Stamp[],
+      },
+      'b53aa673',
+    ],
   ] as const)('none named leaves a %s land as it was', (_, over, hash) => {
     const s = marsh(over)
     expect(hashOf(generateTerrain(s).heights)).toBe(hash)
@@ -493,5 +504,19 @@ describe('wetlands (`sea.wetlands`, 2026-12-18)', () => {
     // Without the band the same low country is lifted clear of the water everywhere.
     const dry = generateTerrain(marsh())
     for (let x = -7; x <= 5; x += 1) expect(heightAt(dry, x, 11)).toBeGreaterThan(SEA)
+  })
+
+  test('a ramp built up across a wetland stands as a causeway; one cut down is held to the band', () => {
+    const band = { class: 3, deepest: 0.04, highest: 0.03 }
+    const sea = { level: SEA, classes: [0], beach: 0.05, shallow: 0.1, wetlands: [band] }
+    const path: [number, number][] = [[-6, 11], [4, 11]]
+    const built = generateTerrain(marsh({ sea, stamps: [{ kind: 'ramp', path, width: 0.6, bank: 0.4, ends: [SEA + 0.1, SEA + 0.1] }] }))
+    // Its top at the height it was built to, over the band, the whole way across.
+    for (let x = -4; x <= 2; x += 0.5) expect(heightAt(built, x, 11)).toBeCloseTo(SEA + 0.1, 2)
+    // Off it the wetland keeps to its band.
+    for (let x = -4; x <= 2; x += 0.5) expect(heightAt(built, x, 13)).toBeLessThanOrEqual(SEA + band.highest + 1e-6)
+    // Cut down instead, it goes no deeper than the band's floor.
+    const cut = generateTerrain(marsh({ sea, stamps: [{ kind: 'ramp', path, width: 0.6, bank: 0.4, ends: [SEA - 0.3, SEA - 0.3] }] }))
+    for (let x = -4; x <= 2; x += 0.5) expect(heightAt(cut, x, 11)).toBeGreaterThanOrEqual(SEA - band.deepest - 1e-6)
   })
 })

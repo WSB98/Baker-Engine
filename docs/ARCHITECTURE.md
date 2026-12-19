@@ -317,6 +317,74 @@ Done is decided by these, not by judgment:
 
 ## Decisions log
 
+- **2026-12-18 (`GroundCover` draws only what grows: a change to an export's behaviour, asked
+  first).** The owner, through Ensonya RTS's lead: "Yes, with all gates". `GroundCover` drew every
+  slot of its windows, an empty one at no size, so Ensonya's desktop cover was 183,528 triangles in
+  every street view however little grew. Now each slot's piece is kept on the CPU (16 floats) and,
+  after an update that wrote a tile, the live ones are copied in slot order to the front of the
+  instance attributes, `instanceCount` the live count, as `TallGrass` does. Its constructor, options,
+  hook and `update` are unchanged. What changed: `stats.plants`, `stones` and `triangles` count the
+  pieces drawn, not every slot, and `stats.slots` (an addition) counts the slots; a draw with nothing
+  live is skipped. Slot order keeps the frame byte-identical: Ensonya's held street views hash the
+  same before and after, the cover alone and whole, on both tiers, and `test/ground-cover.test.ts`
+  holds the packed pieces to every slot's less those that do not grow, in order. Ensonya's desktop
+  street views draw 2,040 to 6,288 cover triangles now (its `docs/ARCHITECTURE.md` decisions log).
+  Churn and Wave Dash do not use it; all four repositories' gates were run (`docs/modules/art.md`,
+  Ground cover).
+- **2026-12-18 (`world/kits.ts` gains a building kit: additions).** Ensonya RTS's owner asked for its
+  market streets at the street band to stand up to a reference of timber-framed townhouses up close.
+  Added beside the ship's kits: `onFace` (a point on a wall in its own axes), `proud`, `casement`,
+  `shutters`, `doorIron`, `pentRoof`, `dormer`, `roofCourses` (stepped, ragged tile and slate courses
+  with baked butt shading), `ridgeRoll` and `stackTop`, and their types `OnFace`, `CasementSizes`,
+  `DormerSizes`, `RoofSlope` and `Courses`. Each piece leaves its back out, which a wall hides, and
+  knows no culture: a game chooses the pieces and colours. Ensonya's street level uses them at two
+  levels, a street level and a hero level for the nearest buildings (desktop mean 468 and 2,771
+  triangles a house). No export changed; Churn and Wave Dash import none of it, and all four
+  repositories' gates were run (`docs/modules/world.md`, Materials and building kits).
+- **2026-12-18, the night (wading, and TallGrass drawing only what grows).** For Ensonya RTS's
+  central marsh: people on foot wading its roads.
+  - **Fords were tried and dropped.** An optional `RoadSpec.shallows` (roads through shallow ground,
+    no bridge) took a march in Ensonya across water, against its battle rule; its lead chose to keep
+    the rule and the bridge, so `nav/roads.ts` is as committed.
+  - **`art`: wading (`Actor.wade`, `gaitLeg`'s optional `wade`; a change to the cast, under the
+    owner's standing leave for animation changes, on the animation session's checklist).** Knees
+    lifted through each swing, up to 0.35 m at a stroll, scaled by the pace so nothing standing,
+    sitting, lying or rising lifts; nothing in the stance, so the planted foot and `gaitDrop` are
+    untouched and neither foot is ever lower. It takes the row's last free slots' first (texel 8's
+    z), fetched only for a figure on the move; the CPU twins (`gaitLeg`, `limbsOf`) match the shader
+    in `test/limbs.test.ts`. With no one wading the frame is byte-identical (Ensonya's animation lab,
+    walking and running, against a build serving the committed cast, gait and limbs). Its cost,
+    Taer Torrek's street band held, 200 frames each finished by a 1-pixel read, median ms, two
+    rounds: desktop 31.1 and 31.0 before, 35.3 and 32.5 after, 39.4 and 32.2 with every figure
+    forced to wade; phone 20.7 and 16.3, 16.9 and 17.9, 17.7 and 19.8. Within run-to-run noise (the
+    first desktop round ran beside other work).
+  - **`art/tall-grass.ts` draws only live clumps (a change, the owner's "Yes, with all gates").**
+    Each draw keeps every slot on the CPU and packs the live ones, in slot order, to the front of
+    its attributes with `instanceCount` the live count; none live, no draw call. The same clumps in
+    the same order, so the same frame: Ensonya's marsh held, desktop and phone, byte-identical, the
+    triangles 449,145 to 244,093 and 75,548 to 39,903; at Taer Torrek's market 338,956 to 106,516
+    and 35 draws to 33. `stats.clumps` now counts the live, and `stats.slots` is new. No other
+    caller.
+  - Docs: `docs/modules/art.md` (Gait, Tall grass). Gates: Baker typecheck clean and 638 tests in
+    55 files; Churn 481, Wave Dash 173 and Ensonya 1380 pass with them.
+
+- **2026-12-18 (`tools/shot.ts` draws on the GPU by default).** The owner: "Yes, GPU by default".
+  Every shot ran headless Chrome on SwiftShader, which draws WebGL on the CPU; with several sessions
+  taking shots of pages that draw every refresh, one run of Ensonya's map at a near band held its
+  GPU process at 9.6 to 14 cores of a 20-thread machine and the machine at 91 to 100% (Ensonya's
+  `night.local/2026-12-18/perf.md`). Now Chrome draws on the GPU (`--use-angle=d3d11` on Windows,
+  `--enable-gpu`, `--ignore-gpu-blocklist`); `--swiftshader` is the old way, as an opt-in. A run first
+  asks which renderer WebGL gets, and with none or a software one starts Chrome again on SwiftShader
+  and prints one line saying so. The command line is otherwise unchanged (`docs/modules/tools.md`).
+- **2026-12-18 (a ring emit that need not keep the stage awake: an addition).** Ensonya RTS's owner
+  capped its idle near-zoom drawing at about 60 frames a second ("Yes, cap at 72", at 144 Hz), Baker's
+  ambient rate. Its bow spray emits drops through `Bursts` every frame a ship sails near the view, and
+  each `InstancedLayer.emit` woke the stage to the drop's end, so the stage stayed busy and drew at the
+  display's full rate whatever the ambient rate. `emit(item, seconds, at, { keepAwake: false })` asks
+  for one frame instead (`wake(0)`, which from inside a frame hook asks for none), and the item plays on
+  the frames the stage draws anyway; `Bursts.emit` passes the option through. Optional and off by
+  default: every existing caller behaves as before (`test/render.test.ts`, `test/fx.test.ts`). Gates:
+  Baker, Churn, Wave Dash and Ensonya.
 - **2026-12-18 (`render` gains `relief.ts`: an addition).** Ensonya RTS's owner asked for surface
   detail that "interacts with lighting", against a Stolen Realm street (Ensonya's street session,
   step 2). The surfaces drew courses and joints as colour only. `RELIEF_GLSL` gives each surface a
@@ -338,7 +406,10 @@ Done is decided by these, not by judgment:
     and `highest` above the water line; a sample of that class keeps its height within the band
     instead of being held under water or lifted to a beach, and land beside it is lifted only by
     the share of beach its wetland weight leaves. Unset or empty, every height is as it was: a test
-    pins three specs' hashes taken before the change (plain, rained and slumped, dug and carved).
+    pins four specs' hashes taken before the change (plain, rained and slumped, dug and carved,
+    ramped). Later the same day, for Ensonya's causeways: where a `ramp`'s way runs over a wetland
+    the band's top rises to the way, so a level bank across a marsh stands; only when wetlands are
+    named.
   - **`art/tall-grass.ts`, new.** `TallGrass` is ground cover's tile rings with clumps of narrow
     blades, reeds carrying a plume, and optional far rings of simpler clumps in a second draw. Each
     stalk bends as a spring in closed form under the travelling gust field (`GUST_GLSL`): it lags

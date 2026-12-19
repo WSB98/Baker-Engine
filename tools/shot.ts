@@ -22,8 +22,11 @@
  * Env: CHROME (browser binary), PORT (dev server port, default 5180).
  * --timeout ms (default 180000, 0 for none) ends a run that hangs: Chrome is closed and the run fails
  * with "timed out". Chrome and its child processes are always closed, and its profile removed.
+ * WebGL draws on the machine's GPU (ANGLE on D3D11 on Windows). --swiftshader draws it on the CPU
+ * instead, as every run did before 2026-12-18: a near view of Ensonya there took 14 cores. With no GPU
+ * for WebGL the run falls back to SwiftShader by itself and says so in one line.
  */
-import { spawn, spawnSync } from 'node:child_process'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -37,11 +40,13 @@ const { values, positionals } = parseArgs({
     scale: { type: 'string', default: '1' },
     // The whole run's limit, ms (0 for none): a page that never answers ends the run instead of hanging it.
     timeout: { type: 'string', default: '180000' },
+    // WebGL on the CPU (SwiftShader) rather than the GPU: for a machine without one, or to match old shots.
+    swiftshader: { type: 'boolean', default: false },
     do: { type: 'string', multiple: true, default: [] },
   },
 })
 const [page, out, query = ''] = positionals
-if (!page) throw new Error('usage: node tools/shot.ts <page> [out.png] [query] [--wait ms] [--size WxH] [--do step]...')
+if (!page) throw new Error('usage: node tools/shot.ts <page> [out.png] [query] [--wait ms] [--size WxH] [--swiftshader] [--do step]...')
 const steps = values.do.length ? values.do : [`wait:${values.wait}`, `shot:${out ?? 'shot.png'}`]
 // Git Bash hands scripts paths like /c/Users/..., which Node on Windows reads as \c\Users\... on the current
 // drive, quietly creating a stray folder at the drive root. Refuse them before anything is written.
@@ -56,15 +61,39 @@ const chrome = process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application
 const url = `http://localhost:${process.env.PORT ?? 5180}/${page}?capture&${query}`
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
+/**
+ * How WebGL is drawn. On the GPU by default (the owner, 2026-12-18: "Yes, GPU by default"): SwiftShader
+ * rasterises on the CPU, and a page that draws every refresh took 14 of a 20-thread machine's cores.
+ */
+const GPU = [...(process.platform === 'win32' ? ['--use-angle=d3d11'] : []), '--enable-gpu', '--ignore-gpu-blocklist']
+const CPU = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
+/** A WebGL renderer that draws on the CPU: Chrome's own fallback, or the OS's software driver. */
+const SOFTWARE = /swiftshader|basic render|llvmpipe|software/i
+/** The WebGL renderer the page would get, or '' with no WebGL at all. */
+const RENDERER = `(() => {
+  const gl = document.createElement('canvas').getContext('webgl2') ?? document.createElement('canvas').getContext('webgl')
+  if (!gl) return ''
+  const info = gl.getExtension('WEBGL_debug_renderer_info')
+  return String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER))
+})()`
+
 const profile = mkdtempSync(join(tmpdir(), 'baker-shot-'))
-const browser = spawn(chrome, [
-  // Port 0: Chrome picks a free port and writes it to DevToolsActivePort, so several runs can overlap.
-  '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--hide-scrollbars',
-  '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', `--window-size=${width},${height}`,
-  // Pages may make sound; a scripted run plays it through the real pipeline but never out loud.
-  '--mute-audio', 'about:blank',
-], { stdio: 'ignore' })
-const exited = new Promise<void>((resolve) => browser.once('exit', () => resolve()))
+const portFile = join(profile, 'DevToolsActivePort')
+// Set by `launch` below, before anything reads them.
+let browser!: ChildProcess
+let exited!: Promise<void>
+const launch = (onCpu: boolean) => {
+  browser = spawn(chrome, [
+    // Port 0: Chrome picks a free port and writes it to DevToolsActivePort, so several runs can overlap.
+    '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--hide-scrollbars',
+    ...(onCpu ? CPU : GPU), `--window-size=${width},${height}`,
+    // Pages may make sound; a scripted run plays it through the real pipeline but never out loud.
+    '--mute-audio', 'about:blank',
+  ], { stdio: 'ignore' })
+  const started = browser
+  exited = new Promise<void>((resolve) => started.once('exit', () => resolve()))
+}
+launch(values.swiftshader)
 /** Ends Chrome and every process it started: on Windows a plain kill ends only the first, and the rest hold the profile. */
 const killBrowser = () => {
   if (browser.exitCode !== null || browser.signalCode !== null) return
@@ -82,9 +111,10 @@ const watchdog =
       }, timeoutMs)
     : undefined
 
-try {
+let onEvent: ((method: string, params: Record<string, unknown>) => void) | null = null
+/** Finds the running Chrome's page and opens the DevTools connection to it. */
+async function connect() {
   let target: { webSocketDebuggerUrl: string } | undefined
-  const portFile = join(profile, 'DevToolsActivePort')
   for (let i = 0; i < 50 && !target && !stopped; i++) {
     await sleep(100)
     if (!existsSync(portFile)) continue
@@ -100,7 +130,6 @@ try {
   await new Promise((r, reject) => ((ws.onopen = r), (ws.onerror = reject)))
   let next = 1
   const pending = new Map<number, { resolve: (result: Record<string, unknown>) => void; reject: (error: Error) => void; method: string }>()
-  let onEvent: ((method: string, params: Record<string, unknown>) => void) | null = null
   ws.onmessage = (e) => {
     const msg = JSON.parse(String(e.data)) as { id?: number; method?: string; params?: Record<string, unknown>; result?: Record<string, unknown>; error?: { message: string } }
     if (msg.id !== undefined) {
@@ -123,6 +152,25 @@ try {
       pending.set(id, { resolve, reject, method })
       ws.send(JSON.stringify({ id, method, params }))
     })
+  return { ws, send }
+}
+
+try {
+  let { ws, send } = await connect()
+  if (!values.swiftshader) {
+    const probe = (await send('Runtime.evaluate', { expression: RENDERER, returnByValue: true })) as { result?: { value?: string } }
+    const renderer = probe.result?.value ?? ''
+    if (!renderer || SOFTWARE.test(renderer)) {
+      console.log(`shot: no GPU for WebGL here (${renderer || 'no WebGL'}), so drawing with SwiftShader on the CPU`)
+      ws.close()
+      killBrowser()
+      await exited
+      // The new Chrome writes its own port; the old file must not be read for it.
+      rmSync(portFile, { force: true })
+      launch(true)
+      ;({ ws, send } = await connect())
+    }
+  }
   const mouse = (type: string, x: number, y: number) =>
     send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 })
   let recording: { dir: string; frames: { file: string; at: number }[] } | null = null

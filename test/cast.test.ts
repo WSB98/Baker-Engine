@@ -330,6 +330,15 @@ describe('a change of act eases in', () => {
     expect(c.actFadeOf(a)).toEqual({ act: 1, beat: 0.5, since: 41.5 })
   })
 
+  test("wading rides in the ninth texel's z, 0 when the actor has none", () => {
+    const { c, a, row } = oneOf()
+    c.sync(1 / 60)
+    expect(row()[34]).toBe(0)
+    a.wade = 0.75
+    c.sync(1 / 60)
+    expect([...row().subarray(32)]).toEqual([0, 0, 0.75, 0])
+  })
+
   test('on a held clock a change snaps, as a fade could never finish', () => {
     const { c, a, time, row } = oneOf()
     c.sync(1 / 60)

@@ -170,7 +170,10 @@ export interface TerrainSpec {
      * fen, a reed swamp. A sample of one keeps its own height within `deepest` under the water line and
      * `highest` over it, so its hollows are shallow pools and its swells hummocks breaking the surface.
      * Land beside it is lifted to the beach height only as far as it is not wetland itself, so a marsh
-     * runs into its shore without a step. Left out, every class is water or land as above.
+     * runs into its shore without a step. Where a `ramp` stamp's way runs over a wetland above its
+     * band, the band's top rises to the way there, so the ramp stands at its own height and its banks
+     * no higher (a causeway across a marsh; added the same day); a way under the band is held to the
+     * band's floor as any sample. Left out, every class is water or land as above.
      */
     readonly wetlands?: readonly Wetland[]
   }
@@ -540,7 +543,7 @@ function pathStamp(
  * along it, fully over its floor and easing out over its banks, by the land share as the other
  * stamps are. Where two legs of a switchback pass near each other, the nearer leg holds the sample.
  */
-function ramp(t: { heights: Float32Array; nx: number; nz: number; spacing: number; x0: number; z0: number }, s: Extract<Stamp, { kind: 'ramp' }>, land: Float32Array): void {
+function ramp(t: { heights: Float32Array; nx: number; nz: number; spacing: number; x0: number; z0: number }, s: Extract<Stamp, { kind: 'ramp' }>, land: Float32Array, built: Float32Array | null): void {
   const { nx, nz, spacing, x0, z0, heights } = t
   if (s.path.length < 2) return
   const core = Math.max(s.width / 2, spacing * 0.5)
@@ -552,6 +555,7 @@ function ramp(t: { heights: Float32Array; nx: number; nz: number; spacing: numbe
   nearPath(t, s.path, at, reach, (k, best, along) => {
     const way = length > 0 ? from + ((to - from) * along) / length : from
     heights[k] = heights[k]! + (way - heights[k]!) * (1 - smoothstep(core, reach, best)) * land[k]!
+    if (built) built[k] = Math.max(built[k]!, way)
   })
 }
 
@@ -1013,10 +1017,13 @@ export function generateTerrain(spec: TerrainSpec): Terrain {
   const stamps = spec.stamps ?? []
   // Only a land with digging stamps pays for their marks.
   const digs: Digs | null = stamps.some((s) => s.kind === 'pit' || s.kind === 'scar') ? { deep: new Uint8Array(count), hold: new Float32Array(count) } : null
+  // The height of the highest ramp's way over each sample, where a wetland's band would otherwise
+  // press what it built back down: a causeway.
+  const built = spec.sea.wetlands?.length ? new Float32Array(count).fill(-Infinity) : null
   for (const s of stamps) {
     if (s.kind === 'carve') carve(grid, s, level, wet)
     else if (s.kind === 'scar' || s.kind === 'rim') pathStamp(grid, s, land, seed, digs)
-    else if (s.kind === 'ramp') ramp(grid, s, land)
+    else if (s.kind === 'ramp') ramp(grid, s, land, built)
     else if (s.kind === 'grade') grade(grid, s, land)
     else applyStamp(grid, s, land, seed, digs)
   }
@@ -1063,7 +1070,7 @@ export function generateTerrain(spec: TerrainSpec): Terrain {
     const band = bands.get(classes[k]!)
     if (water.has(classes[k]!)) heights[k] = Math.min(h, level - shallow)
     else if (wet[k]) heights[k] = Math.min(h, level - shallow * 0.5)
-    else if (band) heights[k] = Math.min(level + band.highest, Math.max(level - band.deepest, h))
+    else if (band) heights[k] = Math.max(level - band.deepest, Math.min(Math.max(level + band.highest, built?.[k] ?? -Infinity), h))
     else if (!hollows?.[k]) heights[k] = Math.max(h, marshy ? level + beach * (1 - marshy[k]!) : level + beach)
   }
 

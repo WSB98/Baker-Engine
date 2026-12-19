@@ -110,8 +110,19 @@ cask(out, foot, wood, hoop); anchor(out, top, p.iron, stock); lantern(out, at, g
 - **Deck fittings.** `cask` (two hoops), `crate`, `hatch`, `anchor` (catted: its shank down, its stock across, its arms up), `lantern` (its glass, on a post if given). A game marks glass that glows in its own way before painting it in.
 - **Sizes.** World units; each default is the cog's, 0.78 units long (about 14 m). A bigger ship passes its own sizes.
 - **Levels of detail** are the caller's: a far level calls fewer kits with fewer stations and rows.
-- **Tests.** `test/kits.test.ts`: materials paint to their codes; the hull runs keel to sheer and fractional rows interpolate; a planked cog's faces agree with their normals and look outward (but a sliver at the stem, where sections close to a line); the deck lies inside the bulwark; ratlines and chain plates count right; fittings face out.
-- **Not yet.** Ship-specific parts only; a cart's or a building's kits would join here when a game builds one from them.
+- **Building kit** (2026-12-18, from Ensonya RTS's street level, `kit/street.ts`, its first user): the near pieces of a house, each into a `Solid`, placed on a wall by an `OnFace` (`onFace(f, x, y, z)`: a point on the face in its own across, up and out). Each piece is closed toward the eye and leaves its back out, which a wall hides.
+  - `proud(out, f, x, y, w, h, d, p)`: a block standing out of a wall (a jamb, a lintel, a bracket), 10 triangles.
+  - `casement(out, f, w, h, frame, { bar, depth, lights, sill })`: a window's frame, mullions and transom (at 0.62 of the height when there are two lights up), and its sill ledge, 60 triangles at the default `[2, 2]`.
+  - `shutters(out, f, w, h, leaf, { open, gap, thick, ledge })`: a pair of leaves hung at the jambs and swung `open` radians, ledged on the outer side if `ledge` is given: 24 triangles, 72 with ledges.
+  - `doorIron(out, f, w, h, iron, side)`: two strap hinges at a fifth and four fifths of the door's height, a boss and a ring, 60 triangles.
+  - `pentRoof(out, f, w, reach, drop, cover, timber)`: a lean-to hood over a door or window on two brackets, 26 triangles.
+  - `dormer(out, f, s, pitch, { walls, roof, glass, frame })`: a gabled dormer whose back runs into a roof of that `pitch`, 17 triangles, or 67 with its casement.
+  - `roofCourses(out, slope, rgb, c)`: a `RoofSlope`'s tile or slate courses as stepped wedges, each course's butt lifted by `c.butt`. With `c.piece` the course is cut into pieces laid in a running bond, and `ragged` varies each piece's butt (0.8 to 1.25 of it) and drop (a tenth of a course). The butts are darker and the heads lighter, baked into the colour, since a course's pattern can't follow instanced geometry. A piece is 4 triangles, plus one at each end of a course.
+  - `ridgeRoll(out, a, b, r, p, piece)`: a ridge of round tiles, each a five-sided roll capped at its ends, 20 triangles a tile.
+  - `stackTop(out, top, w, d, yaw, stone, pot, pots)`: a chimney's two oversailing courses and its pots, 24 triangles plus 36 a pot.
+  - The sizes are world units and the caller's; nothing here knows a culture. The street level of a game picks which pieces a building gets, and in what colours.
+- **Tests.** `test/kits.test.ts`: materials paint to their codes; the hull runs keel to sheer and fractional rows interpolate; a planked cog's faces agree with their normals and look outward (but a sliver at the stem, where sections close to a line); the deck lies inside the bulwark; ratlines and chain plates count right; fittings face out. The building kit: `onFace` maps a face's axes; each piece's triangle count and outward winding; shutters stand out of the wall with their ledges further out; roof courses count strips and pieces, stay within a butt of the slope, and repeat by seed.
+- **Not yet.** A cart's kits; the building kit has no gable, wall or roof plane of its own, which a game's buildings still make.
 
 ## Measured (2026-10-19, `dev/park.html`, mid quality)
 

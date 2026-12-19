@@ -21,23 +21,72 @@ const meshes = (t: TallGrass) => t.object.children as Mesh[]
 const arrays = (t: TallGrass) => meshes(t).flatMap((m) => ['iA', 'iB', 'iC', 'iD'].map((n) => Array.from(m.geometry.getAttribute(n).array)))
 
 describe('tall grass', () => {
-  test('one draw, a fixed count of clumps: every slot of every ring', () => {
+  test('one draw of the live clumps: every slot of every ring held, only those that grow drawn', () => {
     const t = make()
     expect(meshes(t)).toHaveLength(1)
-    expect((meshes(t)[0]!.geometry as InstancedBufferGeometry).instanceCount).toBe(25 * 6 + 9 * 4)
+    const g = meshes(t)[0]!.geometry as InstancedBufferGeometry
+    // Nothing written yet: nothing drawn, and no draw call.
+    expect(g.instanceCount).toBe(0)
+    expect(t.stats).toMatchObject({ clumps: 0, slots: 25 * 6 + 9 * 4, triangles: 0, draws: 0 })
+    // Wholly in the reeds (x under 4 everywhere the windows reach): every slot grows.
+    t.update({ x: -20, y: 2, z: 0 }, { x: 0, z: 1 })
+    expect(g.instanceCount).toBe(25 * 6 + 9 * 4)
     // Four blades of three pieces (five triangles each) and a plume of four.
     expect(clumpGeometry(4, 3).getAttribute('position').count / 3).toBe(4 * 5 + 4)
     expect(t.stats.triangles).toBe((25 * 6 + 9 * 4) * 24)
+    expect(t.stats.draws).toBe(1)
   })
 
   test('simple rings draw a simpler clump in a second draw', () => {
     const t = make(7, 1000, [RINGS[0]!, { ...RINGS[1]!, simple: true }])
     expect(meshes(t)).toHaveLength(2)
+    t.update({ x: -20, y: 2, z: 0 }, { x: 0, z: 1 })
     const [near, far] = meshes(t).map((m) => (m.geometry as InstancedBufferGeometry).instanceCount)
     expect([near, far]).toEqual([25 * 6, 9 * 4])
     // Three blades of one triangle and the plume.
     expect(t.stats.triangles).toBe(25 * 6 * 24 + 9 * 4 * (3 + 4))
     expect(t.stats.draws).toBe(2)
+  })
+
+  test('packed live first, in slot order: the clumps drawn are every slot that grows, as before, and no empty one', () => {
+    const t = make()
+    // Across the edge of the reeds at x = 4: about half the windows grow.
+    t.update({ x: 4, y: 2, z: 0 }, { x: 0, z: 1 })
+    const g = meshes(t)[0]!.geometry as InstancedBufferGeometry
+    const n = g.instanceCount
+    expect(n).toBeGreaterThan(30)
+    expect(n).toBeLessThan(25 * 6 + 9 * 4 - 30)
+    expect(t.stats.clumps).toBe(n)
+    expect(t.stats.triangles).toBe(n * 24)
+    // Every clump drawn has a size and stands in the reeds; in the order its slot holds it.
+    const iA = g.getAttribute('iA')
+    const iB = g.getAttribute('iB')
+    for (let k = 0; k < n; k++) {
+      expect(iB.getY(k)).toBeGreaterThan(0)
+      expect(iA.getX(k)).toBeLessThanOrEqual(4)
+    }
+    // The same clumps as a field that grows everywhere, less those east of x = 4: packing drops
+    // only what does not grow, and keeps the order the slots give.
+    const all = new TallGrass({ at: (_x, z, spot) => reedbed.at(-100, z, spot) }, () => new MeshBasicMaterial(), { rings: RINGS, seed: 7, budget: 1000, metre: 1 })
+    all.update({ x: 4, y: 2, z: 0 }, { x: 0, z: 1 })
+    const allG = meshes(all)[0]!.geometry as InstancedBufferGeometry
+    const row = (geo: InstancedBufferGeometry, k: number) => ['iA', 'iB', 'iC', 'iD'].flatMap((name) => Array.from({ length: 4 }, (_, c) => geo.getAttribute(name).array[k * 4 + c]!))
+    const kept: number[][] = []
+    for (let k = 0; k < allG.instanceCount; k++) if (allG.getAttribute('iA').getX(k) <= 4) kept.push(row(allG, k))
+    expect(Array.from({ length: n }, (_, k) => row(g, k))).toEqual(kept)
+  })
+
+  test('a window where nothing grows issues no draw, and grows again when the camera returns', () => {
+    const t = make()
+    t.update({ x: 0, y: 2, z: 0 }, { x: 0, z: 1 })
+    const g = meshes(t)[0]!.geometry as InstancedBufferGeometry
+    const there = g.instanceCount
+    expect(there).toBeGreaterThan(0)
+    t.update({ x: 60, y: 2, z: 0 }, { x: 0, z: 1 })
+    expect(g.instanceCount).toBe(0)
+    expect(t.stats.draws).toBe(0)
+    t.update({ x: 0, y: 2, z: 0 }, { x: 0, z: 1 })
+    expect(g.instanceCount).toBe(there)
   })
 
   test('a tile is the same whenever it comes back; nothing grows where the site says no', () => {
@@ -47,9 +96,9 @@ describe('tall grass', () => {
     b.update({ x: 30, y: 2, z: 30 }, { x: 1, z: 0 })
     b.update({ x: 0, y: 2, z: 0 }, { x: 0, z: 1 })
     expect(arrays(b)).toEqual(arrays(a))
-    const iA = meshes(a)[0]!.geometry.getAttribute('iA')
-    const iB = meshes(a)[0]!.geometry.getAttribute('iB')
-    for (let k = 0; k < iA.count; k++) if (iA.getX(k) > 4) expect(iB.getY(k)).toBe(0)
+    const g = meshes(a)[0]!.geometry as InstancedBufferGeometry
+    const iA = g.getAttribute('iA')
+    for (let k = 0; k < g.instanceCount; k++) expect(iA.getX(k)).toBeLessThanOrEqual(4)
   })
 
   test('stalks lean downwind, more in a gust, and swing back past their rest as the gust passes', () => {

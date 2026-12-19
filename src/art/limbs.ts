@@ -20,6 +20,8 @@ const NO_HANDS = [0, 0, 0, 0] as const
 export interface Gait {
   readonly phase: number
   readonly stride: number
+  /** Wading, 0 to 1 (`Actor.wade`); none without it. */
+  readonly wade?: number
   readonly armR: number
   readonly armL: number
   readonly turn: number
@@ -450,7 +452,7 @@ export function limbsOf(g: Gait, f: Frame3, time: number, clips: HandClips | nul
     capsules.push({ a: s, b: e, radius: RADIUS.upper * g1 }, { a: e, b: h, radius: RADIUS.fist * g1 })
   }
   // Each leg on its own phase (`gait.ts`), the right half a cycle on from the left.
-  const gaits = [gaitLeg(g.phase + Math.PI, g.stride), gaitLeg(g.phase, g.stride)] as const
+  const gaits = [gaitLeg(g.phase + Math.PI, g.stride, g.wade ?? 0), gaitLeg(g.phase, g.stride, g.wade ?? 0)] as const
   for (const side of [0, 1] as const) {
     const [thigh, bent] = gaits[side]
     const leg = rotX(-thigh - p.legs)

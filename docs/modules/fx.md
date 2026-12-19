@@ -16,6 +16,9 @@ bursts.emit({ x, y, z, vx: 0, vy: 0, vz: 0, floor: y, size: 0.04, grow: 3, color
 ```
 
 - `kind`: a `dot` always faces the camera; a `ring` lies flat and spreads by `grow` (a splash).
+- An emit keeps the stage drawing at its full rate until the burst ends. A steady emitter on a scene
+  that ambient motion redraws anyway passes `{ keepAwake: false }` (`emit(b, seconds, at, options)`),
+  so it plays at the ambient rate rather than pinning the display's (`InstancedLayer.emit`).
 - Like every ring layer, it draws its whole capacity while visible (dead slots are discarded in the fragment shader). Hide `mesh` when nothing has been emitted for a burst's lifetime, and count `capacity * 2` triangles against a budget while it shows.
 
 ## LensLayer

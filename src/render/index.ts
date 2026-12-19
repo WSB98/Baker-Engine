@@ -18,6 +18,7 @@ export {
 export {
   InstancedLayer,
   type AttributeSizes,
+  type EmitOptions,
   type LayerHost,
   type LayerSpec,
   type RingSpec,

@@ -5,7 +5,8 @@ import { GUST_GLSL } from './wind'
 
 /**
  * Ground cover: grass tufts, flowers, pebbles and stones scattered round the camera, for a game's
- * closest views. Two draw calls whatever the view (plants, then stones), a fixed number of pieces.
+ * closest views. At most two draw calls (plants, then stones) over a fixed number of slots, drawing
+ * only the pieces that grow: a slot where nothing grows costs nothing.
  *
  * - The ground is cut into square tiles; each ring of tiles is a window that follows the camera,
  *   centred a little ahead of it. A tile's pieces come from the seed and the tile alone, so they are
@@ -247,7 +248,7 @@ interface RingState {
   readonly ring: CoverRing
   readonly index: number
   readonly half: number
-  /** The first plant and stone instance of its slots. */
+  /** The first plant and stone slot of its tiles. */
   readonly plantBase: number
   readonly stoneBase: number
   /** Each slot's tile, i then j; unset slots hold `EMPTY`. */
@@ -258,16 +259,37 @@ const EMPTY = 0x7fffffff
 
 type Attrs = Record<'iA' | 'iB' | 'iC' | 'iD', InstancedBufferAttribute>
 
+const ATTRS = ['iA', 'iB', 'iC', 'iD'] as const
+
+/**
+ * One draw: a piece's geometry instanced over its live pieces. Every slot's piece is kept in `slots`
+ * (16 floats each, `iA` to `iD`), and the live ones packed in slot order to the front of the
+ * attributes, whose `instanceCount` is the live count. Slot order keeps the pieces drawn and their
+ * order exactly as when every slot was drawn and an empty one had no size, so a frame is unchanged;
+ * a draw with nothing live is skipped by three (its program is still made, so priming it compiles).
+ */
+interface Draw {
+  readonly mesh: Mesh
+  readonly geometry: InstancedBufferGeometry
+  readonly attrs: Attrs
+  readonly slots: Float32Array
+  readonly live: Uint8Array
+  /** Triangles a piece. */
+  readonly piece: number
+  /** Live pieces packed at the last update. */
+  drawn: number
+  /** A slot was written since the last pack. */
+  dirty: boolean
+}
+
 /** The cover's two draws, filled tile by tile round the camera. */
 export class GroundCover {
-  /** Add to the scene; hide it where no ring could show (the cover is drawn from all its slots). */
+  /** Add to the scene; hide it where no ring could show (its live pieces are drawn whatever the view). */
   readonly object = new Group()
   /** `uCoverMetre` is the options' `metre`: the gust field is in metres (`wind.ts`). */
   readonly uniforms: { readonly uCoverWind: IUniform<Vector4>; readonly uCoverSnow: IUniform<number>; readonly uCoverMetre: IUniform<number> }
-  private readonly plants: Mesh
-  private readonly stones: Mesh
-  private readonly plantAttrs: Attrs
-  private readonly stoneAttrs: Attrs
+  private readonly plants: Draw
+  private readonly stones: Draw
   private readonly rings: RingState[]
   private readonly metre: number
   private readonly seed: number
@@ -276,9 +298,6 @@ export class GroundCover {
   private readonly clumping: number
   private readonly spot: CoverSpot = { y: 0, grass: 0, flowers: 0, pebbles: 0, stones: 0, r: 0, g: 0, b: 0, dry: 0 }
   private readonly queue: { ring: RingState; slot: number; i: number; j: number; d: number }[] = []
-  private readonly triangles: number
-  private readonly plantCount: number
-  private readonly stoneCount: number
   private written = 0
   private pending = 0
 
@@ -310,20 +329,33 @@ export class GroundCover {
       return state
     })
     const mat = material(HOOK, this.uniforms)
-    const tuft = tuftGeometry(options.blades ?? 6)
-    const stone = stoneGeometry()
-    ;[this.plants, this.plantAttrs] = instanced(tuft, plantCount, mat, 'cover:plants')
-    ;[this.stones, this.stoneAttrs] = instanced(stone, stoneCount, mat, 'cover:stones')
-    this.plantCount = plantCount
-    this.stoneCount = stoneCount
-    this.triangles = (plantCount * tuft.getAttribute('position').count + stoneCount * stone.getAttribute('position').count) / 3
-    this.object.add(this.plants, this.stones)
+    this.plants = instanced(tuftGeometry(options.blades ?? 6), plantCount, mat, 'cover:plants')
+    this.stones = instanced(stoneGeometry(), stoneCount, mat, 'cover:stones')
+    this.object.add(this.plants.mesh, this.stones.mesh)
     this.object.name = 'ground-cover'
   }
 
-  /** Pieces drawn (every slot, live or not), their triangles, and tiles written by the last update and still waiting. */
-  get stats(): { readonly plants: number; readonly stones: number; readonly triangles: number; readonly written: number; readonly pending: number } {
-    return { plants: this.plantCount, stones: this.stoneCount, triangles: this.triangles, written: this.written, pending: this.pending }
+  /**
+   * Pieces drawn (the live ones; `slots` counts every slot, live or not), their triangles, and tiles
+   * written by the last update and still waiting.
+   */
+  get stats(): {
+    readonly plants: number
+    readonly stones: number
+    readonly triangles: number
+    readonly slots: { readonly plants: number; readonly stones: number }
+    readonly written: number
+    readonly pending: number
+  } {
+    const { plants: p, stones: s } = this
+    return {
+      plants: p.drawn,
+      stones: s.drawn,
+      triangles: p.drawn * p.piece + s.drawn * s.piece,
+      slots: { plants: p.live.length, stones: s.live.length },
+      written: this.written,
+      pending: this.pending,
+    }
   }
 
   /**
@@ -358,11 +390,12 @@ export class GroundCover {
       this.write(q.ring, q.slot, q.i, q.j)
       this.written++
     }
+    for (const d of [this.plants, this.stones]) if (d.dirty) pack(d)
   }
 
   dispose(): void {
-    for (const m of [this.plants, this.stones]) m.geometry.dispose()
-    ;(this.plants.material as Material).dispose()
+    for (const d of [this.plants, this.stones]) d.geometry.dispose()
+    ;(this.plants.mesh.material as Material).dispose()
   }
 
   private write(r: RingState, slot: number, i: number, j: number): void {
@@ -371,7 +404,7 @@ export class GroundCover {
     const m = this.metre
     const scale = ring.scale ?? 1
     const spot = this.spot
-    const P = this.plantAttrs
+    const P = this.plants
     const first = r.plantBase + slot * ring.plants
     for (let k = 0; k < ring.plants; k++) {
       // Every spot takes the same draws whatever grows there, so a tile is the same whatever its neighbours.
@@ -387,18 +420,14 @@ export class GroundCover {
       const tone = between(rand, 0.88, 1.12)
       const pick = rand()
       const at = first + k
-      if (!this.site.at(x, z, spot) || roll >= spot.grass * this.clump(x, z)) {
-        nothing(P, at, x, z)
-        continue
-      }
+      const grows = this.site.at(x, z, spot) && roll < spot.grass * this.clump(x, z)
+      P.live[at] = grows ? 1 : 0
+      if (!grows) continue
       const flower = bloom < spot.flowers
       const head = this.flowers[Math.floor(pick * this.flowers.length)] ?? FLOWERS[0]!
-      P.iA.setXYZW(at, x, spot.y, z, yaw)
-      P.iB.setXYZW(at, width, height * (flower ? 1.6 : 1), flower ? FLOWER : 0, rank)
-      P.iC.setXYZW(at, spot.r * tone, spot.g * tone, spot.b * tone, spot.dry)
-      P.iD.setXYZW(at, head[0], head[1], head[2], ring.reach)
+      P.slots.set([x, spot.y, z, yaw, width, height * (flower ? 1.6 : 1), flower ? FLOWER : 0, rank, spot.r * tone, spot.g * tone, spot.b * tone, spot.dry, head[0], head[1], head[2], ring.reach], at * 16)
     }
-    const S = this.stoneAttrs
+    const S = this.stones
     const firstStone = r.stoneBase + slot * ring.stones
     for (let k = 0; k < ring.stones; k++) {
       const x = (i + rand()) * ring.tile
@@ -410,24 +439,21 @@ export class GroundCover {
       const rank = rand()
       const tone = between(rand, 0.85, 1.15)
       const at = firstStone + k
-      if (!this.site.at(x, z, spot) || roll >= spot.pebbles + spot.stones) {
-        nothing(S, at, x, z)
-        continue
-      }
+      const grows = this.site.at(x, z, spot) && roll < spot.pebbles + spot.stones
+      S.live[at] = grows ? 1 : 0
+      if (!grows) continue
       const pebble = roll < spot.pebbles
       const width = (pebble ? 0.05 + 0.07 * size : 0.18 + 0.27 * size) * m * scale
       // Stones take the ground's tone into a grey, a little warm.
       const l = 0.2126 * spot.r + 0.7152 * spot.g + 0.0722 * spot.b
       const grey = l * 1.1 + 0.05
-      S.iA.setXYZW(at, x, spot.y, z, yaw)
-      S.iB.setXYZW(at, width, width * squash, STONE, rank)
-      S.iC.setXYZW(at, (grey * 0.7 + spot.r * 0.3) * tone * 1.04, (grey * 0.7 + spot.g * 0.3) * tone, (grey * 0.7 + spot.b * 0.3) * tone * 0.94, 0)
-      S.iD.setXYZW(at, 0, 0, 0, ring.reach)
+      const stone = [(grey * 0.7 + spot.r * 0.3) * tone * 1.04, (grey * 0.7 + spot.g * 0.3) * tone, (grey * 0.7 + spot.b * 0.3) * tone * 0.94]
+      S.slots.set([x, spot.y, z, yaw, width, width * squash, STONE, rank, stone[0]!, stone[1]!, stone[2]!, 0, 0, 0, 0, ring.reach], at * 16)
     }
     r.owner[slot * 2] = i
     r.owner[slot * 2 + 1] = j
-    touch(P, first, ring.plants)
-    touch(S, firstStone, ring.stones)
+    if (ring.plants > 0) P.dirty = true
+    if (ring.stones > 0) S.dirty = true
   }
 
   /** How much plants grow here, 0 to 1: a value noise about 4 metres across, sharpened into clumps. */
@@ -449,33 +475,39 @@ export class GroundCover {
 
 const between = (rand: () => number, a: number, b: number) => a + (b - a) * rand()
 
-function instanced(base: BufferGeometry, count: number, material: Material, name: string): [Mesh, Attrs] {
-  const g = new InstancedBufferGeometry()
-  for (const name of ['position', 'normal', 'aPart'] as const) g.setAttribute(name, base.getAttribute(name))
-  // Every slot starts empty: no size, so nothing shows until a tile is written.
+function instanced(base: BufferGeometry, count: number, material: Material, name: string): Draw {
+  const geometry = new InstancedBufferGeometry()
+  for (const name of ['position', 'normal', 'aPart'] as const) geometry.setAttribute(name, base.getAttribute(name))
   const attr = () => new InstancedBufferAttribute(new Float32Array(Math.max(1, count) * 4), 4)
   const attrs: Attrs = { iA: attr(), iB: attr(), iC: attr(), iD: attr() }
-  for (const [n, a] of Object.entries(attrs)) g.setAttribute(n, a)
-  g.instanceCount = count
-  const mesh = new Mesh(g, material)
+  for (const [n, a] of Object.entries(attrs)) geometry.setAttribute(n, a)
+  // Every slot starts empty: nothing is drawn until a tile is written.
+  geometry.instanceCount = 0
+  const mesh = new Mesh(geometry, material)
   mesh.name = name
   // Placed by attributes the CPU bounds never see.
   mesh.frustumCulled = false
-  return [mesh, attrs]
+  const piece = base.getAttribute('position').count / 3
+  return { mesh, geometry, attrs, slots: new Float32Array(count * 16), live: new Uint8Array(count), piece, drawn: 0, dirty: false }
 }
 
-/** An empty spot: no size, so its triangles have no area. */
-function nothing(a: Attrs, at: number, x: number, z: number): void {
-  a.iA.setXYZW(at, x, 0, z, 0)
-  a.iB.setXYZW(at, 0, 0, 0, 1)
-  a.iC.setXYZW(at, 0, 0, 0, 0)
-  a.iD.setXYZW(at, 0, 0, 0, 0)
-}
-
-function touch(a: Attrs, first: number, n: number): void {
-  if (n <= 0) return
-  for (const attr of Object.values(a)) {
-    attr.addUpdateRange(first * 4, n * 4)
-    attr.needsUpdate = true
+/** Copy a draw's live pieces, in slot order, to the front of its attributes, and draw that many. */
+function pack(d: Draw): void {
+  const { slots, live, attrs } = d
+  const out = ATTRS.map((n) => attrs[n].array as Float32Array)
+  let n = 0
+  for (let k = 0; k < live.length; k++) {
+    if (!live[k]) continue
+    for (let a = 0; a < 4; a++) out[a]!.set(slots.subarray(k * 16 + a * 4, k * 16 + a * 4 + 4), n * 4)
+    n++
+  }
+  d.drawn = n
+  d.geometry.instanceCount = n
+  d.dirty = false
+  if (!n) return
+  for (const name of ATTRS) {
+    attrs[name].clearUpdateRanges()
+    attrs[name].addUpdateRange(0, n * 4)
+    attrs[name].needsUpdate = true
   }
 }

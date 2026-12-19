@@ -91,7 +91,7 @@ bursts.emit({ at }, 0.7)                   // play for 0.7 s from now; or emit(i
 ```
 
 - **Sync mode** (`sync(items)`): the layer mirrors a list, rewriting every instance and setting the drawn count. For things that follow state: health bars, shields, highlighted tiles, sprites.
-- **Ring mode** (`emit(item, seconds, at?)`): fire and forget. Each emit takes the next slot in a ring and stamps its start and duration into the built-in `aSpan` attribute (a `vec2`); the vertex shader computes `t = (uTime - aSpan.x) / aSpan.y` and animates from it, so nothing runs per frame on the CPU. The layer keeps the stage awake until the effect ends. When the ring is full the oldest is overwritten: size `capacity` for the busiest moment. `clear()` empties it.
+- **Ring mode** (`emit(item, seconds, at?)`): fire and forget. Each emit takes the next slot in a ring and stamps its start and duration into the built-in `aSpan` attribute (a `vec2`); the vertex shader computes `t = (uTime - aSpan.x) / aSpan.y` and animates from it, so nothing runs per frame on the CPU. The layer keeps the stage awake until the effect ends, at its full rate. `emit(item, seconds, at, { keepAwake: false })` asks for one frame instead, so the item plays on the frames the stage draws anyway: for a steady emitter on a scene ambient motion already redraws (Ensonya's bow spray, 2026-12-18), which would otherwise hold the stage at the display's rate whatever the ambient rate. When the ring is full the oldest is overwritten: size `capacity` for the busiest moment. `clear()` empties it.
 - Calling the other mode's method throws, naming the right one.
 - `frustumCulled` is off: instances are placed by attributes the CPU's bounding box never sees.
 

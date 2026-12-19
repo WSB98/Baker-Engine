@@ -77,6 +77,14 @@ export const GAIT = {
   /** The body's lean forward at a run and a sprint, radians; the head takes back this share of it. */
   lean: [0.1, 0.2] as const,
   look: 0.8,
+  /**
+   * Wading (`gaitLeg`'s `wade`, 2026-12-18): the most a swinging thigh lifts and its knee folds on
+   * top of the gait, radians, and the pace from which the lift is whole (it grows with the pace up to
+   * it, so a wader standing still stands still). Design, for a high-knee step through water and reeds:
+   * the thigh up to 34 degrees higher and the knee 63 degrees more bent lift the swinging foot up to
+   * 0.35 m higher at a stroll, about 0.4 of the leg.
+   */
+  wade: { thigh: 0.6, knee: 1.1, full: 0.3 },
 } as const
 
 /**
@@ -130,12 +138,24 @@ const series = (c: Series, d: Series, k: number, w: number): number => {
 /** Where a running leg's foot is in its cycle (0 at its strike) and how much of it is planted: 1 in its stance, 0 in its swing. */
 const stanceOf = (f: number, toeOff: number): number => smoothstep(0, 0.03, f) * (1 - smoothstep(toeOff, toeOff + 0.08, f))
 
-/** A leg at its own phase `psi`: its thigh's swing forward, its knee's bend and its ankle's. */
-export function gaitLeg(psi: number, stride: number): [thigh: number, knee: number, ankle: number] {
+/**
+ * A leg at its own phase `psi`: its thigh's swing forward, its knee's bend and its ankle's. `wade`, 0
+ * to 1 (default 0), lifts the leg high through its swing, as one stepping through water and reeds:
+ * the knee folded from early in the swing (most just before `psi` 0) and the thigh raised once it is
+ * forward of the hips (most at `psi` pi/4), both nothing through the stance and at the heel's strike,
+ * so the foot on the ground stays where it was and the hips' drop (`gaitDrop`) is unchanged; the
+ * swinging foot is never lower than without it. At 0 the leg is exactly as without it.
+ */
+export function gaitLeg(psi: number, stride: number, wade = 0): [thigh: number, knee: number, ankle: number] {
   const s = Math.min(stride, GAIT.most)
   const u = Math.max(0, Math.cos(psi + 0.35))
-  const walkThigh = Math.sin(psi) * s
-  const walkKnee = 1.8 * s * u * Math.sqrt(u)
+  const lift = wade * Math.min(stride, GAIT.wade.full) / GAIT.wade.full
+  const swung = Math.max(0, Math.cos(psi))
+  // The thigh raised only while it is forward of the hips (raising one still behind them would bring
+  // the knee down), most halfway there; the knee folded from early in the swing.
+  const raised = 2 * Math.max(0, Math.sin(psi)) * swung
+  const walkThigh = Math.sin(psi) * s + lift * GAIT.wade.thigh * raised
+  const walkKnee = 1.8 * s * u * Math.sqrt(u) + lift * GAIT.wade.knee * swung * u
   const run = runOf(stride)
   if (run === 0) return [walkThigh, walkKnee, 0]
   const k = sprintOf(stride)
@@ -149,7 +169,7 @@ export function gaitLeg(psi: number, stride: number): [thigh: number, knee: numb
   const planted = stanceOf(f, toeOff)
   const pitch = 0.1 * (1 - smoothstep(0, 0.08, f)) - 0.6 * smoothstep(0.6 * toeOff, toeOff, f)
   const ankle = planted * (pitch - (thigh - knee)) + (1 - planted) * 0.15
-  return [mix(walkThigh, thigh, run), mix(walkKnee, knee, run), run * ankle]
+  return [mix(walkThigh, thigh + lift * GAIT.wade.thigh * raised, run), mix(walkKnee, knee + lift * GAIT.wade.knee * swung * u, run), run * ankle]
 }
 
 /** How far a leg's lowest point (heel or toe) is below the hips, metres for a `hip` tall leg. */
@@ -206,8 +226,8 @@ const n = (v: number) => {
 const vec = (c: Series, from: number, count: 3 | 4) => `vec${count}(${c.slice(from, from + count).map(n).join(', ')})`
 
 /**
- * The same in GLSL, for the cast's head (`cast.ts`): `gaitLeg(psi, stride)` as a vec3 (thigh, knee,
- * ankle), `gaitDrop(phase, stride, hip, right, left)`, `gaitSwing`, `gaitElbow`, `gaitLean`.
+ * The same in GLSL, for the cast's head (`cast.ts`): `gaitLeg(psi, stride, wade)` as a vec3 (thigh,
+ * knee, ankle), `gaitDrop(phase, stride, hip, right, left)`, `gaitSwing`, `gaitElbow`, `gaitLean`.
  */
 export const GAIT_GLSL = /* glsl */ `
   // gait.ts: begin
@@ -216,11 +236,14 @@ export const GAIT_GLSL = /* glsl */ `
   // A series from the cosines and sines of its three harmonics (c and s), worked out once a leg.
   float gaitSeries(vec4 a, vec3 b, vec3 c, vec3 s) { return a.x + dot(vec3(a.y, a.w, b.y), c) + dot(vec3(a.z, b.x, b.z), s); }
   float gaitStance(float f, float toeOff) { return smoothstep(0.0, 0.03, f) * (1.0 - smoothstep(toeOff, toeOff + 0.08, f)); }
-  vec3 gaitLeg(float psi, float stride) {
+  vec3 gaitLeg(float psi, float stride, float wade) {
     float s = min(stride, ${n(GAIT.most)});
     float u = max(0.0, cos(psi + 0.35));
-    float walkThigh = sin(psi) * s;
-    float walkKnee = 1.8 * s * u * sqrt(u);
+    float lift = wade * min(stride, ${n(GAIT.wade.full)}) / ${n(GAIT.wade.full)};
+    float swung = max(0.0, cos(psi));
+    float raised = 2.0 * max(0.0, sin(psi)) * swung;
+    float walkThigh = sin(psi) * s + lift * ${n(GAIT.wade.thigh)} * raised;
+    float walkKnee = 1.8 * s * u * sqrt(u) + lift * ${n(GAIT.wade.knee)} * swung * u;
     float run = gaitRun(stride);
     if (run <= 0.0) return vec3(walkThigh, walkKnee, 0.0);
     float k = gaitSprint(stride);
@@ -236,7 +259,7 @@ export const GAIT_GLSL = /* glsl */ `
     float planted = gaitStance(f, toeOff);
     float pitch = 0.1 * (1.0 - smoothstep(0.0, 0.08, f)) - 0.6 * smoothstep(0.6 * toeOff, toeOff, f);
     float ankle = planted * (pitch - (thigh - knee)) + (1.0 - planted) * 0.15;
-    return vec3(mix(walkThigh, thigh, run), mix(walkKnee, knee, run), run * ankle);
+    return vec3(mix(walkThigh, thigh + lift * ${n(GAIT.wade.thigh)} * raised, run), mix(walkKnee, knee + lift * ${n(GAIT.wade.knee)} * swung * u, run), run * ankle);
   }
   float gaitReach(vec3 leg, float hip) {
     float shin = leg.x - leg.y;

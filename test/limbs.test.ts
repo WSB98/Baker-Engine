@@ -509,16 +509,16 @@ const CLIP_TEXTURE = textureOf(CLIPS.data, 3) as unknown as Value
 const POSE = between(shader, 'vec3 legR = vec3(0.0), legL = vec3(0.0);', 'if (bone == 9 && gait.w < 0.5) {')
 const HOOK = between(shader, 'if (bone == 9 && gait.w < 0.5) {', '// The column through the vertex') + '}'
 
-/** The pose with the act before read from `wasRow` (the interpreter has no textures) in place of texel 8. */
-const FADING = POSE.replace('texelFetch(uRows, ivec2(8, id), 0)', 'wasRow')
+/** The pose with texel 8 (the act before, its beat, wading) read from `wasRow` (the interpreter has no textures): both its fetches. */
+const FADING = POSE.replaceAll('texelFetch(uRows, ivec2(8, id), 0)', 'wasRow')
 
 /**
- * Texel 4 (its `w`, when the act last changed) and texel 8 (the act before and its beat) as Cast
- * writes them for a figure fading from `g.was`, or for one that never changed act.
+ * Texel 4 (its `w`, when the act last changed) and texel 8 (the act before and its beat, and wading)
+ * as Cast writes them for a figure fading from `g.was`, or for one that never changed act.
  */
 const rowOfFade = (g: Gait): Record<string, Value> => ({
   more: { v: [1, 0, 0, g.was?.since ?? -1e6] },
-  wasRow: { v: [g.was?.act ?? 0, g.was?.beat ?? 0, 0, 0] },
+  wasRow: { v: [g.was?.act ?? 0, g.was?.beat ?? 0, g.wade ?? 0, 0] },
 })
 
 /** Runs the cast's pose and the cape hook's limbs for one cape vertex of a figure built `b`. */
@@ -580,6 +580,15 @@ describe("the biped's pose, written three times", () => {
     { stride: 0.9, phase: 1.3 },
     { stride: 1.4, phase: 4.0 },
     { stride: 1.15, phase: 5.6, act: 3 },
+    // Wading (gait.ts `wade`): half and whole, walking (mid swing, the knee's fold) and running, and
+    // carrying; standing still in the water, which lifts nothing.
+    { stride: 0.3, phase: 0.1, wade: 0.5 },
+    { stride: 0.6, phase: -0.4, wade: 1 },
+    { stride: 0.2, phase: 2.6, wade: 1 },
+    { stride: 0.9, phase: 5.9, wade: 1 },
+    { stride: 1.15, phase: 0.2, wade: 0.5 },
+    { stride: 0.3, phase: 0.6, wade: 1, act: 3 },
+    { wade: 1, act: 1, beat: 2 },
     ...ACTS.map((_, act) => ({ act, beat: 1.3 + act, stride: act === 1 ? 0.2 : 0, phase: 1.1 })),
     // Standing idle at beats whose spells hold each gesture at these times: arms folded (1.5), a
     // hand to the chin (2), hands clasped (4), and arms folded then out at a spell's end (4.5).
