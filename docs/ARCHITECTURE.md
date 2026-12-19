@@ -368,6 +368,16 @@ Done is decided by these, not by judgment:
   - Docs: `docs/modules/art.md` (Gait, Tall grass). Gates: Baker typecheck clean and 638 tests in
     55 files; Churn 481, Wave Dash 173 and Ensonya 1380 pass with them.
 
+- **2026-12-18, the night (`world/rowing.ts`: an addition).** For Ensonya RTS's marsh skiffs, rowed
+  with a pair of sculls or turned by the owner's "crank rower": `oar` (a kit), `strokeAt` (a
+  sculler's stroke as a closed form of its phase) and the crank (`crankPin`, `crankGrip`,
+  `crankOar`, `crank`), where an oar pinned to the crank passes through a swivelling sleeve on its
+  thole, so one turn digs the blade in, pulls it aft, lifts it and brings it forward. A file of its
+  own, not `kits.ts`, while the building kit's hunks there were in flight (the lead); it may move in
+  beside the hull later. No export changed. Docs: `docs/modules/world.md` (Rowing); tests
+  `test/rowing.test.ts` (6). Gates: Baker typecheck clean and 646 tests before the animation
+  session's posed arms went in alongside; Churn 481, Wave Dash 173 and Ensonya 1387 pass with it.
+
 - **2026-12-18 (`tools/shot.ts` draws on the GPU by default).** The owner: "Yes, GPU by default".
   Every shot ran headless Chrome on SwiftShader, which draws WebGL on the CPU; with several sessions
   taking shots of pages that draw every refresh, one run of Ensonya's map at a near band held its

@@ -124,6 +124,23 @@ cask(out, foot, wood, hoop); anchor(out, top, p.iron, stock); lantern(out, at, g
 - **Tests.** `test/kits.test.ts`: materials paint to their codes; the hull runs keel to sheer and fractional rows interpolate; a planked cog's faces agree with their normals and look outward (but a sliver at the stem, where sections close to a line); the deck lies inside the bulwark; ratlines and chain plates count right; fittings face out. The building kit: `onFace` maps a face's axes; each piece's triangle count and outward winding; shutters stand out of the wall with their ledges further out; roof courses count strips and pieces, stay within a butt of the slope, and repeat by seed.
 - **Not yet.** A cart's kits; the building kit has no gable, wall or roof plane of its own, which a game's buildings still make.
 
+## Rowing
+
+`rowing.ts` (2026-12-18, from Ensonya RTS's marsh skiffs, `kit/skiff.ts` and `life/skiffs.ts`, its first user): an oar's build and how oars move, pulled by hand or turned by a crank. Closed forms of a phase or an angle, nothing stepped. A boat's frame is x across (starboard +), y up from the waterline, z toward the bow; sizes are the caller's units. It sits apart from `kits.ts` for now and may move in beside the hull later.
+
+```ts
+oar(out, sizes, wood, blade)                      // handle at the origin, blade out along +z, broad across y
+const s = strokeAt(phase)                          // { sweep, lift, pull }: STROKE, a sculler's easy stroke
+const o = crankOar(rig, angle, 1)                  // { pin, tip, along }: the starboard oar, pinned to the crank, through its thole
+crank(out, rig, wood, iron)                        // the turning part at angle 0, to be turned about x by `angle`
+```
+
+- **The oar.** `oar(out, s, wood, blade)`: a thinner handle, the loom tapering into a flat blade; `OarSizes` gives its length, the loom's radius and the handle's and blade's shares. A matrix turning +z along the oar and +y up stands the blade square to the water. 42 triangles at 5 sides.
+- **The stroke.** `strokeAt(phase, s)`: one stroke a turn, 0 the catch. Through the drive (`drive`, 0.42 of the turn) the blade swings from `reach` toward the bow to `finish` toward the stern, dipped `dip` into the water; it lifts `lift` clear at the finish and comes forward over the recovery. `pull` is 1 through the drive, easing in and out over 0.06 of a turn straddling the catch and the finish, so nothing jumps at the turn's wrap.
+- **The crank.** `CrankSizes`: a shaft across the boat at a height and station, an end crank `throw` long at x = +-`span`, each carrying an oar's inboard end, the oar passing through a swivelling sleeve on a thole at `thole` (mirrored to port), and the rower's grip `grip` from the shaft, a bar `bar` either side of the middle. `crankPin` and `crankGrip` give the pin and the grip at an angle (0 under the shaft, going forward over the top); `crankOar` the oar from its pin through its thole to its full length. The blade traces the pin's circle turned over and scaled by its length outboard of the thole over its length inboard: in the water and going aft while the pin is over the shaft, clear and coming forward under it. `crank` draws the shaft, its webs, pins and grip bar.
+- **Tests.** `test/rowing.test.ts` (6): the stroke runs catch to finish and back with no jump, the turn's wrap included; dipped and pulling, the blade going aft, through the drive's middle, clear and coming forward through the recovery's; each crank oar on its pin, through its thole and at its full length, mirrored port and starboard; with a skiff's rig the blade digs in and goes only aft in the water, wet for 30 to 55 percent of the turn and only while the pin is over the shaft; the crank drawn where `crankPin` puts its pins once turned; the oar's extent.
+- **Not yet.** A seated rower's hands follow their grips only once the cast lets a game set the elbows (the animation work after 2026-12-18); a game reaches for the grips with straight arms until then.
+
 ## Measured (2026-10-19, `dev/park.html`, mid quality)
 
 33 draw calls and 93k triangles for the whole park, ink included (low quality drops ink: about half of both). In look-around from the board, the edge billboards (14 x 7 at 44 units) cover 2.2-2.5% of a 1280 x 760 screen; at the first size tried (10 x 5 at 47) they managed 1%, under the bar. Rooftop boards across the skyline cover about 0.4%: scenery, not inventory.
