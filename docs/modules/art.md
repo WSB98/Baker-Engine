@@ -12,6 +12,7 @@
 | `figure.ts` | Figures: a person or a creature from one description (a `FigurePlan`, a `Build` of proportions as numbers, `Colours` by role) at four levels of detail (`far`, `local`, `street`, `portrait`); `figurePieces`, `template`, `bake`, `heightsOf`, `loft` (closed, or an arc for a cloak or an apron), `blob`; `BONE`, `JOINT`, `ROLES`; `BODY` (the reference body's rings, for clothing to fit over) and `HAND` (where a hand holds) |
 | `cast.ts` | `Cast`: every figure in view, of every kind, at every level, with what it wears and carries, in one `BatchedMesh` draw; `room(detail)` before baking for a level; `Actor` (a figure's state for a frame, nine texels a figure), `actor()`, `ACTS`; `CastOptions.fade` fades figures in, out and between levels; a change of act eases in over `ACT_FADE` (`actFadeOf`) |
 | `ground-cover.ts` | `GroundCover`: grass tufts, flowers, pebbles and stones round the camera in 2 draws, from a game's `CoverSite`, drawn with the game's own toon material through a vertex `Hook`; `tuftGeometry`, `stoneGeometry` (see "Ground cover") |
+| `tall-grass.ts` | `TallGrass`: tall grass and reeds round the camera in 1 or 2 draws, from a game's `TallSite`, each stalk bent along its length by the gust field through a closed-form spring and springing back; `clumpGeometry`, `leanOf` (the lean on the CPU), `SPRING`, `LEAN` (see "Tall grass") |
 | `wind.ts` | `GUST_GLSL` and `GUST`: the gust field that travels downwind, in metres, which grass, capes, hems and a game's trees and flags all read (see "Capes", the gust field) |
 | `gust.ts` | `gustOf`: the gust field on the CPU, apart so a first frame that needs only the GLSL leaves it out |
 | `hem.ts` | Hems: cloth hung from the waist on `BONE.hem`, swung clear of the legs; `hemPieces`, `HEM_STIFFNESS`, `CLOTH_VERTEX` (the cape's hook and the hem's in one), `pushHem` and `hemLegsOf` on the CPU (see "Hems") |
@@ -186,6 +187,29 @@ cover.uniforms.uCoverSnow.value = snowDepth   // world units
 - **Clumps.** The chance of grass is multiplied by a value noise about 4 metres across (`clumping`, default 0.6), so lawns have patches.
 - **In the shader.** The hook places and sizes each piece from four per-instance vectors, turns it, and thins the pieces from `reach` in: each has a rank and shrinks away as the share kept, falling with distance, passes it. Plants sway with `uCoverWind` (x and z where it blows, strength 0 to 1), its gusts the shared field (`GUST_GLSL`, read in metres through `uCoverMetre`, the options' `metre`), and shrink under `uCoverSnow`; a flower's head goes under any snow. A tuft is lit with a mostly upright normal, like the ground it grows from; stones by their faces. The material must carry `uTime` (a toon material does) and draw both sides.
 - **Cost.** A tuft is its blades plus 4 head triangles (6 blades: 10), a stone 15. Ensonya's desktop cover is 13,304 tufts and 1,592 stones, 183,528 triangles, 0.3 ms of a frame; its phone cover 13,036 triangles (its `docs/ARCHITECTURE.md`, Budgets).
+
+## Tall grass
+
+`TallGrass` (`tall-grass.ts`, 2026-12-18, for Ensonya RTS's central marsh): tall grass and reeds, waist to head high, whose stalks bow under each gust as it travels across them and spring back, so the gusts are seen rolling over a field.
+
+```ts
+const grass = new TallGrass(site, (hook, uniforms) => toon({ look, vertex: hook, uniforms: { ...myUniforms, ...uniforms } }).surface, {
+  rings: [
+    { tile: 0.3, across: 15, ahead: 1.5, reach: 4, clumps: 12 },
+    { tile: 1, across: 19, ahead: 6, reach: 14, clumps: 24, scale: 4, simple: true },
+  ],
+  seed, metre: 0.055, blades: 5, segments: 3, simple: [6, 1], wind: myWind,
+})
+scene.add(grass.object)
+grass.update(cameraPosition, cameraForward)   // each frame; cheap when nothing moved
+```
+
+- **Windows and sites** as ground cover's: rings of tiles round the camera, a tile written once from the seed and the tile, nearest first, `budget` an update. `TallSite.at(x, z, spot)` gives the chance a clump grows, its height in metres, the share with a plume (a reed's), how stiff it is (0 to 1), its colour and dryness.
+- **Clumps.** `clumpGeometry(blades, segments)`: narrow ribbons in a wide fan, each `segments` pieces tapering to a point, the first and tallest carrying a plume of 4 triangles drawn only for a reed. Each ribbon stands for a sheaf of blades. Rings marked `simple` draw a simpler clump (`simple`, default 3 blades of 1 triangle) in a second draw, for a far window's many small clumps.
+- **The spring, closed form.** A stalk's tip leans by `calm`, plus `steady` times the wind's strength, plus a gust's push: the gust at its root `lag` seconds ago (`SPRING.lag`, longer for a stiffer stalk) and `overshoot` times how much the gust grew over the `recover` seconds before. As a front arrives the push grows past the gust; as it passes, the gust falls and the push turns negative, so the stalk swings back beyond its rest and settles: the follow-through of a real stalk, with no state kept. The gust's push is at least `light` of its full size in a light wind, so a summer breeze still rolls visibly over a field. Each blade lags its clump a little, so a clump ripples. `leanOf` is the same lean on the CPU.
+- **The bend.** Down a blade the angle grows evenly to the tip's lean (an arc of even curvature, kept to its length by a series good to 1.25 rad), downwind. The normal turns with it, then is drawn mostly toward the ground's upright (as ground cover's tufts are), so a clump shows no hard facets and a gust is seen as the field's tone shifting where it bows. There is no sheen or moving pattern laid over the field: only the stalks move.
+- **Cost.** A fine clump of 5 blades of 3 pieces is 29 triangles, a simple one of 6 blades 10. Ensonya's desktop marsh draws 2,700 fine and 15,414 simple clumps, 232,440 triangles in 2 draws; its phone 726 and 3,722, 39,214. Every slot is drawn, live or not, while the camera is near the marsh.
+- **Tests.** `test/tall-grass.test.ts`: the counts in one and two draws, a tile the same when it comes back and empty where the site says no, a stalk leaning downwind and swinging past its rest, a light wind's gust bowing it a third of a radian, and the lean following the gust a lag later, less for a stiff stalk.
 
 ## Solid
 

@@ -1,6 +1,6 @@
 # render: Stage, InstancedLayer, picking, cutaway, post, screen reflections, surfaces, level blending, strategy camera
 
-`baker-engine/render` · browser, Three.js · `src/render/` · tests: `test/render.test.ts`, `test/post.test.ts`, `test/screen-reflections.test.ts`, `test/surfaces.test.ts`, `test/blend.test.ts`, `test/strategy-rig.test.ts`, `test/cutaway.test.ts` · dev pages: `dev/stage.html`, `dev/post.html`
+`baker-engine/render` · browser, Three.js · `src/render/` · tests: `test/render.test.ts`, `test/post.test.ts`, `test/screen-reflections.test.ts`, `test/surfaces.test.ts`, `test/relief.test.ts`, `test/blend.test.ts`, `test/strategy-rig.test.ts`, `test/cutaway.test.ts` · dev pages: `dev/stage.html`, `dev/post.html`
 
 The engine draws with Three.js `WebGLRenderer` and an orthographic camera. 3D and 2D are the same renderer: a three-quarter view (`ISO`) for 3D scenes, a fixed straight-down camera (`TOP`) for 2D, and, in M2, a pixel preset on top of `TOP` (integer-scaled virtual resolution, indexed sprites). There is deliberately no renderer abstraction over Canvas 2D: see ARCHITECTURE.md, "Locked decisions".
 
@@ -331,6 +331,41 @@ geometry.setAttribute('aSurface', new Float32BufferAttribute(codes, 1))
   filling a 1024 by 768 view, on the desktop it was built on.
 - **Tests:** `test/surfaces.test.ts` (codes distinct, a pattern and a cell for every surface). The
   look is checked by eye on Ensonya's terrain page.
+
+### Relief: the surfaces' shape, for the light
+
+`render/relief.ts` (2026-12-18, for Ensonya's street band against the owner's Stolen Realm
+reference). The surfaces above are colour only, so the light sees a face as flat. `RELIEF_GLSL` gives
+each pattern a height and works out its slope in the same cell the colour found: a block's face
+rounding down to its joint (brick, ashlar, moonstone, setts, flags), a domed stone (rubble), a V at a
+plank's seam or a lapped board's proud lower edge, a shingle or slate course as a wedge with its butt
+a step proud of the course below, a pantile round across, thatch ridged along the slope in 34 cm
+courses, lime's shallow lumps, bark's rounded plates. Timber has none (its edges are geometry).
+
+```ts
+import { RELIEF_GLSL, SURFACE_GLSL } from 'baker-engine/render'
+
+// Fragment head: SURFACE_GLSL, then RELIEF_GLSL (it uses sfJoint, sfCell and the noise).
+// Body, with the colour's uv and px:  vec3 R = surfaceRelief(code, uv, px, N);
+// After lighting:                      col = reliefLit(col, N, R, uLight, 0.8);
+```
+
+- **One evaluation, analytic.** The slope comes from the distance to the cell's nearer edge the
+  pattern already measures; only thatch and lime take one or two more noise samples. No texture.
+- **It fades with its pattern** (a quarter to a half of a cell a pixel) and returns early past it. A
+  rounded edge is at least 1.5 pixels wide, so its slope eases off with distance instead of aliasing.
+- **Light over the bands.** A toon terminator is a step: tilting the normal well inside it changes
+  nothing. `reliefLit` scales the lit colour by how much more or less the relief faces the light and
+  the sky than the face: `1 + strength * (clamp(dot(R - N, L), -0.5, 0.5) + 0.35 * (R.y - N.y))`. An
+  arris toward the sun brightens, the joint under a course darkens, in shade as in light, and the
+  face's own bands, so every silhouette, stay the geometry's. `toon()` is unchanged: a material
+  applies it in its `after` hook.
+- **The axes** match `surfaceUV`: across the face at the same rounded 64th of a turn, up the face
+  (up a roof's slope), the ground's x and z on a flat top. One metre of `uv` is one metre along each.
+- **Tests:** `test/relief.test.ts`: a relief for every surface in the list's order; every course
+  pattern's size, joint, bond and wander the colour's own, so an arris never falls across a block's
+  face; the face's turn rounded as `surfaceUV` rounds it.
+- **Measured** in Ensonya (its `docs/ARCHITECTURE.md`, Budgets, 2026-12-18).
 
 ## Noise: one hash and one value noise for shaders
 

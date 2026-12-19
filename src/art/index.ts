@@ -57,6 +57,7 @@ export {
   type Swing,
 } from './hands'
 export { GroundCover, stoneGeometry, tuftGeometry, type CoverRgb, type CoverRing, type CoverSite, type CoverSpot, type GroundCoverOptions } from './ground-cover'
+export { clumpGeometry, LEAN, leanOf, SPRING, TallGrass, type TallGrassOptions, type TallRing, type TallSite, type TallSpot } from './tall-grass'
 export {
   bake,
   blob,

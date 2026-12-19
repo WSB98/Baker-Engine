@@ -31,6 +31,7 @@ export { mergePost, POST_DEFAULTS, PostPipeline, postSize, type PostFog, type Po
 export { ScreenReflections, screenRayGlsl, type ReflectionStage, type ScreenReflectionsOptions } from './screen-reflections'
 export { NO_INSETS, SeatRig, type Insets, type SeatOptions } from './seat'
 export { SURFACE_CODES, SURFACE_GLSL, SURFACES, surfaceCode, type Surface } from './surfaces'
+export { RELIEF_GLSL } from './relief'
 export { NOISE_GLSL } from './noise-glsl'
 export { ISO, Stage, TOP, type CameraAngles, type CameraRig, type Pipeline, type Point3, type StageOptions } from './stage'
 export { attachStrategyControls, groundUnder, WHEEL_ZOOM, type StrategyControlsOptions } from './strategy-controls'

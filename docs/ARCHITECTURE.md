@@ -165,6 +165,7 @@ src/
     look.ts              LookRig: a perspective look-around camera a Stage can render through (setLook)
     seat.ts              SeatRig: a perspective seat at a board (orbit, tilt, lean, eased), framed inside a UI's insets
     surfaces.ts          SURFACE_GLSL: brick, stone, plaster, wood, roofing drawn from world position, fading by screen size
+    relief.ts            RELIEF_GLSL: each surface's shape as a normal, and its light over a toon material's bands
     blend.ts             Level blending: dithered fades between detail levels per object (fadeByObject, setFade) and per
                          instance (setInstanceFade, InstanceFades), LevelFade and BlendLOD by size on screen, LEVEL_MORPH_GLSL
     strategy-rig.ts      StrategyRig: a perspective strategy camera, pitch and pace by distance, zoom to cursor, slide and
@@ -315,6 +316,37 @@ Done is decided by these, not by judgment:
 4. **A consumer still passes its own gates** when an engine change affects it (M1 onward): Churn's typecheck, tests and `npm run sim`.
 
 ## Decisions log
+
+- **2026-12-18 (`render` gains `relief.ts`: an addition).** Ensonya RTS's owner asked for surface
+  detail that "interacts with lighting", against a Stolen Realm street (Ensonya's street session,
+  step 2). The surfaces drew courses and joints as colour only. `RELIEF_GLSL` gives each surface a
+  height and its slope from the same cell the colour finds (`surfaceRelief`), and `reliefLit` lays
+  its light over a toon material's bands: brighter where the relief faces the light or sky more
+  squarely than the face, darker where less. Why in the shader and not a baked atlas: a tile would
+  repeat and could not follow the patterns' per-wall offsets, per-course wander and per-block tones,
+  and it would be a second copy of every pattern to keep in step; the atlas stays a phone fallback
+  that was not needed. Why over the bands and not a new normal for the terminator: a toon terminator
+  is a step, so a tilt well inside it changes nothing, and moving the bands would move silhouettes.
+  `toon()`, `SURFACE_GLSL` and `SURFACES` are unchanged; a test holds the relief's course cells to the
+  colour's. Measured in Ensonya with GPU timer queries at 1280 by 800 on an RTX 3080: +0.02 to +0.10
+  ms a frame on its desktop tier, +0.01 to +0.05 on its phone tier, no draw call, no triangle.
+
+- **2026-12-18 (wetlands and tall grass: additions).** Ensonya RTS's owner asked for the middle of
+  its map to be marsh: tall grass and shallow water, the grass rolling under gusts as stalks rather
+  than moving like water.
+  - **`terrain`: `sea.wetlands`, optional.** A `Wetland` names a class and a band, `deepest` below
+    and `highest` above the water line; a sample of that class keeps its height within the band
+    instead of being held under water or lifted to a beach, and land beside it is lifted only by
+    the share of beach its wetland weight leaves. Unset or empty, every height is as it was: a test
+    pins three specs' hashes taken before the change (plain, rained and slumped, dug and carved).
+  - **`art/tall-grass.ts`, new.** `TallGrass` is ground cover's tile rings with clumps of narrow
+    blades, reeds carrying a plume, and optional far rings of simpler clumps in a second draw. Each
+    stalk bends as a spring in closed form under the travelling gust field (`GUST_GLSL`): it lags
+    the gust at its root by its stiffness, overshoots as it passes, and recovers, with no state
+    kept, so any frame rate shows the same field (`leanOf` is the CPU twin of `LEAN_GLSL`).
+  - No export changed; Churn and Wave Dash import neither. Gates: Baker typecheck clean and 621
+    tests in 53 files; Churn 481, Wave Dash 173 and Ensonya 1372 pass with them
+    (`docs/modules/terrain.md`, Wetlands; `art.md`, Tall grass).
 
 - **2026-12-17 (`fx`: fading lights and sleeping houses; additions).** Ensonya RTS's owner asked for
   lights that fade in and out at their own pace rather than snap, and for a town's homes to go dark

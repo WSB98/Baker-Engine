@@ -160,7 +160,20 @@ export interface TerrainSpec {
   /** How far, world units, one class blends into the next. */
   readonly blend: number
   /** The sea: its level, which classes are water, and the heights the coast is held to. */
-  readonly sea: { readonly level: number; readonly classes: readonly number[]; readonly beach: number; readonly shallow: number }
+  readonly sea: {
+    readonly level: number
+    readonly classes: readonly number[]
+    readonly beach: number
+    readonly shallow: number
+    /**
+     * Classes that are neither held under the water nor lifted out of it (added 2026-12-18): a marsh, a
+     * fen, a reed swamp. A sample of one keeps its own height within `deepest` under the water line and
+     * `highest` over it, so its hollows are shallow pools and its swells hummocks breaking the surface.
+     * Land beside it is lifted to the beach height only as far as it is not wetland itself, so a marsh
+     * runs into its shore without a step. Left out, every class is water or land as above.
+     */
+    readonly wetlands?: readonly Wetland[]
+  }
   readonly stamps?: readonly Stamp[]
   /** Thermal erosion: slopes steeper than `talus` (height per unit) slump by `rate` of the excess each pass. */
   readonly erosion?: { readonly passes: number; readonly talus: number; readonly rate: number }
@@ -169,6 +182,13 @@ export interface TerrainSpec {
    * rivers keep their exact shapes. Rain falls as droplets that run downhill and carve the land.
    */
   readonly rain?: Rain
+}
+
+/** A wetland class (`TerrainSpec.sea.wetlands`) and the band round the water line it is kept in, world units. */
+export interface Wetland {
+  readonly class: number
+  readonly deepest: number
+  readonly highest: number
 }
 
 /**
@@ -1012,10 +1032,22 @@ export function generateTerrain(spec: TerrainSpec): Terrain {
     worn(() => erode(heights, nx, nz, spacing, erosion, talus))
   }
 
+  // Each wetland class's band by class index, and how much of each sample is wetland.
+  const bands = new Map((spec.sea.wetlands ?? []).map((b) => [b.class, b]))
+  let marshy: Float32Array | null = null
+  for (const c of bands.keys()) {
+    const w = weights[c]
+    if (!w) continue
+    marshy ??= new Float32Array(count)
+    for (let k = 0; k < count; k++) marshy[k] = marshy[k]! + w[k]!
+  }
+  // A wetland's pools are water as the sea is: a pit dug beside one fills.
+  const pooled = (k: number) => bands.has(classes[k]!) && heights[k]! < level
+
   // Dug samples below the water line stay dry unless the sea reaches them; reached, they are water.
   let hollows: Uint8Array | null = null
   if (digs) {
-    const reached = flooded(heights, nx, nz, level, (k) => water.has(classes[k]!) || wet[k] === 1, digs.deep)
+    const reached = flooded(heights, nx, nz, level, (k) => water.has(classes[k]!) || wet[k] === 1 || pooled(k), digs.deep)
     for (let k = 0; k < count; k++) {
       if (!digs.deep[k] || heights[k]! >= level + beach) continue
       if (reached[k]) wet[k] = 1
@@ -1025,12 +1057,14 @@ export function generateTerrain(spec: TerrainSpec): Terrain {
 
   // Hold the coast where the map draws it: land above the water line, water below it. Carved
   // channels and flooded diggings are the exceptions whose beds stay under the water; dry hollows
-  // keep the depth they were dug to.
+  // keep the depth they were dug to. Wetland keeps to its band; land beside it eases down to it.
   for (let k = 0; k < count; k++) {
     const h = heights[k]!
+    const band = bands.get(classes[k]!)
     if (water.has(classes[k]!)) heights[k] = Math.min(h, level - shallow)
     else if (wet[k]) heights[k] = Math.min(h, level - shallow * 0.5)
-    else if (!hollows?.[k]) heights[k] = Math.max(h, level + beach)
+    else if (band) heights[k] = Math.min(level + band.highest, Math.max(level - band.deepest, h))
+    else if (!hollows?.[k]) heights[k] = Math.max(h, marshy ? level + beach * (1 - marshy[k]!) : level + beach)
   }
 
   return { nx, nz, spacing, x0, z0, heights, weights, seaLevel: level, hollows, wear }

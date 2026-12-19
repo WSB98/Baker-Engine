@@ -73,6 +73,16 @@ slopeAt(land, x, z)                                    // rise over run
   water; samples a pit or scar dug below the sea are flooded only if the open sea reaches them
   through other such samples (a flood fill from every water sample), and otherwise stay dry
   hollows at the depth they were dug to.
+- **Wetlands** (`sea.wetlands`, 2026-12-18, for Ensonya's central marsh): classes neither held under
+  the water nor lifted out of it. A sample of one keeps its own height within its `deepest` under the
+  water line and `highest` over it, so its hollows are shallow pools and its swells hummocks breaking
+  the surface; its pools count as water for flooding a dig beside them. Land beside a wetland is
+  lifted to the beach height only as far as it is not wetland itself (`beach` times one less its
+  wetland weight), so a marsh meets its shore with no step. Without the coast rule's lift a marsh
+  could not exist: every land sample stood at least `beach` over the water and every water sample
+  `shallow` under it. Left out or empty, the land is built exactly as before:
+  `test/terrain.test.ts` pins three lands' hashes taken before the field existed, plain, rained and
+  dug, and Ensonya's canon land hash is unchanged.
 - **Output:** `Terrain` holds the height grid, its origin and spacing, each class's blend weight per
   sample (colouring and scatter read these) and the sea level; `hollows`, the dry samples below the
   sea (null when none: whatever draws water must leave these dry); and `wear`, what rain and

@@ -13,4 +13,5 @@ export {
   type Stamp,
   type Terrain,
   type TerrainSpec,
+  type Wetland,
 } from './terrain'

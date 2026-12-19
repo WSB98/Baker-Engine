@@ -433,3 +433,65 @@ describe('terrain', () => {
     })
   })
 })
+
+describe('wetlands (`sea.wetlands`, 2026-12-18)', () => {
+  /** FNV-1a over the heights' bits: any change to any sample changes it. */
+  const hashOf = (values: Float32Array): string => {
+    const bits = new Uint32Array(values.buffer, values.byteOffset, values.length)
+    let h = 0x811c9dc5
+    for (let i = 0; i < bits.length; i++) h = Math.imul(h ^ bits[i]!, 0x01000193) >>> 0
+    return h.toString(16).padStart(8, '0')
+  }
+  const LOW: Recipe = { base: 0.02, layers: [{ kind: 'fbm', amplitude: 0.3, wavelength: 4, octaves: 3 }] }
+  /** The sea west, plains, a low country north of the plains (class 3), the range east. */
+  const marsh = (over: Partial<TerrainSpec> = {}): TerrainSpec =>
+    spec({ recipes: [WATER, HILLY, PEAKS, LOW], classAt: (x, z) => (x < -10 ? 0 : x < 8 ? (z > 5 ? 3 : 1) : 2), ...over })
+  const rain: Rain = { droplets: 0.8, life: 30, inertia: 0.1, capacity: 8, erode: 0.5, deposit: 0.3, evaporate: 0.03, friction: 0.3, radius: 2, most: 0.05, tile: 16 }
+  const stamps: Stamp[] = [
+    { kind: 'pit', x: -8, z: 0, radius: 2, wall: 0.5, depth: 1 },
+    { kind: 'pit', x: 2, z: -6, radius: 1.5, wall: 0.5, depth: 1 },
+    { kind: 'carve', path: [[-15, 3], [5, 3]], width: 0.6, bank: 0.3, depth: 0.4 },
+  ]
+
+  // The hashes were taken from the terrain as it stood before wetlands (Baker 8ed2ae1), so a land that
+  // names none is the same land, sample for sample, with the field left out or empty.
+  test.each([
+    ['plain', {}, 'b5208769'],
+    ['rained and slumped', { rain, erosion: { passes: 6, talus: 1.6, rate: 0.35 } }, 'd834889f'],
+    ['dug and carved', { stamps }, 'cd1c313a'],
+  ] as const)('none named leaves a %s land as it was', (_, over, hash) => {
+    const s = marsh(over)
+    expect(hashOf(generateTerrain(s).heights)).toBe(hash)
+    expect(hashOf(generateTerrain({ ...s, sea: { ...s.sea, wetlands: [] } }).heights)).toBe(hash)
+  })
+
+  test('a wetland keeps to its band: shallow pools and hummocks, and its shore meets it without a step', () => {
+    const band = { class: 3, deepest: 0.04, highest: 0.03 }
+    const t = generateTerrain(marsh({ sea: { level: SEA, classes: [0], beach: 0.05, shallow: 0.1, wetlands: [band] } }))
+    let under = 0
+    let over = 0
+    for (let x = -7; x <= 5; x += 0.25) {
+      for (let z = 9; z <= 13; z += 0.25) {
+        const h = heightAt(t, x, z)
+        expect(h).toBeGreaterThanOrEqual(SEA - band.deepest - 1e-6)
+        expect(h).toBeLessThanOrEqual(SEA + band.highest + 1e-6)
+        if (h < SEA) under++
+        else over++
+      }
+    }
+    // Both pools and dry hummocks, in good number.
+    expect(under).toBeGreaterThan(50)
+    expect(over).toBeGreaterThan(50)
+    // Flat ground at the water line is lifted to the beach height (0.05) far from the wetland, and
+    // eased down toward the wetland's own height beside it, with no step at the border.
+    const flat = generateTerrain(
+      marsh({ recipes: [WATER, { base: SEA, layers: [] }, PEAKS, LOW], sea: { level: SEA, classes: [0], beach: 0.05, shallow: 0.1, wetlands: [band] } }),
+    )
+    expect(heightAt(flat, 0, -6)).toBeCloseTo(SEA + 0.05, 6)
+    expect(heightAt(flat, 0, 4.5)).toBeLessThan(SEA + 0.04)
+    expect(heightAt(flat, 0, 4.5)).toBeGreaterThan(heightAt(flat, 0, 5.5) - 0.03)
+    // Without the band the same low country is lifted clear of the water everywhere.
+    const dry = generateTerrain(marsh())
+    for (let x = -7; x <= 5; x += 1) expect(heightAt(dry, x, 11)).toBeGreaterThan(SEA)
+  })
+})
