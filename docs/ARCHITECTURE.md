@@ -416,7 +416,7 @@ Done is decided by these, not by judgment:
   Every shot ran headless Chrome on SwiftShader, which draws WebGL on the CPU; with several sessions
   taking shots of pages that draw every refresh, one run of Ensonya's map at a near band held its
   GPU process at 9.6 to 14 cores of a 20-thread machine and the machine at 91 to 100% (Ensonya's
-  `night.local/2026-12-18/perf.md`). Now Chrome draws on the GPU (`--use-angle=d3d11` on Windows,
+  `notes/night/2026-12-18/perf.md`). Now Chrome draws on the GPU (`--use-angle=d3d11` on Windows,
   `--enable-gpu`, `--ignore-gpu-blocklist`); `--swiftshader` is the old way, as an opt-in. A run first
   asks which renderer WebGL gets, and with none or a software one starts Chrome again on SwiftShader
   and prints one line saying so. The command line is otherwise unchanged (`docs/modules/tools.md`).

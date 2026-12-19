@@ -250,7 +250,7 @@ returns its events (contact, release) for the game.
 
 Per figure: four more floats in the row. Per vertex: the gait function (a few more sines than today),
 and the IK only for arm and item vertices of a figure whose hand clip is playing. Measured on Ensonya's
-`dev/crowd.html` and Taer Torrek before and after (the night log, `night.local/2026-12-17/animation.md`).
+`dev/crowd.html` and Taer Torrek before and after (the night log, `notes/night/2026-12-17/animation.md`).
 
 ### 8.6 Migration from today
 
@@ -288,7 +288,7 @@ The battle pages pass a run as `stride` 1.4 (`dev/battle.ts` and `dev/battle-map
 to keep the feet up with a run. The cast reads `stride` as the hip's swing in radians: 1.4 swings each
 thigh about 80 degrees each way, so the legs stand 160 degrees apart; the knee folds 1.8 x 1.4 = 2.5
 radians; and the hips sink by the swung leg's shortfall, `hip x (1 - cos 1.4)`, about 0.7 m of a 0.86 m
-leg, so the runner splits flat to the ground (`work.local/shots/2026-12-17/animation/before-sprint-human.png`
+leg, so the runner splits flat to the ground (`notes/work/shots/2026-12-17/animation/before-sprint-human.png`
 in Ensonya). The cause is a model, not a number: a run is not a bigger walk (section 4). The fix is the
 gait function, which bounds the angles and gives the run its own shape whatever pace is asked for.
 

@@ -147,7 +147,7 @@ Nothing in a match is a fixed asset, so a variant is a parameter and an effect i
 
 ## Sources
 
-- The owner's Sports Ball rules, pasted 2026-12-17 (Ensonya `work.local/reference/`, not in the
+- The owner's Sports Ball rules, pasted 2026-12-17 (Ensonya `notes/work/reference/`, not in the
   repository; summarised in Ensonya's `docs/OUTLINE.md`, never copied).
 - System Reference Document 5.2.1 (CC BY 4.0): the turn, the action economy, ability checks, contests,
   advantage, concentration; as Ensonya's `content/srd.ts` and `content/srd-combat.ts` already cite it.
